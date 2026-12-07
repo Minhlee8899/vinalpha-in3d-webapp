@@ -13,7 +13,12 @@ import {
   isTopBossRole,
   ROLE_OPTIONS,
 } from "./auth";
-import { batchGetTabs, getVnNowParts, parseViNumber } from "./sheets";
+import {
+  batchGetTabs,
+  getVnNowParts,
+  parseDateTimeMs,
+  parseViNumber,
+} from "./sheets";
 
 export {
   CLUSTER_TABS,
@@ -135,6 +140,188 @@ export interface ProjectClusterRow {
   errorRuns: number;
   pctLoi: number;
   klDatKg: number;
+}
+
+export interface ReportMetricsRow {
+  label: string;
+  total: number;
+  dat: number;
+  ht: number;
+  choBg: number;
+  loi: number;
+  klDatKg: number;
+  klLoiKg: number;
+  klTongKg: number;
+  pctDat: number;
+  pctLoiMau: number;
+  pctLoiKg: number;
+  topErrorMachine: string;
+}
+
+export interface DailyReportShift extends ReportMetricsRow {
+  shift: string;
+  clusters: ReportMetricsRow[];
+}
+
+export interface DailyReportDay extends ReportMetricsRow {
+  ngay: string;
+  sortKey: number;
+  shifts: DailyReportShift[];
+}
+
+function summarizeReportBucket(label: string, bucket: PrintRun[]): ReportMetricsRow {
+  let ht = 0;
+  let choBg = 0;
+  let loi = 0;
+  let datG = 0;
+  let loiG = 0;
+  const byMachine = new Map<string, { total: number; loi: number }>();
+
+  for (const r of bucket) {
+    const g = r.klTongGram || 0;
+    const isHt = r.trangThai === "Hoàn thành" || r.trangThai === "Đạt";
+    const isBg = r.trangThai === "Chờ bàn giao";
+    const isErr = r.trangThai === "Lỗi" || r.trangThai === "Không đạt";
+    if (isHt) {
+      ht++;
+      datG += g;
+    } else if (isBg) {
+      choBg++;
+      datG += g;
+    } else if (isErr) {
+      loi++;
+      loiG += g;
+    }
+    if (r.tenMay) {
+      const mStat = byMachine.get(r.tenMay) || { total: 0, loi: 0 };
+      mStat.total++;
+      if (isErr) mStat.loi++;
+      byMachine.set(r.tenMay, mStat);
+    }
+  }
+
+  const dat = ht + choBg;
+  const total = dat + loi;
+  const klDatKg = Number((datG / 1000).toFixed(2));
+  const klLoiKg = Number((loiG / 1000).toFixed(2));
+  const klTongKg = Number(((datG + loiG) / 1000).toFixed(2));
+  const pctDat = total > 0 ? Number(((dat * 100) / total).toFixed(1)) : 0;
+  const pctLoiMau = total > 0 ? Number(((loi * 100) / total).toFixed(1)) : 0;
+  const pctLoiKg =
+    datG + loiG > 0 ? Number(((loiG * 100) / (datG + loiG)).toFixed(1)) : 0;
+
+  let topErrorMachine = total === 0 ? "Chưa có dữ liệu" : "Không có lỗi (0%)";
+  if (loi > 0) {
+    const ranked = Array.from(byMachine.entries())
+      .filter(([, s]) => s.loi > 0)
+      .sort((a, b) => {
+        const pctA = a[1].loi / a[1].total;
+        const pctB = b[1].loi / b[1].total;
+        if (pctB !== pctA) return pctB - pctA;
+        return b[1].loi - a[1].loi;
+      });
+    if (ranked.length > 0) {
+      const topPct = Math.round((ranked[0][1].loi * 100) / ranked[0][1].total);
+      const topNames = ranked
+        .filter(
+          ([, s]) =>
+            Math.round((s.loi * 100) / s.total) === topPct &&
+            s.loi === ranked[0][1].loi
+        )
+        .slice(0, 3)
+        .map(([n]) => n)
+        .join(", ");
+      topErrorMachine = `${topNames} — ${topPct}% (${ranked[0][1].loi}/${ranked[0][1].total} lỗi)`;
+    }
+  }
+
+  return {
+    label,
+    total,
+    dat,
+    ht,
+    choBg,
+    loi,
+    klDatKg,
+    klLoiKg,
+    klTongKg,
+    pctDat,
+    pctLoiMau,
+    pctLoiKg,
+    topErrorMachine,
+  };
+}
+
+function resolveReportDate(r: PrintRun): string {
+  const upd = (r.capNhatLuc || "").trim();
+  const m = /^(\d{1,2}\/\d{1,2}\/\d{2,4})/.exec(upd);
+  if (m) return m[1];
+  return (r.ngay || "").trim();
+}
+
+function resolveReportShift(r: PrintRun): string {
+  const upd = (r.capNhatLuc || "").trim();
+  const m = /\d{1,2}\/\d{1,2}\/\d{2,4}\s+(\d{1,2}):(\d{1,2})/.exec(upd);
+  if (m) {
+    const mins = Number(m[1]) * 60 + Number(m[2]);
+    if (mins >= 420 && mins < 960) return "Ca 1";
+    if (mins >= 960 && mins < 1410) return "Ca 2";
+    return "Ca 3";
+  }
+  const ca = (r.ca || "").trim();
+  return ca === "Ca 1" || ca === "Ca 2" || ca === "Ca 3" ? ca : "Ca 1";
+}
+
+export function buildDailyReports(runs: PrintRun[]): DailyReportDay[] {
+  const outcomeStatuses = new Set([
+    "Hoàn thành",
+    "Đạt",
+    "Chờ bàn giao",
+    "Lỗi",
+    "Không đạt",
+  ]);
+  const byDay = new Map<string, PrintRun[]>();
+  for (const r of runs) {
+    if (!outcomeStatuses.has(r.trangThai)) continue;
+    const d = resolveReportDate(r);
+    if (!d) continue;
+    const arr = byDay.get(d) || [];
+    arr.push(r);
+    byDay.set(d, arr);
+  }
+
+  const days: DailyReportDay[] = [];
+  for (const [ngay, dayRuns] of Array.from(byDay.entries())) {
+    const daySummary = summarizeReportBucket(`Tổng ngày ${ngay}`, dayRuns);
+    const shiftOrder = ["Ca 1", "Ca 2", "Ca 3"];
+    const shifts: DailyReportShift[] = [];
+
+    for (const sh of shiftOrder) {
+      const shRuns = dayRuns.filter((r) => resolveReportShift(r) === sh);
+      if (shRuns.length === 0) continue;
+      const shSummary = summarizeReportBucket(sh, shRuns);
+      const clusters: ReportMetricsRow[] = CLUSTER_TABS.map((cum) =>
+        summarizeReportBucket(
+          cum,
+          shRuns.filter((r) => r.tab === cum)
+        )
+      );
+      shifts.push({
+        ...shSummary,
+        shift: sh,
+        clusters,
+      });
+    }
+
+    days.push({
+      ...daySummary,
+      ngay,
+      sortKey: parseDateTimeMs(ngay),
+      shifts,
+    });
+  }
+
+  return days.sort((a, b) => b.sortKey - a.sortKey).slice(0, 45);
 }
 
 export interface ClusterOverviewRow {
@@ -1063,6 +1250,7 @@ export async function buildFactoryBootstrap(
     roles: ROLE_OPTIONS,
     allocations,
     projectFiles,
+    dailyReports: buildDailyReports(snapshot.runs),
     fetchedAt: getVnNowParts().dateTimeStr,
   };
 }

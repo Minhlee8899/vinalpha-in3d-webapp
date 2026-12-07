@@ -39,6 +39,7 @@ export type AppViewRoute =
   | "unallocated"
   | "map"
   | "running"
+  | "reports"
   | "report_projects"
   | "report_errors"
   | "qr_list"
@@ -151,6 +152,7 @@ export function AppDrawerMenu({
           badge: counts.printing,
           badgeColor: "bg-blue-600 text-white",
         },
+        { route: "reports", label: "Báo cáo (Ngày & Ca)", icon: BarChart3 },
         { route: "report_projects", label: "Báo cáo Dự án", icon: BarChart3 },
         { route: "report_errors", label: "Báo cáo Nhóm lỗi", icon: ShieldAlert },
         { route: "qr_list", label: "Tem QR 134 Máy", icon: QrCode },

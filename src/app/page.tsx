@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -28,6 +28,7 @@ import {
 import { SearchTab } from "@/components/SearchTab";
 import { ProjectsManagerView } from "@/components/ProjectsManagerView";
 import { FloorMapView } from "@/components/FloorMapView";
+import { ReportsView, type ReportSubTab } from "@/components/ReportsView";
 import {
   AdminTab,
   type AdminSubTab,
@@ -39,6 +40,7 @@ import {
 import type {
   AllocationRow,
   ClusterTab,
+  DailyReportDay,
   MachineErrorRow,
   MachineInfo,
   PrintOptionsTree,
@@ -70,10 +72,11 @@ interface FactoryBootstrap {
   roles: string[];
   allocations: AllocationRow[];
   projectFiles: ProjectRow[];
+  dailyReports?: DailyReportDay[];
   fetchedAt: string;
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v5";
+const CACHE_KEY = "vinalpha_factory_cache_v6";
 
 const ROUTE_TITLES: Record<AppViewRoute, string> = {
   dashboard: "Dashboard",
@@ -88,6 +91,7 @@ const ROUTE_TITLES: Record<AppViewRoute, string> = {
   unallocated: "Cụm chờ gán máy",
   map: "Sơ đồ 134 Máy",
   running: "Máy đang vận hành",
+  reports: "Báo cáo",
   report_projects: "Báo cáo Dự án",
   report_errors: "Báo cáo Nhóm lỗi",
   qr_list: "Tem QR 134 Máy",
@@ -105,6 +109,7 @@ export default function HomePage() {
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const [activeRoute, setActiveRoute] = useState<AppViewRoute>("dashboard");
+  const [reportSubTab, setReportSubTab] = useState<ReportSubTab>("daily");
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const [selectedMachine, setSelectedMachine] = useState<MachineInfo | null>(null);
@@ -113,8 +118,12 @@ export default function HomePage() {
 
   const [qrOpen, setQrOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
+  const lastSyncMsRef = useRef(0);
 
   const syncFactory = useCallback(async (fresh = false) => {
+    if (syncingRef.current && !fresh) return;
+    syncingRef.current = true;
     setSyncing(true);
     setSyncError(null);
     try {
@@ -134,6 +143,7 @@ export default function HomePage() {
         throw new Error(data.error || "Không thể đồng bộ Google Sheets");
       }
       const typed = data as FactoryBootstrap;
+      lastSyncMsRef.current = Date.now();
       setFactory(typed);
       setSelectedMachine((prev) =>
         prev ? typed.machines.find((item) => item.id === prev.id) || null : null
@@ -144,6 +154,7 @@ export default function HomePage() {
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : "Mất kết nối máy chủ");
     } finally {
+      syncingRef.current = false;
       setSyncing(false);
     }
   }, []);
@@ -186,8 +197,24 @@ export default function HomePage() {
       if (document.visibilityState === "visible") {
         void syncFactory(false);
       }
-    }, 45000);
-    return () => clearInterval(timer);
+    }, 10000);
+
+    const handleWakeup = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastSyncMsRef.current > 3000
+      ) {
+        void syncFactory(false);
+      }
+    };
+    window.addEventListener("focus", handleWakeup);
+    document.addEventListener("visibilitychange", handleWakeup);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", handleWakeup);
+      document.removeEventListener("visibilitychange", handleWakeup);
+    };
   }, [user, syncFactory]);
 
   // URL deep-link (?qr=A01 or ?machine=A01)
@@ -226,10 +253,24 @@ export default function HomePage() {
   }, [factory]);
 
   function handleNavigateFromDashboard(
-    tab: "machines" | "handover" | "search" | "admin",
+    tab: "machines" | "handover" | "search" | "admin" | "reports",
     sub?: string
   ) {
-    if (tab === "machines") {
+    if (tab === "reports") {
+      if (sub === "projects") {
+        setReportSubTab("projects");
+        setActiveRoute("report_projects");
+      } else if (sub === "errors") {
+        setReportSubTab("errors");
+        setActiveRoute("report_errors");
+      } else if (sub === "stock") {
+        setReportSubTab("stock");
+        setActiveRoute("reports");
+      } else {
+        setReportSubTab("daily");
+        setActiveRoute("reports");
+      }
+    } else if (tab === "machines") {
       setInitialMachineFilterStatus(sub || "");
       setSelectedMachine(null);
       setActiveRoute("clusters");
@@ -338,11 +379,18 @@ export default function HomePage() {
                 <h1 className="truncate text-sm font-extrabold text-slate-900">
                   {ROUTE_TITLES[activeRoute]}
                 </h1>
-                {factory?.fetchedAt && (
-                  <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 sm:inline">
-                    {factory.fetchedAt.split(" ")[1] || factory.fetchedAt}
-                  </span>
-                )}
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700"
+                  title="Tự động đồng bộ mỗi 10 giây"
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  Live
+                  {factory?.fetchedAt && (
+                    <span className="hidden text-slate-500 sm:inline">
+                      • {factory.fetchedAt.split(" ")[1] || factory.fetchedAt}
+                    </span>
+                  )}
+                </span>
               </div>
               <div className="truncate text-[11px] font-medium text-slate-500">
                 {user.tenNv} ({user.maNv}) • {user.vaiTro}
@@ -392,20 +440,29 @@ export default function HomePage() {
           </div>
         )}
 
-        {(activeRoute === "dashboard" ||
-          activeRoute === "report_projects" ||
-          activeRoute === "report_errors") && (
+        {activeRoute === "dashboard" && (
           <DashboardTab
             stats={factory?.stats || null}
-            sectionMode={
-              activeRoute === "report_projects"
-                ? "projects"
-                : activeRoute === "report_errors"
-                ? "errors"
-                : "all"
-            }
+            sectionMode="all"
             onOpenQr={() => setQrOpen(true)}
             onNavigate={handleNavigateFromDashboard}
+          />
+        )}
+
+        {(activeRoute === "reports" ||
+          activeRoute === "report_projects" ||
+          activeRoute === "report_errors") && (
+          <ReportsView
+            activeTab={reportSubTab}
+            onChangeTab={(t: ReportSubTab) => {
+              setReportSubTab(t);
+              if (t === "projects") setActiveRoute("report_projects");
+              else if (t === "errors") setActiveRoute("report_errors");
+              else setActiveRoute("reports");
+            }}
+            dailyReports={factory?.dailyReports || []}
+            stats={factory?.stats || null}
+            materials={factory?.materials || []}
           />
         )}
 
@@ -601,6 +658,9 @@ export default function HomePage() {
         onClose={() => setDrawerOpen(false)}
         onSelectRoute={(r) => {
           if (r === "clusters") setInitialMachineFilterStatus("");
+          if (r === "reports") setReportSubTab("daily");
+          else if (r === "report_projects") setReportSubTab("projects");
+          else if (r === "report_errors") setReportSubTab("errors");
           setActiveRoute(r);
         }}
         onOpenQr={() => setQrOpen(true)}
