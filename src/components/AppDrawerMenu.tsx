@@ -170,7 +170,7 @@ export function AppDrawerMenu({
         },
         {
           route: "inventory_tx",
-          label: "Phiếu Nhựa & Linh kiện",
+          label: "Lấy nhựa & Phiếu Kho",
           icon: Receipt,
         },
         { route: "audit", label: "Sổ cái Biến động", icon: ClipboardList },
@@ -199,9 +199,12 @@ export function AppDrawerMenu({
         <div className="flex items-start justify-between border-b border-slate-200 bg-slate-900 px-4 py-4 text-white">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/20 text-xs font-extrabold text-sky-400">
-                VA
-              </span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/icon-192.png"
+                alt="VinAlpha"
+                className="h-8 w-8 rounded-lg bg-white p-0.5 shadow-sm"
+              />
               <span className="text-sm font-extrabold">VinAlpha In 3D</span>
             </div>
             <div className="mt-2 truncate text-xs font-bold text-white">

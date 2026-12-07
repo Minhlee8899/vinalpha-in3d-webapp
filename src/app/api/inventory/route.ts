@@ -10,6 +10,16 @@ import {
 } from "@/lib/sheets";
 import { notifyLowStock } from "@/lib/telegram";
 
+function inventoryIdPrefix(loaiPhieu: string): string {
+  if (loaiPhieu === "Lấy nhựa lắp máy") return "LN";
+  if (loaiPhieu === "Chia nhựa cho Cụm") return "CNC";
+  if (loaiPhieu === "Xuất nhựa cho Dự án") return "XDA";
+  if (loaiPhieu === "Nhập kho nhựa tổng") return "NKT";
+  if (loaiPhieu === "Xuất linh kiện") return "XLK";
+  if (loaiPhieu === "Nhập linh kiện") return "NLK";
+  return "XK";
+}
+
 export async function GET() {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
@@ -98,21 +108,46 @@ export async function POST(req: NextRequest) {
       ghiChu?: string;
     };
     const loaiPhieu = String(body.loaiPhieu || "").trim();
-    const maVt = String(body.maVt || "").trim();
+    let maVt = String(body.maVt || "").trim();
     const soLuong = Number(body.soLuong || 0);
     const doiTuong = String(body.doiTuong || "").trim();
     const anhChungTu = String(body.anhChungTu || "").trim();
     const ghiChu = String(body.ghiChu || "").trim();
 
-    if (!loaiPhieu || !maVt || soLuong <= 0) {
+    if (!loaiPhieu || soLuong <= 0) {
       return NextResponse.json(
-        { error: "Vui lòng chọn Loại phiếu, Mã vật tư và Số lượng > 0" },
+        { error: "Vui lòng chọn Loại phiếu và Số lượng > 0" },
+        { status: 400 }
+      );
+    }
+
+    if (loaiPhieu === "Lấy nhựa lắp máy") {
+      if (!doiTuong || !ghiChu) {
+        return NextResponse.json(
+          { error: "Vui lòng chọn Dự án lấy nhựa và Máy in lắp nhựa" },
+          { status: 400 }
+        );
+      }
+      // AppSheet leaves Mã VT blank for Lấy nhựa lắp máy
+      maVt = "";
+    } else if (loaiPhieu === "Chia nhựa cho Cụm") {
+      if (!doiTuong || !ghiChu) {
+        return NextResponse.json(
+          { error: "Vui lòng chọn Dự án và Tên tượng nhận nhựa" },
+          { status: 400 }
+        );
+      }
+      if (!maVt) maVt = "NHUA-1KG";
+    } else if (!maVt) {
+      return NextResponse.json(
+        { error: "Vui lòng chọn Mã vật tư" },
         { status: 400 }
       );
     }
 
     const vn = getVnNowParts();
-    const id = `XK-${vn.shortDateStr.replace(/\//g, "")}-${shortUid(4)}`;
+    const prefix = inventoryIdPrefix(loaiPhieu);
+    const id = `${prefix}-${vn.shortDateStr.replace(/\//g, "")}-${shortUid(4)}`;
 
     await appendRow("Biến động Kho", [
       id,
@@ -127,23 +162,23 @@ export async function POST(req: NextRequest) {
       "",
       "",
       user.tenNv,
-      anhChungTu,
+      loaiPhieu === "Chia nhựa cho Cụm" ? "" : anhChungTu,
       ghiChu,
     ]);
 
     await appendAuditLog({
       nghiepVu: loaiPhieu,
-      khuVuc: "Kho vật tư",
-      doiTuong: maVt,
+      khuVuc: loaiPhieu === "Lấy nhựa lắp máy" ? ghiChu : "Kho vật tư",
+      doiTuong: maVt || `${soLuong} cuộn`,
       duAn: doiTuong,
-      chiTiet: `${loaiPhieu}: ${maVt}`,
+      chiTiet: `${loaiPhieu}: ${maVt || ghiChu || ""}`,
       khoiLuong: soLuong,
       trangThaiMoi: "Đã ghi sổ",
       nguoiThucHien: user.tenNv,
       ghiChu: `Phiếu ${id}${ghiChu ? ` | ${ghiChu}` : ""}`,
     });
 
-    if (OUTFLOW_TYPES.has(loaiPhieu)) {
+    if (maVt && OUTFLOW_TYPES.has(loaiPhieu)) {
       try {
         const snapshot = await loadFactorySnapshot(true);
         const kvtRows = snapshot.data["Kho vật tư"] || [];

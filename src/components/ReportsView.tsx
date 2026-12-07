@@ -11,7 +11,11 @@ import {
   Package,
   ShieldAlert,
 } from "lucide-react";
-import type { DailyReportDay } from "@/lib/factory";
+import type {
+  ClusterPlasticBalance,
+  DailyPlasticDay,
+  DailyReportDay,
+} from "@/lib/factory";
 import type { DashboardStats } from "./DashboardTab";
 import type { MaterialItem } from "./AdminTab";
 
@@ -21,6 +25,8 @@ interface ReportsViewProps {
   activeTab: ReportSubTab;
   onChangeTab: (tab: ReportSubTab) => void;
   dailyReports: DailyReportDay[];
+  dailyPlasticDays?: DailyPlasticDay[];
+  clusterPlasticBalances?: ClusterPlasticBalance[];
   stats: DashboardStats | null;
   materials: MaterialItem[];
 }
@@ -29,6 +35,8 @@ export function ReportsView({
   activeTab,
   onChangeTab,
   dailyReports,
+  dailyPlasticDays = [],
+  clusterPlasticBalances = [],
   stats,
   materials,
 }: ReportsViewProps) {
@@ -492,69 +500,162 @@ export function ReportsView({
         </div>
       )}
 
-      {/* TAB 4: BÁO CÁO TỒN KHO */}
+      {/* TAB 4: BÁO CÁO TỒN KHO + NHỰA CỤM TƯỢNG + LẤY NHỰA THEO NGÀY */}
       {activeTab === "stock" && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-              <Package className="h-4 w-4 text-blue-600" />
-              Báo cáo Tồn kho ({materials.length} mã)
+        <div className="space-y-3">
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
+                <Package className="h-4 w-4 text-blue-600" />
+                Báo cáo Tồn kho ({materials.length} mã)
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  lowStockCount > 0
+                    ? "bg-red-100 text-red-700"
+                    : "bg-emerald-100 text-emerald-700"
+                }`}
+              >
+                {lowStockCount > 0 ? `${lowStockCount} sắp hết` : "Tồn kho ổn định"}
+              </span>
             </div>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                lowStockCount > 0
-                  ? "bg-red-100 text-red-700"
-                  : "bg-emerald-100 text-emerald-700"
-              }`}
-            >
-              {lowStockCount > 0 ? `${lowStockCount} sắp hết` : "Tồn kho ổn định"}
-            </span>
-          </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-[11px]">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="py-1.5 pr-2 font-bold">Mã VT</th>
-                  <th className="py-1.5 px-1.5 font-bold">Tên vật tư</th>
-                  <th className="py-1.5 px-1.5 text-right font-bold">Tồn</th>
-                  <th className="py-1.5 px-1.5 text-right font-bold">Định mức</th>
-                  <th className="py-1.5 pl-1.5 text-right font-bold">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {materials.map((m) => (
-                  <tr key={m.maVt} className="text-slate-700">
-                    <td className="py-2 pr-2 font-mono font-bold text-slate-900">
-                      {m.maVt}
-                    </td>
-                    <td className="py-2 px-1.5">
-                      <div className="font-semibold text-slate-900">{m.tenVt}</div>
-                      <div className="text-[10px] text-slate-500">{m.loai}</div>
-                    </td>
-                    <td className="py-2 px-1.5 text-right font-extrabold text-slate-900">
-                      {m.tonSoSach.toLocaleString("vi-VN")} {m.donVi}
-                    </td>
-                    <td className="py-2 px-1.5 text-right text-slate-500">
-                      {m.dinhMuc} {m.donVi}
-                    </td>
-                    <td className="py-2 pl-1.5 text-right">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          m.sapHet
-                            ? "bg-red-100 text-red-700"
-                            : "bg-emerald-50 text-emerald-700"
-                        }`}
-                      >
-                        {m.sapHet ? "Sắp hết" : "Ổn định"}
-                      </span>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[11px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="py-1.5 pr-2 font-bold">Mã VT</th>
+                    <th className="py-1.5 px-1.5 font-bold">Tên vật tư</th>
+                    <th className="py-1.5 px-1.5 text-right font-bold">Tồn</th>
+                    <th className="py-1.5 px-1.5 text-right font-bold">Định mức</th>
+                    <th className="py-1.5 pl-1.5 text-right font-bold">Trạng thái</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {materials.map((m) => (
+                    <tr key={m.maVt} className="text-slate-700">
+                      <td className="py-2 pr-2 font-mono font-bold text-slate-900">
+                        {m.maVt}
+                      </td>
+                      <td className="py-2 px-1.5">
+                        <div className="font-semibold text-slate-900">{m.tenVt}</div>
+                        <div className="text-[10px] text-slate-500">{m.loai}</div>
+                      </td>
+                      <td className="py-2 px-1.5 text-right font-extrabold text-slate-900">
+                        {m.tonSoSach.toLocaleString("vi-VN")} {m.donVi}
+                      </td>
+                      <td className="py-2 px-1.5 text-right text-slate-500">
+                        {m.dinhMuc} {m.donVi}
+                      </td>
+                      <td className="py-2 pl-1.5 text-right">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            m.sapHet
+                              ? "bg-red-100 text-red-700"
+                              : "bg-emerald-50 text-emerald-700"
+                          }`}
+                        >
+                          {m.sapHet ? "Sắp hết" : "Ổn định"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Nhựa còn lại theo Cụm tượng */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
+            <div className="text-sm font-extrabold text-slate-900">
+              Nhựa còn lại theo Cụm tượng (Kg)
+            </div>
+            {clusterPlasticBalances.length === 0 ? (
+              <div className="py-3 text-center text-xs text-slate-500">
+                Chưa có dữ liệu chia nhựa cho Cụm tượng.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="py-1.5 pr-2 font-bold">Tên tượng</th>
+                      <th className="py-1.5 px-1.5 text-right font-bold">Đã chia</th>
+                      <th className="py-1.5 px-1.5 text-right font-bold">Đã in</th>
+                      <th className="py-1.5 pl-1.5 text-right font-bold">Còn lại</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {clusterPlasticBalances.map((b) => (
+                      <tr key={`${b.duAn}-${b.cumChiTiet}`} className="text-slate-700">
+                        <td className="py-1.5 pr-2">
+                          <div className="font-bold text-slate-900">{b.cumChiTiet}</div>
+                          <div className="text-[10px] text-slate-500">{b.duAn}</div>
+                        </td>
+                        <td className="py-1.5 px-1.5 text-right font-semibold">
+                          {b.allocatedKg} Kg
+                        </td>
+                        <td className="py-1.5 px-1.5 text-right">
+                          {b.usedTotalKg} Kg
+                        </td>
+                        <td
+                          className={`py-1.5 pl-1.5 text-right font-extrabold ${
+                            b.remainingKg <= 0 ? "text-red-600" : "text-emerald-700"
+                          }`}
+                        >
+                          {b.remainingKg} Kg
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Lấy nhựa lắp máy theo Ngày (Số cuộn) */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
+            <div className="text-sm font-extrabold text-slate-900">
+              Lấy nhựa lắp máy theo Ngày (Số cuộn)
+            </div>
+            {dailyPlasticDays.length === 0 ? (
+              <div className="py-3 text-center text-xs text-slate-500">
+                Chưa có phiếu Lấy nhựa lắp máy.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="py-1.5 pr-2 font-bold">Ngày</th>
+                      <th className="py-1.5 px-1.5 text-right font-bold">Số cuộn</th>
+                      <th className="py-1.5 px-1.5 text-right font-bold">Lượt</th>
+                      <th className="py-1.5 pl-1.5 font-bold">Theo Cụm máy</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {dailyPlasticDays.slice(0, 20).map((d) => (
+                      <tr key={d.ngay} className="text-slate-700">
+                        <td className="py-1.5 pr-2 font-bold text-slate-900">
+                          {d.ngay}
+                        </td>
+                        <td className="py-1.5 px-1.5 text-right font-extrabold text-blue-700">
+                          {d.totalCoils} cuộn
+                        </td>
+                        <td className="py-1.5 px-1.5 text-right">{d.count}</td>
+                        <td className="py-1.5 pl-1.5 text-[10px] text-slate-500">
+                          {Object.entries(d.byCluster)
+                            .map(([k, v]) => `${k.replace("Cụm ", "")}:${v}`)
+                            .join(" • ")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
       )}
     </div>
   );

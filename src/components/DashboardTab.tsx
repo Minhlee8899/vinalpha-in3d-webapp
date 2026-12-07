@@ -425,26 +425,46 @@ export function DashboardTab({
         </div>
       </section>
 
-      <button
-        type="button"
-        onClick={() => onNavigate("reports", "daily")}
-        className="flex w-full items-center justify-between rounded-2xl border border-blue-200 bg-blue-50/80 px-4 py-3 text-left shadow-sm active:bg-blue-100"
-      >
-        <div className="flex items-center gap-2.5">
-          <BarChart3 className="h-5 w-5 text-blue-700" />
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => onNavigate("admin", "inventory_tx")}
+          className="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-left shadow-sm active:bg-emerald-100"
+        >
           <div>
-            <div className="text-xs font-extrabold text-blue-900">
-              Xem Báo cáo chi tiết (Ngày &amp; Ca • Dự án • Nhóm lỗi)
+            <div className="text-xs font-extrabold text-emerald-950">
+              Lấy nhựa lắp máy &amp; Nhựa Cụm tượng
             </div>
-            <div className="text-[11px] text-blue-700">
-              Đầy đủ bảng &amp; biểu đồ theo đúng mẫu AppSheet
+            <div className="text-[11px] text-emerald-700">
+              Xem số cuộn/ngày &amp; số Kg còn lại từng tượng
             </div>
           </div>
-        </div>
-        <span className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white">
-          Mở
-        </span>
-      </button>
+          <span className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white">
+            Mở
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate("reports", "daily")}
+          className="flex items-center justify-between rounded-2xl border border-blue-200 bg-blue-50/80 px-4 py-3 text-left shadow-sm active:bg-blue-100"
+        >
+          <div className="flex items-center gap-2.5">
+            <BarChart3 className="h-5 w-5 shrink-0 text-blue-700" />
+            <div>
+              <div className="text-xs font-extrabold text-blue-900">
+                Xem Báo cáo chi tiết (Ngày &amp; Ca)
+              </div>
+              <div className="text-[11px] text-blue-700">
+                Dự án • Nhóm lỗi • Tồn kho
+              </div>
+            </div>
+          </div>
+          <span className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white">
+            Mở
+          </span>
+        </button>
+      </div>
         </>
       )}
 

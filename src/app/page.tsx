@@ -39,11 +39,14 @@ import {
 } from "@/components/AdminTab";
 import type {
   AllocationRow,
+  ClusterPlasticBalance,
   ClusterTab,
+  DailyPlasticDay,
   DailyReportDay,
   MachineErrorRow,
   MachineInfo,
   PrintOptionsTree,
+  ProjectPlasticPool,
   ProjectRow,
 } from "@/lib/factory";
 
@@ -73,10 +76,13 @@ interface FactoryBootstrap {
   allocations: AllocationRow[];
   projectFiles: ProjectRow[];
   dailyReports?: DailyReportDay[];
+  dailyPlasticDays?: DailyPlasticDay[];
+  clusterPlasticBalances?: ClusterPlasticBalance[];
+  projectPlasticPools?: ProjectPlasticPool[];
   fetchedAt: string;
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v6";
+const CACHE_KEY = "vinalpha_factory_cache_v7";
 
 const ROUTE_TITLES: Record<AppViewRoute, string> = {
   dashboard: "Dashboard",
@@ -280,6 +286,7 @@ export default function HomePage() {
       else setActiveRoute("handover");
     } else if (tab === "admin") {
       if (sub === "inventory") setActiveRoute("stock");
+      else if (sub === "inventory_tx") setActiveRoute("inventory_tx");
       else if (sub === "allocations") setActiveRoute("allocations");
       else if (sub === "accounts") setActiveRoute("accounts");
       else if (sub === "audit") setActiveRoute("audit");
@@ -461,6 +468,8 @@ export default function HomePage() {
               else setActiveRoute("reports");
             }}
             dailyReports={factory?.dailyReports || []}
+            dailyPlasticDays={factory?.dailyPlasticDays || []}
+            clusterPlasticBalances={factory?.clusterPlasticBalances || []}
             stats={factory?.stats || null}
             materials={factory?.materials || []}
           />
@@ -570,6 +579,9 @@ export default function HomePage() {
             roles={factory?.roles || []}
             allocations={factory?.allocations || []}
             projectFiles={factory?.projectFiles || []}
+            dailyPlasticDays={factory?.dailyPlasticDays || []}
+            clusterPlasticBalances={factory?.clusterPlasticBalances || []}
+            projectPlasticPools={factory?.projectPlasticPools || []}
             onLoggedOut={handleLogout}
             onAfterMutate={() => syncFactory(true)}
           />

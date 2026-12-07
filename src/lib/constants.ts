@@ -74,8 +74,6 @@ export const OUTFLOW_TYPES = new Set([
   "Xuất nhựa cho Dự án",
   "Xuất linh kiện",
   "Xuất kho",
-  "Lấy nhựa lắp máy",
-  "Chia nhựa cho Cụm",
   "Hao hụt / Hủy",
 ]);
 

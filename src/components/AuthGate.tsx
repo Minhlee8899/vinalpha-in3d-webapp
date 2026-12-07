@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, UserPlus, LogIn, ArrowLeft, ShieldCheck } from "lucide-react";
+import { KeyRound, UserPlus, LogIn, ArrowLeft } from "lucide-react";
 
 export interface AuthUser {
   maNv: string;
@@ -164,9 +164,12 @@ export function AuthGate({
     <div className="flex min-h-screen flex-col items-center justify-center bg-slate-900 px-4 py-8">
       <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
         <div className="mb-5 text-center">
-          <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-sky-400">
-            <ShieldCheck className="h-7 w-7" />
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icon-192.png"
+            alt="VinAlpha"
+            className="mx-auto mb-2.5 h-16 w-16 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm"
+          />
           <h1 className="text-xl font-extrabold text-slate-900">VinAlpha In 3D</h1>
           <p className="text-xs text-slate-500">
             Hệ thống điều hành 134 máy • Đồng bộ Google Sheets

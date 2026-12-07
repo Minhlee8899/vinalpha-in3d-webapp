@@ -20,7 +20,14 @@ import {
 } from "lucide-react";
 import type { AuthUser } from "./AuthGate";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
-import type { AllocationRow, MachineErrorRow, ProjectRow } from "@/lib/factory";
+import type {
+  AllocationRow,
+  ClusterPlasticBalance,
+  DailyPlasticDay,
+  MachineErrorRow,
+  ProjectPlasticPool,
+  ProjectRow,
+} from "@/lib/factory";
 import { DeckThumb, PhotoCaptureInput, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 import { TelegramSettingsPanel } from "./TelegramSettingsPanel";
 
@@ -106,6 +113,9 @@ interface AdminTabProps {
   roles: string[];
   allocations: AllocationRow[];
   projectFiles?: ProjectRow[];
+  dailyPlasticDays?: DailyPlasticDay[];
+  clusterPlasticBalances?: ClusterPlasticBalance[];
+  projectPlasticPools?: ProjectPlasticPool[];
   onLoggedOut: () => void;
   onAfterMutate: () => Promise<void>;
 }
@@ -113,10 +123,10 @@ interface AdminTabProps {
 const RESOLVED_STATES = new Set(["Đã khắc phục", "Hoàn thành", "Đã sửa xong"]);
 
 const INVENTORY_TYPES = [
-  "Xuất nhựa cho Dự án",
-  "Nhập kho nhựa tổng",
   "Lấy nhựa lắp máy",
   "Chia nhựa cho Cụm",
+  "Xuất nhựa cho Dự án",
+  "Nhập kho nhựa tổng",
   "Xuất linh kiện",
   "Nhập linh kiện",
   "Thu hồi / Hoàn trả",
@@ -140,6 +150,9 @@ export function AdminTab({
   roles,
   allocations,
   projectFiles = [],
+  dailyPlasticDays = [],
+  clusterPlasticBalances = [],
+  projectPlasticPools = [],
   onLoggedOut,
   onAfterMutate,
 }: AdminTabProps) {
@@ -150,19 +163,33 @@ export function AdminTab({
   const [showAllErrors, setShowAllErrors] = useState(false);
   const [fixNotes, setFixNotes] = useState<Record<string, string>>({});
 
-  // Inventory form state
-  const [loaiPhieu, setLoaiPhieu] = useState("Xuất nhựa cho Dự án");
-  const [maVt, setMaVt] = useState(materials[0]?.maVt || "");
-  const [soLuong, setSoLuong] = useState("");
-  const [doiTuong, setDoiTuong] = useState("");
+  // Inventory form state (default Lấy nhựa lắp máy like AppSheet)
+  const [loaiPhieu, setLoaiPhieu] = useState("Lấy nhựa lắp máy");
+  const [maVt, setMaVt] = useState(materials[0]?.maVt || "NHUA-1KG");
+  const [soLuong, setSoLuong] = useState("1");
+  const [doiTuong, setDoiTuong] = useState(projectNames[0] || "");
   const [anhChungTu, setAnhChungTu] = useState("");
   const [ghiChu, setGhiChu] = useState("");
+  const [expandedCoilDay, setExpandedCoilDay] = useState<string | null>(null);
+  const [plasticProjectFilter, setPlasticProjectFilter] = useState("ALL");
 
   useEffect(() => {
     if (!maVt && materials[0]?.maVt) {
       setMaVt(materials[0].maVt);
     }
   }, [materials, maVt]);
+
+  useEffect(() => {
+    if (
+      !doiTuong &&
+      projectNames[0] &&
+      (loaiPhieu === "Lấy nhựa lắp máy" ||
+        loaiPhieu === "Chia nhựa cho Cụm" ||
+        loaiPhieu === "Xuất nhựa cho Dự án")
+    ) {
+      setDoiTuong(projectNames[0]);
+    }
+  }, [projectNames, doiTuong, loaiPhieu]);
 
   // Allocations state
   const [allocDrafts, setAllocDrafts] = useState<Record<string, ClusterTab[]>>({});
@@ -245,10 +272,31 @@ export function AdminTab({
   async function handleInventorySubmit(e: React.FormEvent) {
     e.preventDefault();
     const qty = Number(soLuong);
-    if (!maVt || !qty || qty <= 0) {
-      setBanner({ type: "err", text: "Vui lòng chọn vật tư và nhập số lượng > 0" });
+    if (!qty || qty <= 0) {
+      setBanner({ type: "err", text: "Vui lòng nhập số lượng lớn hơn 0" });
       return;
     }
+    if (loaiPhieu === "Lấy nhựa lắp máy") {
+      if (!doiTuong.trim() || !ghiChu.trim()) {
+        setBanner({
+          type: "err",
+          text: "Vui lòng chọn Dự án lấy nhựa và Máy in lắp nhựa",
+        });
+        return;
+      }
+    } else if (loaiPhieu === "Chia nhựa cho Cụm") {
+      if (!doiTuong.trim() || !ghiChu.trim()) {
+        setBanner({
+          type: "err",
+          text: "Vui lòng chọn Dự án và Tên tượng nhận nhựa",
+        });
+        return;
+      }
+    } else if (!maVt) {
+      setBanner({ type: "err", text: "Vui lòng chọn vật tư" });
+      return;
+    }
+
     setBusyKey("inv-submit");
     setBanner(null);
     try {
@@ -257,18 +305,26 @@ export function AdminTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           loaiPhieu,
-          maVt,
+          maVt: loaiPhieu === "Lấy nhựa lắp máy" ? "" : maVt,
           soLuong: qty,
           doiTuong,
-          anhChungTu,
+          anhChungTu: loaiPhieu === "Chia nhựa cho Cụm" ? "" : anhChungTu,
           ghiChu,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Không tạo được phiếu kho");
-      setBanner({ type: "ok", text: `Đã lưu phiếu ${data.id || ""} vào Google Sheet` });
-      setSoLuong("");
-      setDoiTuong("");
+      setBanner({
+        type: "ok",
+        text: `Đã lưu phiếu ${data.id || ""} (${loaiPhieu}) vào Google Sheet`,
+      });
+      setSoLuong(loaiPhieu === "Lấy nhựa lắp máy" ? "1" : "");
+      if (
+        loaiPhieu !== "Lấy nhựa lắp máy" &&
+        loaiPhieu !== "Chia nhựa cho Cụm"
+      ) {
+        setDoiTuong("");
+      }
       setAnhChungTu("");
       setGhiChu("");
       await onAfterMutate();
@@ -565,7 +621,31 @@ export function AdminTab({
       )}
 
       {/* SUBTAB 2: INVENTORY / STOCK / INVENTORY_TX */}
-      {(subTab === "inventory" || subTab === "stock" || subTab === "inventory_tx") && (
+      {(subTab === "inventory" || subTab === "stock" || subTab === "inventory_tx") && (() => {
+        const isCoilPickup = loaiPhieu === "Lấy nhựa lắp máy";
+        const isSplitCluster = loaiPhieu === "Chia nhựa cho Cụm";
+        const isProjectIssue = loaiPhieu === "Xuất nhựa cho Dự án";
+        const isPlasticType = isSplitCluster || isProjectIssue || loaiPhieu === "Nhập kho nhựa tổng";
+        const plasticMaterials = materials.filter((m) => m.maVt.startsWith("NHUA-"));
+        const displayedMaterials =
+          isPlasticType && plasticMaterials.length > 0 ? plasticMaterials : materials;
+        const statuesForProject = Array.from(
+          new Set(
+            projectFiles
+              .filter((p) => p.duAn === doiTuong && p.cumChiTiet?.trim())
+              .map((p) => p.cumChiTiet.trim())
+          )
+        ).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
+        const selectedPool = projectPlasticPools.find((p) => p.duAn === doiTuong);
+        const filteredBalances =
+          plasticProjectFilter === "ALL"
+            ? clusterPlasticBalances
+            : clusterPlasticBalances.filter((b) => b.duAn === plasticProjectFilter);
+        const balanceProjects = Array.from(
+          new Set(clusterPlasticBalances.map((b) => b.duAn).filter(Boolean))
+        );
+
+        return (
         <div className="space-y-4">
           {(subTab === "inventory" || subTab === "inventory_tx") && (
           <form
@@ -574,85 +654,414 @@ export function AdminTab({
           >
             <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
               <PlusCircle className="h-4 w-4 text-blue-600" />
-              Lập phiếu Nhập / Xuất vật tư
+              {isCoilPickup
+                ? "Lấy nhựa lắp máy (theo Cuộn)"
+                : isSplitCluster
+                ? "Chia nhựa cho Cụm tượng (theo Kg)"
+                : "Lập phiếu Nhập / Xuất vật tư"}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <select
-                value={loaiPhieu}
-                onChange={(e) => setLoaiPhieu(e.target.value)}
-                className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
-              >
-                {INVENTORY_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Loại phiếu *
+                </label>
+                <select
+                  value={loaiPhieu}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setLoaiPhieu(nextType);
+                    setGhiChu("");
+                    setAnhChungTu("");
+                    if (nextType === "Lấy nhựa lắp máy") {
+                      setSoLuong("1");
+                      if (!doiTuong && projectNames[0]) setDoiTuong(projectNames[0]);
+                    } else if (nextType === "Chia nhựa cho Cụm") {
+                      setSoLuong("");
+                      setMaVt("NHUA-1KG");
+                      if (!doiTuong && projectNames[0]) setDoiTuong(projectNames[0]);
+                    } else {
+                      setSoLuong("");
+                    }
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
+                >
+                  {INVENTORY_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-              <input
-                type="number"
-                step="any"
-                min="0"
-                value={soLuong}
-                onChange={(e) => setSoLuong(e.target.value)}
-                placeholder="Số lượng (Kg / Cái)"
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900"
-              />
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  {isCoilPickup
+                    ? "Số cuộn lấy lắp máy *"
+                    : isSplitCluster
+                    ? "Số Kg chia cho Cụm *"
+                    : "Số lượng (Kg / Cái) *"}
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  required
+                  value={soLuong}
+                  onChange={(e) => setSoLuong(e.target.value)}
+                  placeholder={isCoilPickup ? "1" : "Số lượng..."}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900"
+                />
+              </div>
             </div>
 
-            <select
-              value={maVt}
-              onChange={(e) => setMaVt(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
-            >
-              {materials.map((m) => (
-                <option key={m.maVt} value={m.maVt}>
-                  {m.maVt} — {m.tenVt} (Tồn: {m.tonSoSach} {m.donVi})
-                </option>
-              ))}
-            </select>
+            {!isCoilPickup && (
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  {isSplitCluster
+                    ? "Quy cách cuộn chia Cụm"
+                    : "Vật tư / Loại nhựa *"}
+                </label>
+                <select
+                  value={maVt}
+                  onChange={(e) => setMaVt(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                >
+                  {displayedMaterials.map((m) => (
+                    <option key={m.maVt} value={m.maVt}>
+                      {m.maVt} — {m.tenVt} (Tồn: {m.tonSoSach} {m.donVi})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-            <input
-              list="inv-targets"
-              value={doiTuong}
-              onChange={(e) => setDoiTuong(e.target.value)}
-              placeholder="Dự án / Máy liên quan (VD: Điểm nhấn Quảng trường, Máy A01...)"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-            />
-            <datalist id="inv-targets">
-              {projectNames.map((p) => (
-                <option key={`p-${p}`} value={p} />
-              ))}
-              {machineNames.map((m) => (
-                <option key={`m-${m}`} value={m} />
-              ))}
-            </datalist>
+            {(isCoilPickup || isSplitCluster || isProjectIssue) ? (
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-[11px] font-bold text-slate-600">
+                    {isSplitCluster
+                      ? "Chia từ Dự án *"
+                      : isProjectIssue
+                      ? "Xuất gắn cho Dự án *"
+                      : "Dự án lấy nhựa *"}
+                  </label>
+                  {isSplitCluster && selectedPool && (
+                    <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-extrabold text-sky-700">
+                      Còn chưa chia: {selectedPool.unallocatedKg} Kg
+                    </span>
+                  )}
+                </div>
+                <select
+                  required
+                  value={doiTuong}
+                  onChange={(e) => {
+                    setDoiTuong(e.target.value);
+                    if (isSplitCluster) setGhiChu("");
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                >
+                  <option value="">-- Chọn Dự án --</option>
+                  {projectNames.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Dự án / Máy liên quan
+                </label>
+                <input
+                  list="inv-targets"
+                  value={doiTuong}
+                  onChange={(e) => setDoiTuong(e.target.value)}
+                  placeholder="Dự án / Máy liên quan (VD: Điểm nhấn Quảng trường, Máy A01...)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                />
+                <datalist id="inv-targets">
+                  {projectNames.map((p) => (
+                    <option key={`p-${p}`} value={p} />
+                  ))}
+                  {machineNames.map((m) => (
+                    <option key={`m-${m}`} value={m} />
+                  ))}
+                </datalist>
+              </div>
+            )}
 
-            <input
-              type="text"
-              value={ghiChu}
-              onChange={(e) => setGhiChu(e.target.value)}
-              placeholder="Ghi chú phiếu kho (tuỳ chọn)"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-            />
+            {isCoilPickup ? (
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Máy in lắp nhựa *
+                </label>
+                <select
+                  required
+                  value={ghiChu}
+                  onChange={(e) => setGhiChu(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                >
+                  <option value="">-- Chọn Máy in --</option>
+                  {machineNames.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : isSplitCluster ? (
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Tên tượng nhận nhựa *
+                </label>
+                <select
+                  required
+                  value={ghiChu}
+                  onChange={(e) => setGhiChu(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                >
+                  <option value="">-- Chọn Tên tượng --</option>
+                  {statuesForProject.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={ghiChu}
+                onChange={(e) => setGhiChu(e.target.value)}
+                placeholder="Ghi chú phiếu kho (tuỳ chọn)"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+              />
+            )}
 
-            <PhotoCaptureInput
-              label="Ảnh chứng từ kho"
-              source={`Kho - ${loaiPhieu}`}
-              value={anhChungTu}
-              onChange={setAnhChungTu}
-            />
+            {!isSplitCluster && (
+              <PhotoCaptureInput
+                label={isCoilPickup ? "Ảnh cuộn nhựa / máy lắp" : "Ảnh chứng từ kho"}
+                source={`Kho - ${loaiPhieu}`}
+                value={anhChungTu}
+                onChange={setAnhChungTu}
+              />
+            )}
 
             <button
               type="submit"
               disabled={busyKey === "inv-submit"}
               className="w-full rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white disabled:opacity-50"
             >
-              {busyKey === "inv-submit" ? "Đang ghi vào Sheet..." : "Lưu phiếu biến động kho"}
+              {busyKey === "inv-submit"
+                ? "Đang ghi vào Sheet..."
+                : isCoilPickup
+                ? "Xác nhận Lấy nhựa lắp máy"
+                : isSplitCluster
+                ? "Lưu Chia nhựa cho Cụm tượng"
+                : "Lưu phiếu biến động kho"}
             </button>
           </form>
           )}
+
+          {/* Card A: Nhựa theo Cụm tượng (Đã chia & Còn lại Kg) */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-slate-900">
+                Nhựa theo Cụm tượng (Đã chia &amp; Còn lại Kg)
+              </div>
+              {balanceProjects.length > 1 && (
+                <select
+                  value={plasticProjectFilter}
+                  onChange={(e) => setPlasticProjectFilter(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700"
+                >
+                  <option value="ALL">Tất cả Dự án</option>
+                  {balanceProjects.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {projectPlasticPools.length > 0 && (
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {projectPlasticPools.map((pool) => (
+                  <div
+                    key={pool.duAn}
+                    className="rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px]"
+                  >
+                    <div className="truncate font-extrabold text-sky-900">
+                      {pool.duAn}
+                    </div>
+                    <div className="text-slate-700">
+                      Cấp DA: <b>{pool.issuedToProjectKg} Kg</b> • Đã chia tượng:{" "}
+                      <b>{pool.allocatedToClustersKg} Kg</b> • Chưa chia:{" "}
+                      <b className="text-sky-700">{pool.unallocatedKg} Kg</b>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {filteredBalances.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 py-4 text-center text-xs text-slate-500">
+                Chưa có phiếu Chia nhựa cho Cụm nào. Chọn loại phiếu &ldquo;Chia nhựa cho Cụm&rdquo; ở trên để chia nhựa cho từng tượng.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {filteredBalances.map((b) => {
+                  const low = b.remainingKg <= 0;
+                  const pct = Math.min(100, Math.max(0, b.pctUsed));
+                  return (
+                    <div
+                      key={`${b.duAn}-${b.cumChiTiet}`}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-[11px] font-bold text-blue-700">
+                            {b.duAn}
+                          </div>
+                          <div className="text-sm font-extrabold text-slate-900">
+                            {b.cumChiTiet}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
+                            low
+                              ? "bg-red-100 text-red-700"
+                              : b.remainingKg <= 5
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          Còn lại: {b.remainingKg} Kg
+                        </span>
+                      </div>
+
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          style={{ width: `${pct}%` }}
+                          className={`h-full ${low ? "bg-red-500" : "bg-blue-600"}`}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600">
+                        <span>
+                          Đã chia: <b className="text-slate-900">{b.allocatedKg} Kg</b> • Đã in:{" "}
+                          <b className="text-slate-900">{b.usedTotalKg} Kg</b>{" "}
+                          <span className="text-slate-500">
+                            (Đạt {b.usedGoodKg} Kg + Lỗi {b.usedErrorKg} Kg)
+                          </span>
+                        </span>
+                        <span className="font-bold text-slate-700">{b.pctUsed}%</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Card B: Thống kê Lấy nhựa lắp máy theo Ngày (Số cuộn) */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-slate-900">
+                Thống kê Lấy nhựa lắp máy theo Ngày (Số cuộn)
+              </div>
+              <span className="text-[11px] font-bold text-slate-500">
+                {dailyPlasticDays.length} ngày
+              </span>
+            </div>
+
+            {dailyPlasticDays.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 py-4 text-center text-xs text-slate-500">
+                Chưa có lượt lấy nhựa lắp máy nào.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {dailyPlasticDays.slice(0, 15).map((day) => {
+                  const isOpen =
+                    (expandedCoilDay ?? dailyPlasticDays[0]?.ngay) === day.ngay;
+                  const clusterSummary = Object.entries(day.byCluster)
+                    .filter(([, v]) => v > 0)
+                    .map(([k, v]) => `${k.replace("Cụm ", "")}: ${v}`)
+                    .join(" • ");
+                  return (
+                    <div
+                      key={day.ngay}
+                      className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/50"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedCoilDay(isOpen ? "" : day.ngay)
+                        }
+                        className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left active:bg-slate-100"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-extrabold text-slate-900">
+                              Ngày {day.ngay}
+                            </span>
+                            <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-extrabold text-blue-800">
+                              {day.totalCoils} cuộn ({day.count} lượt)
+                            </span>
+                          </div>
+                          {clusterSummary && (
+                            <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                              {clusterSummary}
+                            </div>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-bold text-blue-700">
+                          {isOpen ? "Thu gọn" : "Chi tiết"}
+                        </span>
+                      </button>
+
+                      {isOpen && (
+                        <div className="divide-y divide-slate-100 border-t border-slate-200 bg-white">
+                          {day.items.map((item) => (
+                            <div
+                              key={item.id}
+                              className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="font-bold text-slate-900">
+                                  {item.mayIn || "Chưa rõ máy"} •{" "}
+                                  <span className="text-blue-700">
+                                    {item.soCuon} cuộn
+                                  </span>
+                                </div>
+                                <div className="truncate text-slate-500">
+                                  {item.gio} • {item.nguoiLap} • {item.duAn}
+                                </div>
+                              </div>
+                              {item.anhChungTu && (
+                                <DeckThumb
+                                  items={[
+                                    {
+                                      url: item.anhChungTu,
+                                      label: "Cuộn nhựa",
+                                      stage: "doc",
+                                    },
+                                  ]}
+                                />
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
           {(subTab === "inventory" || subTab === "stock") && (
           <div className="space-y-2">
@@ -705,7 +1114,9 @@ export function AdminTab({
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="font-bold text-slate-900">
-                      {tx.loaiPhieu}: {tx.maVt} ({tx.soLuong})
+                      {tx.loaiPhieu}
+                      {tx.maVt ? `: ${tx.maVt}` : ""} ({tx.soLuong}
+                      {tx.loaiPhieu === "Lấy nhựa lắp máy" ? " cuộn" : ""})
                     </div>
                     <div className="text-[11px] text-slate-500">
                       {tx.ngay} {tx.gio} • {tx.nguoiLap}
@@ -726,7 +1137,8 @@ export function AdminTab({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* SUBTAB 3: ALLOCATIONS (Phân bổ Cụm máy) */}
       {subTab === "allocations" && (

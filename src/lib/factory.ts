@@ -169,6 +169,46 @@ export interface DailyReportDay extends ReportMetricsRow {
   shifts: DailyReportShift[];
 }
 
+export interface DailyPlasticCoilItem {
+  id: string;
+  gio: string;
+  duAn: string;
+  mayIn: string;
+  cumMay: string;
+  soCuon: number;
+  nguoiLap: string;
+  anhChungTu: string;
+}
+
+export interface DailyPlasticDay {
+  ngay: string;
+  sortKey: number;
+  totalCoils: number;
+  count: number;
+  byCluster: Record<string, number>;
+  byProject: Record<string, number>;
+  items: DailyPlasticCoilItem[];
+}
+
+export interface ClusterPlasticBalance {
+  duAn: string;
+  cumChiTiet: string;
+  allocatedKg: number;
+  usedGoodKg: number;
+  usedErrorKg: number;
+  usedTotalKg: number;
+  remainingKg: number;
+  pctUsed: number;
+  lastAllocatedAt: string;
+}
+
+export interface ProjectPlasticPool {
+  duAn: string;
+  issuedToProjectKg: number;
+  allocatedToClustersKg: number;
+  unallocatedKg: number;
+}
+
 function summarizeReportBucket(label: string, bucket: PrintRun[]): ReportMetricsRow {
   let ht = 0;
   let choBg = 0;
@@ -1113,17 +1153,38 @@ export async function buildFactoryBootstrap(
       };
     });
 
-  // Inventory
+  // Inventory & Plastic Tracking (Daily coils + Project Pool + Per-statue Balance)
   const kvtRows = snapshot.data["Kho vật tư"] || [];
   const bdRows = snapshot.data["Biến động Kho"] || [];
   const deltaMap = new Map<string, number>();
   const transactions = [];
+
+  const dailyCoilsMap = new Map<string, DailyPlasticDay>();
+  const projectPoolMap = new Map<
+    string,
+    { issued: number; allocated: number }
+  >();
+  const clusterAllocMap = new Map<
+    string,
+    { duAn: string; cumChiTiet: string; allocatedKg: number; lastAllocatedAt: string }
+  >();
+
   for (let i = 1; i < bdRows.length; i++) {
     const r = bdRows[i];
     if (!r || !r[0]) continue;
+    const id = (r[0] || "").trim();
+    const rawNgay = (r[1] || "").trim();
+    const ngayMatch = /^(\d{1,2}\/\d{1,2}\/\d{2,4})/.exec(rawNgay);
+    const ngay = ngayMatch ? ngayMatch[1] : rawNgay;
+    const gio = (r[2] || "").trim();
     const loaiPhieu = (r[3] || "").trim();
     const maVt = (r[4] || "").trim();
     const sl = parseViNumber(r[5]);
+    const doiTuong = (r[8] || "").trim();
+    const nguoiLap = (r[11] || "").trim();
+    const anhChungTu = resolveImageUrl((r[12] || "").trim(), "Biến động Kho");
+    const ghiChu = (r[13] || "").trim();
+
     if (maVt) {
       if (INFLOW_TYPES.has(loaiPhieu)) {
         deltaMap.set(maVt, (deltaMap.get(maVt) || 0) + sl);
@@ -1131,19 +1192,150 @@ export async function buildFactoryBootstrap(
         deltaMap.set(maVt, (deltaMap.get(maVt) || 0) - sl);
       }
     }
+
+    if (loaiPhieu === "Lấy nhựa lắp máy" && ngay) {
+      const mayIn = ghiChu;
+      const cumMay = mayIn ? clusterTabFromMachine(mayIn) : "Khác";
+      const existing = dailyCoilsMap.get(ngay) || {
+        ngay,
+        sortKey: parseDateTimeMs(ngay),
+        totalCoils: 0,
+        count: 0,
+        byCluster: {},
+        byProject: {},
+        items: [],
+      };
+      existing.totalCoils = Number((existing.totalCoils + sl).toFixed(2));
+      existing.count += 1;
+      existing.byCluster[cumMay] = Number(
+        ((existing.byCluster[cumMay] || 0) + sl).toFixed(2)
+      );
+      if (doiTuong) {
+        existing.byProject[doiTuong] = Number(
+          ((existing.byProject[doiTuong] || 0) + sl).toFixed(2)
+        );
+      }
+      existing.items.push({
+        id,
+        gio,
+        duAn: doiTuong,
+        mayIn,
+        cumMay,
+        soCuon: sl,
+        nguoiLap,
+        anhChungTu,
+      });
+      dailyCoilsMap.set(ngay, existing);
+    }
+
+    if (
+      (loaiPhieu === "Xuất nhựa cho Dự án" || loaiPhieu === "Nhập nhựa dự án") &&
+      doiTuong
+    ) {
+      const pPool = projectPoolMap.get(doiTuong) || { issued: 0, allocated: 0 };
+      pPool.issued += sl;
+      projectPoolMap.set(doiTuong, pPool);
+    }
+
+    if (loaiPhieu === "Chia nhựa cho Cụm" && doiTuong) {
+      const pPool = projectPoolMap.get(doiTuong) || { issued: 0, allocated: 0 };
+      pPool.allocated += sl;
+      projectPoolMap.set(doiTuong, pPool);
+
+      const cumChiTiet = ghiChu;
+      if (cumChiTiet) {
+        const key = `${doiTuong} | ${cumChiTiet}`;
+        const cAlloc = clusterAllocMap.get(key) || {
+          duAn: doiTuong,
+          cumChiTiet,
+          allocatedKg: 0,
+          lastAllocatedAt: "",
+        };
+        cAlloc.allocatedKg += sl;
+        cAlloc.lastAllocatedAt = `${ngay} ${gio}`.trim();
+        clusterAllocMap.set(key, cAlloc);
+      }
+    }
+
     transactions.push({
-      id: (r[0] || "").trim(),
-      ngay: (r[1] || "").trim(),
-      gio: (r[2] || "").trim(),
+      id,
+      ngay,
+      gio,
       loaiPhieu,
       maVt,
       soLuong: sl,
-      doiTuong: (r[8] || "").trim(),
-      nguoiLap: (r[11] || "").trim(),
-      anhChungTu: resolveImageUrl((r[12] || "").trim(), "Biến động Kho"),
-      ghiChu: (r[13] || "").trim(),
+      doiTuong,
+      nguoiLap,
+      anhChungTu,
+      ghiChu,
     });
   }
+
+  const dailyPlasticDays: DailyPlasticDay[] = Array.from(dailyCoilsMap.values())
+    .map((d) => ({
+      ...d,
+      items: [...d.items].reverse(),
+    }))
+    .sort((a, b) => b.sortKey - a.sortKey)
+    .slice(0, 45);
+
+  const projectPlasticPools: ProjectPlasticPool[] = Array.from(
+    projectPoolMap.entries()
+  )
+    .map(([duAn, p]) => ({
+      duAn,
+      issuedToProjectKg: Number(p.issued.toFixed(2)),
+      allocatedToClustersKg: Number(p.allocated.toFixed(2)),
+      unallocatedKg: Number((p.issued - p.allocated).toFixed(2)),
+    }))
+    .sort((a, b) => a.duAn.localeCompare(b.duAn, "vi"));
+
+  // Sum print usage per (duAn | cumChiTiet)
+  const usageByCluster = new Map<string, { goodG: number; errorG: number }>();
+  for (const run of snapshot.runs) {
+    if (!run.duAn || !run.cumChiTiet) continue;
+    const isGood =
+      run.trangThai === "Hoàn thành" ||
+      run.trangThai === "Đạt" ||
+      run.trangThai === "Chờ bàn giao";
+    const isError = run.trangThai === "Lỗi" || run.trangThai === "Không đạt";
+    if (!isGood && !isError) continue;
+    const k = `${run.duAn} | ${run.cumChiTiet}`;
+    const u = usageByCluster.get(k) || { goodG: 0, errorG: 0 };
+    if (isGood) u.goodG += run.klTongGram || 0;
+    else u.errorG += run.klTongGram || 0;
+    usageByCluster.set(k, u);
+  }
+
+  const clusterPlasticBalances: ClusterPlasticBalance[] = Array.from(
+    clusterAllocMap.entries()
+  )
+    .map(([k, alloc]) => {
+      const u = usageByCluster.get(k) || { goodG: 0, errorG: 0 };
+      const allocatedKg = Number(alloc.allocatedKg.toFixed(2));
+      const usedGoodKg = Number((u.goodG / 1000).toFixed(2));
+      const usedErrorKg = Number((u.errorG / 1000).toFixed(2));
+      const usedTotalKg = Number((usedGoodKg + usedErrorKg).toFixed(2));
+      const remainingKg = Number((allocatedKg - usedTotalKg).toFixed(2));
+      const pctUsed =
+        allocatedKg > 0 ? Math.round((usedTotalKg * 100) / allocatedKg) : 0;
+      return {
+        duAn: alloc.duAn,
+        cumChiTiet: alloc.cumChiTiet,
+        allocatedKg,
+        usedGoodKg,
+        usedErrorKg,
+        usedTotalKg,
+        remainingKg,
+        pctUsed,
+        lastAllocatedAt: alloc.lastAllocatedAt,
+      };
+    })
+    .sort((a, b) => {
+      const daCmp = a.duAn.localeCompare(b.duAn, "vi");
+      if (daCmp !== 0) return daCmp;
+      return a.cumChiTiet.localeCompare(b.cumChiTiet, "vi", { numeric: true });
+    });
   const materials = [];
   for (let i = 1; i < kvtRows.length; i++) {
     const r = kvtRows[i];
@@ -1251,6 +1443,9 @@ export async function buildFactoryBootstrap(
     allocations,
     projectFiles,
     dailyReports: buildDailyReports(snapshot.runs),
+    dailyPlasticDays,
+    clusterPlasticBalances,
+    projectPlasticPools,
     fetchedAt: getVnNowParts().dateTimeStr,
   };
 }
