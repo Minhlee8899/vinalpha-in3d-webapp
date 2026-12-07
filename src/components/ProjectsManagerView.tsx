@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type { ProjectRow } from "@/lib/factory";
+import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
 interface ProjectsManagerViewProps {
@@ -69,14 +70,6 @@ export function ProjectsManagerView({
   const [showAddModal, setShowAddModal] = useState(false);
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [editTarget, setEditTarget] = useState<ProjectRow | null>(null);
-
-  // Batch add state
-  const [addDuAn, setAddDuAn] = useState(projectNames[0] || "");
-  const [addCum, setAddCum] = useState("");
-  const [addFilesText, setAddFilesText] = useState("");
-  const [addNgayGiao, setAddNgayGiao] = useState("");
-  const [addCopies, setAddCopies] = useState("1");
-  const [addGhiChu, setAddGhiChu] = useState("");
 
   // Clone cluster state
   const [cloneDuAn, setCloneDuAn] = useState(projectNames[0] || "");
@@ -164,37 +157,6 @@ export function ProjectsManagerView({
     }
     return list;
   }, [projectFiles, selectedProject, selectedCum, query]);
-
-  async function handleBatchCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          duAn: addDuAn,
-          cumChiTiet: addCum,
-          filesText: addFilesText,
-          ngayGiaoHang: addNgayGiao,
-          soBanNhanBan: Number(addCopies || 1),
-          ghiChu: addGhiChu,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Không tạo được file");
-      setShowAddModal(false);
-      setAddFilesText("");
-      setAddGhiChu("");
-      setMsg({ type: "ok", text: json.message || "Đã thêm vào Dự án" });
-      await onAfterMutate();
-    } catch (err) {
-      setMsg({ type: "err", text: err instanceof Error ? err.message : "Lỗi" });
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function handleCloneCluster(e: React.FormEvent) {
     e.preventDefault();
@@ -541,8 +503,6 @@ export function ProjectsManagerView({
               type="button"
               onClick={() => {
                 setShowFabMenu(false);
-                setAddDuAn(selectedProject || projectNames[0] || "");
-                setAddCum(selectedCum || "");
                 setShowAddModal(true);
               }}
               className="flex w-full items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-left"
@@ -553,7 +513,7 @@ export function ProjectsManagerView({
                   Thêm Dự án mới / Nhập nhiều File
                 </div>
                 <div className="text-xs text-blue-700">
-                  Gõ tên Dự án mới hoặc chọn dự án cũ, dán nhiều tên file
+                  Chọn dự án, tên tượng thả xuống và nhập nhiều file
                 </div>
               </div>
             </button>
@@ -587,101 +547,20 @@ export function ProjectsManagerView({
       )}
 
       {/* Modal Add Batch */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <h3 className="text-base font-extrabold text-slate-900">
-                Thêm Dự án / Nhập nhiều File
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAddModal(false)}
-                className="rounded-xl bg-slate-100 p-2 text-slate-600"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleBatchCreate} className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Tên Dự án (chọn hoặc gõ mới) *
-                </label>
-                <input
-                  list="pm-proj-names"
-                  required
-                  value={addDuAn}
-                  onChange={(e) => setAddDuAn(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900"
-                />
-                <datalist id="pm-proj-names">
-                  {projectNames.map((p) => (
-                    <option key={p} value={p} />
-                  ))}
-                </datalist>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Cụm chi tiết *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={addCum}
-                  onChange={(e) => setAddCum(e.target.value)}
-                  placeholder="VD: CG.QT.DN.12"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Danh sách File (nhập nhiều, mỗi dòng 1 file) *
-                </label>
-                <textarea
-                  rows={5}
-                  required
-                  value={addFilesText}
-                  onChange={(e) => setAddFilesText(e.target.value)}
-                  placeholder={"FILE_001\nFILE_002"}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={addNgayGiao}
-                  onChange={(e) => setAddNgayGiao(e.target.value)}
-                  placeholder="Ngày giao (VD: 20/12/2026)"
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-                />
-                <input
-                  type="number"
-                  min="1"
-                  max="20"
-                  value={addCopies}
-                  onChange={(e) => setAddCopies(e.target.value)}
-                  placeholder="Số bản nhân bản"
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900"
-                />
-              </div>
-              <input
-                type="text"
-                value={addGhiChu}
-                onChange={(e) => setAddGhiChu(e.target.value)}
-                placeholder="Ghi chú (tuỳ chọn)"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-              />
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white"
-              >
-                {busy ? "Đang lưu..." : "Lưu lên Google Sheet"}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+      <AddProjectFilesModal
+        open={showAddModal}
+        projectFiles={projectFiles}
+        projectNames={projectNames}
+        defaultDuAn={selectedProject || undefined}
+        defaultCum={
+          selectedCum && selectedCum !== "(Chung)" ? selectedCum : undefined
+        }
+        onClose={() => setShowAddModal(false)}
+        onSuccess={async (text) => {
+          setMsg({ type: "ok", text });
+          await onAfterMutate();
+        }}
+      />
 
       {/* Modal Clone Cluster */}
       {showCloneModal && (
@@ -725,7 +604,7 @@ export function ProjectsManagerView({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Cụm tượng nguồn *
+                  Tên tượng nguồn *
                 </label>
                 <select
                   value={cloneSourceCum}
@@ -741,7 +620,7 @@ export function ProjectsManagerView({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Tên Cụm tượng mới *
+                  Tên tượng mới *
                 </label>
                 <input
                   type="text"

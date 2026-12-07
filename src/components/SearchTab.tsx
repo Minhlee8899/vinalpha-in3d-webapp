@@ -9,9 +9,9 @@ import {
   RotateCcw,
   Search,
   Sparkles,
-  X,
 } from "lucide-react";
 import type { ProjectRow } from "@/lib/factory";
+import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
 interface SearchTabProps {
@@ -74,13 +74,6 @@ export function SearchTab({
 
   // Batch add files modal
   const [showAdd, setShowAdd] = useState(false);
-  const [addDuAn, setAddDuAn] = useState(projectNames[0] || "");
-  const [addCum, setAddCum] = useState("");
-  const [addFilesText, setAddFilesText] = useState("");
-  const [addNgayGiao, setAddNgayGiao] = useState("");
-  const [addCopies, setAddCopies] = useState("1");
-  const [addGhiChu, setAddGhiChu] = useState("");
-  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Level 1: Summaries grouped by Dự án
@@ -177,40 +170,6 @@ export function SearchTab({
     return base;
   }, [projectFiles, projectScopedFiles, selectedProject, selectedStatus, query]);
 
-  async function handleBatchCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          duAn: addDuAn,
-          cumChiTiet: addCum,
-          filesText: addFilesText,
-          ngayGiaoHang: addNgayGiao,
-          soBanNhanBan: Number(addCopies || 1),
-          ghiChu: addGhiChu,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setMsg({ type: "err", text: json.error || "Không thêm được file" });
-      } else {
-        setShowAdd(false);
-        setAddFilesText("");
-        setAddGhiChu("");
-        setMsg({ type: "ok", text: json.message || "Đã thêm file vào Dự án" });
-        await onAfterMutate();
-      }
-    } catch {
-      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const showFileList = Boolean(
     query.trim() || (selectedProject && selectedStatus !== null)
   );
@@ -259,10 +218,7 @@ export function SearchTab({
           {canSlice && (
             <button
               type="button"
-              onClick={() => {
-                setAddDuAn(selectedProject || projectNames[0] || "");
-                setShowAdd(true);
-              }}
+              onClick={() => setShowAdd(true)}
               className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:bg-blue-700"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -531,122 +487,18 @@ export function SearchTab({
       )}
 
       {/* Modal thêm file hàng loạt */}
-      {showAdd && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <h3 className="text-base font-extrabold text-slate-900">
-                Thêm File / Dự án hàng loạt
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAdd(false)}
-                className="rounded-xl bg-slate-100 p-2 text-slate-600"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleBatchCreate} className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Tên Dự án (chọn hoặc gõ dự án mới) *
-                </label>
-                <input
-                  list="project-names-list"
-                  required
-                  value={addDuAn}
-                  onChange={(e) => setAddDuAn(e.target.value)}
-                  placeholder="VD: Điểm nhấn Quảng trường"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900"
-                />
-                <datalist id="project-names-list">
-                  {projectNames.map((p) => (
-                    <option key={p} value={p} />
-                  ))}
-                </datalist>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Cụm chi tiết *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={addCum}
-                  onChange={(e) => setAddCum(e.target.value)}
-                  placeholder="VD: CG.QT.DN.2"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Danh sách Tên File (mỗi dòng 1 file) *
-                </label>
-                <textarea
-                  rows={5}
-                  required
-                  value={addFilesText}
-                  onChange={(e) => setAddFilesText(e.target.value)}
-                  placeholder={"FILE_001\nFILE_002\nFILE_003"}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-600">
-                    Ngày giao hàng
-                  </label>
-                  <input
-                    type="text"
-                    value={addNgayGiao}
-                    onChange={(e) => setAddNgayGiao(e.target.value)}
-                    placeholder="VD: 15/12/2026"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-600">
-                    Số bản nhân bản
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="20"
-                    value={addCopies}
-                    onChange={(e) => setAddCopies(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Ghi chú
-                </label>
-                <input
-                  type="text"
-                  value={addGhiChu}
-                  onChange={(e) => setAddGhiChu(e.target.value)}
-                  placeholder="Tuỳ chọn..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white disabled:opacity-60"
-              >
-                {busy ? "Đang ghi lên Google Sheet..." : "Lưu danh sách File"}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+      <AddProjectFilesModal
+        open={showAdd}
+        projectFiles={projectFiles}
+        projectNames={projectNames}
+        defaultDuAn={selectedProject || undefined}
+        defaultCum={cumFilter !== "ALL" ? cumFilter : undefined}
+        onClose={() => setShowAdd(false)}
+        onSuccess={async (text) => {
+          setMsg({ type: "ok", text });
+          await onAfterMutate();
+        }}
+      />
     </div>
   );
 }

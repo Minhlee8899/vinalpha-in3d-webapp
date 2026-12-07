@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
 
     if (!duAn || !cumChiTiet || rawNames.length === 0) {
       return NextResponse.json(
-        { error: "Vui lòng nhập Dự án, Cụm chi tiết và ít nhất 1 Tên File" },
+        { error: "Vui lòng chọn Dự án, Tên tượng và nhập ít nhất 1 Tên File" },
         { status: 400 }
       );
     }
