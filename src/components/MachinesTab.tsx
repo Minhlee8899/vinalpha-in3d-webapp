@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   QrCode,
   Search,
@@ -374,8 +374,23 @@ export function MachineActionDrawer({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
 
+  const openedMachineIdRef = useRef<string | null>(null);
+  const loadedOptionsKeyRef = useRef<string | null>(null);
+
+  // Effect A: Reset drawer mode & form inputs ONLY when opening a different machine or reopening after close
   useEffect(() => {
-    if (!selectedMachine) return;
+    if (!selectedMachine) {
+      openedMachineIdRef.current = null;
+      loadedOptionsKeyRef.current = null;
+      return;
+    }
+    if (openedMachineIdRef.current === selectedMachine.id) {
+      return;
+    }
+
+    openedMachineIdRef.current = selectedMachine.id;
+    loadedOptionsKeyRef.current = null;
+
     setMode("main");
     setMsg(null);
     setKlTong("");
@@ -394,38 +409,77 @@ export function MachineActionDrawer({
     setShowHistory(false);
     setChayDau2(false);
     setCumDau2("");
-    if (selectedMachine.activeRuns[0]) {
+    setActiveRunId(selectedMachine.activeRuns[0]?.id || "");
+  }, [selectedMachine]);
+
+  // Effect B: Keep activeRunId valid if background sync updates activeRuns without resetting mode or inputs
+  useEffect(() => {
+    if (!selectedMachine?.activeRuns.length) return;
+    if (!selectedMachine.activeRuns.some((r) => r.id === activeRunId)) {
       setActiveRunId(selectedMachine.activeRuns[0].id);
     }
+  }, [selectedMachine, activeRunId]);
 
-    if (selectedMachine.status === "Rảnh" || selectedMachine.status === "Bảo trì") {
-      const applyTree = (tree: PrintOptionsTree) => {
-        setOptionsTree(tree);
-        const firstDa =
-          Object.keys(tree).sort((a, b) => a.localeCompare(b, "vi"))[0] || "";
-        setDuAn(firstDa);
-        const firstCum = firstDa
-          ? Object.keys(tree[firstDa] || {}).sort((a, b) => a.localeCompare(b, "vi"))[0] || ""
-          : "";
-        setCumChiTiet(firstCum);
-        const firstFile =
-          firstDa && firstCum ? tree[firstDa][firstCum]?.[0]?.tenFile || "" : "";
-        setTenFile(firstFile);
-      };
-
-      const preloaded = printOptionsByCluster?.[selectedMachine.cum];
-      if (preloaded) {
-        setLoadingOpts(false);
-        applyTree(preloaded);
-      } else {
-        setLoadingOpts(true);
-        fetch(`/api/print/options?cum=${encodeURIComponent(selectedMachine.cum)}`)
-          .then((r) => r.json())
-          .then((json) => applyTree(json.tree || {}))
-          .catch(() => setMsg({ type: "err", text: "Không tải được danh sách file" }))
-          .finally(() => setLoadingOpts(false));
-      }
+  // Effect C: Load print options once per opened idle/maintenance machine without overwriting user selections
+  useEffect(() => {
+    if (
+      !selectedMachine ||
+      (selectedMachine.status !== "Rảnh" && selectedMachine.status !== "Bảo trì")
+    ) {
+      return;
     }
+
+    const key = `${selectedMachine.id}:${selectedMachine.cum}`;
+    const preloaded = printOptionsByCluster?.[selectedMachine.cum];
+
+    if (loadedOptionsKeyRef.current === key) {
+      if (preloaded) {
+        setOptionsTree(preloaded);
+      }
+      return;
+    }
+
+    loadedOptionsKeyRef.current = key;
+    let cancelled = false;
+
+    const applyTree = (tree: PrintOptionsTree) => {
+      if (cancelled) return;
+      setOptionsTree(tree);
+      const firstDa =
+        Object.keys(tree).sort((a, b) => a.localeCompare(b, "vi"))[0] || "";
+      setDuAn(firstDa);
+      const firstCum = firstDa
+        ? Object.keys(tree[firstDa] || {}).sort((a, b) => a.localeCompare(b, "vi"))[0] || ""
+        : "";
+      setCumChiTiet(firstCum);
+      const firstFile =
+        firstDa && firstCum ? tree[firstDa][firstCum]?.[0]?.tenFile || "" : "";
+      setTenFile(firstFile);
+    };
+
+    if (preloaded) {
+      setLoadingOpts(false);
+      applyTree(preloaded);
+    } else {
+      setLoadingOpts(true);
+      fetch(`/api/print/options?cum=${encodeURIComponent(selectedMachine.cum)}`)
+        .then((r) => r.json())
+        .then((json) => applyTree(json.tree || {}))
+        .catch(() => {
+          if (!cancelled) {
+            setMsg({ type: "err", text: "Không tải được danh sách file" });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setLoadingOpts(false);
+          }
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [selectedMachine, printOptionsByCluster]);
 
   const handleStartPrint = async (e: React.FormEvent) => {

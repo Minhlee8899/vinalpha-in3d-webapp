@@ -109,6 +109,39 @@ const ROUTE_TITLES: Record<AppViewRoute, string> = {
   settings: "Settings",
 };
 
+function LiveClockBadge() {
+  const [liveClock, setLiveClock] = useState("");
+
+  useEffect(() => {
+    const fmt = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    const tick = () => setLiveClock(fmt.format(new Date()));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
+      title="Đồng hồ chạy từng giây • Tự đồng bộ nền mỗi 2 giây"
+    >
+      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+      <span>Live</span>
+      {liveClock && (
+        <span className="font-mono tabular-nums text-slate-700">
+          {liveClock}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export default function HomePage() {
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -125,12 +158,16 @@ export default function HomePage() {
 
   const [qrOpen, setQrOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [liveClock, setLiveClock] = useState("");
+  const qrOpenRef = useRef(false);
   const syncingRef = useRef(false);
   const lastSyncMsRef = useRef(0);
   const lastFingerprintRef = useRef("");
   const failStreakRef = useRef(0);
   const bcRef = useRef<BroadcastChannel | null>(null);
+
+  useEffect(() => {
+    qrOpenRef.current = qrOpen;
+  }, [qrOpen]);
 
   const syncFactory = useCallback(async (fresh = false, silent = false) => {
     if (syncingRef.current && !fresh) return;
@@ -164,9 +201,12 @@ export default function HomePage() {
       if (fresh || fingerprint !== lastFingerprintRef.current) {
         lastFingerprintRef.current = fingerprint;
         setFactory(typed);
-        setSelectedMachine((prev) =>
-          prev ? typed.machines.find((item) => item.id === prev.id) || null : null
-        );
+        setSelectedMachine((prev) => {
+          if (!prev) return null;
+          const next = typed.machines.find((item) => item.id === prev.id) || null;
+          if (!next) return null;
+          return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+        });
         try {
           localStorage.setItem(CACHE_KEY, JSON.stringify(typed));
         } catch {}
@@ -201,6 +241,10 @@ export default function HomePage() {
               if (cached) {
                 const parsed = JSON.parse(cached) as FactoryBootstrap;
                 if (parsed?.user?.maNv === data.user.maNv && parsed.stats) {
+                  lastFingerprintRef.current = JSON.stringify({
+                    ...parsed,
+                    fetchedAt: "",
+                  });
                   setFactory(parsed);
                 }
               }
@@ -215,21 +259,6 @@ export default function HomePage() {
     return () => {
       mounted = false;
     };
-  }, []);
-
-  // Continuous 1-second Vietnam live clock
-  useEffect(() => {
-    const fmt = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Ho_Chi_Minh",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    });
-    const tick = () => setLiveClock(fmt.format(new Date()));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
   }, []);
 
   useEffect(() => {
@@ -247,7 +276,7 @@ export default function HomePage() {
           : 10000;
       timerId = setTimeout(async () => {
         if (cancelled) return;
-        if (document.visibilityState === "visible") {
+        if (document.visibilityState === "visible" && !qrOpenRef.current) {
           await syncFactory(false, true);
         }
         scheduleNext();
@@ -453,18 +482,7 @@ export default function HomePage() {
                 <h1 className="truncate text-sm font-extrabold text-slate-900">
                   {ROUTE_TITLES[activeRoute]}
                 </h1>
-                <span
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
-                  title="Đồng hồ chạy từng giây • Tự đồng bộ nền mỗi 2 giây"
-                >
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                  <span>Live</span>
-                  {liveClock && (
-                    <span className="font-mono tabular-nums text-slate-700">
-                      {liveClock}
-                    </span>
-                  )}
-                </span>
+                <LiveClockBadge />
               </div>
               <div className="truncate text-[11px] font-medium text-slate-500">
                 {user.tenNv} ({user.maNv}) • {user.vaiTro}
