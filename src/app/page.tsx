@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  BarChart3,
   CheckSquare,
   Cpu,
   LayoutDashboard,
@@ -588,9 +589,9 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* Exact AppSheet 5-Tab Primary Bottom Bar */}
+      {/* Primary 6-Tab Bottom Bar */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto grid max-w-2xl grid-cols-5 px-1 py-1.5">
+        <div className="mx-auto grid max-w-2xl grid-cols-6 px-1 py-1.5">
           {[
             {
               key: "dashboard" as AppViewRoute,
@@ -622,9 +623,20 @@ export default function HomePage() {
               icon: Search,
               badge: 0,
             },
+            {
+              key: "reports" as AppViewRoute,
+              label: "Báo cáo",
+              icon: BarChart3,
+              badge: 0,
+            },
           ].map((item) => {
             const Icon = item.icon;
-            const active = activeRoute === item.key;
+            const active =
+              item.key === "reports"
+                ? activeRoute === "reports" ||
+                  activeRoute === "report_projects" ||
+                  activeRoute === "report_errors"
+                : activeRoute === item.key;
             return (
               <button
                 key={item.key}
@@ -633,6 +645,9 @@ export default function HomePage() {
                   if (item.key === "clusters") {
                     setInitialMachineFilterStatus("");
                   }
+                  if (item.key === "reports") {
+                    setReportSubTab("daily");
+                  }
                   setActiveRoute(item.key);
                 }}
                 className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
@@ -640,9 +655,9 @@ export default function HomePage() {
                 }`}
               >
                 <Icon className="h-5 w-5" />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
                 {item.badge > 0 && (
-                  <span className="absolute right-2.5 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
+                  <span className="absolute right-2 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
                     {item.badge}
                   </span>
                 )}
