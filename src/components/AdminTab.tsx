@@ -30,6 +30,8 @@ import type {
 } from "@/lib/factory";
 import { DeckThumb, PhotoCaptureInput, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 import { TelegramSettingsPanel } from "./TelegramSettingsPanel";
+import { AiSettingsPanel } from "./AiSettingsPanel";
+import { VoiceInputButton } from "./VoiceInputButton";
 
 export type AdminSubTab =
   | "errors"
@@ -581,15 +583,24 @@ export function AdminTab({
 
                 {canFix && !done && (
                   <div className="space-y-2 pt-1">
-                    <input
-                      type="text"
-                      value={fixNotes[err.id] ?? ""}
-                      onChange={(e) =>
-                        setFixNotes((prev) => ({ ...prev, [err.id]: e.target.value }))
-                      }
-                      placeholder="Biện pháp sửa chữa (VD: Thay đầu phun, căn bàn...)"
-                      className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={fixNotes[err.id] ?? ""}
+                        onChange={(e) =>
+                          setFixNotes((prev) => ({ ...prev, [err.id]: e.target.value }))
+                        }
+                        placeholder="Biện pháp sửa chữa (VD: Thay đầu phun, căn bàn...)"
+                        className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900"
+                      />
+                      <VoiceInputButton
+                        context="repair"
+                        compact
+                        onResult={(v) =>
+                          setFixNotes((prev) => ({ ...prev, [err.id]: v.cleanText }))
+                        }
+                      />
+                    </div>
                     <div className="flex gap-2">
                       {!fixing && (
                         <button
@@ -1439,6 +1450,7 @@ export function AdminTab({
           </div>
 
           {canManage && <TelegramSettingsPanel />}
+          {canManage && <AiSettingsPanel />}
         </div>
       )}
 

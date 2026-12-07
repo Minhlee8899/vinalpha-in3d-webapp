@@ -19,6 +19,7 @@ import {
   parseDateTimeMs,
   parseViNumber,
 } from "./sheets";
+import { computeFactoryAiInsights } from "./ai-analytics";
 
 export {
   CLUSTER_TABS,
@@ -1459,6 +1460,17 @@ export async function buildFactoryBootstrap(
     new Set(snapshot.projectRows.map((p) => p.duAn).filter(Boolean))
   ).sort((a, b) => a.localeCompare(b, "vi"));
   const allocations = parseAllocationRows(snapshot.data["Phân bổ Cụm máy"] || []);
+  const vnNow = getVnNowParts();
+  const aiInsights = computeFactoryAiInsights({
+    vnTodayDateStr: vnNow.dateStr,
+    machines: snapshot.machines,
+    runs: snapshot.runs,
+    errorRows: snapshot.errorRows,
+    projectRows: snapshot.projectRows,
+    printOptionsByCluster,
+    clusterPlasticBalances,
+    projectStats: stats.projects,
+  });
 
   return {
     user,
@@ -1489,6 +1501,7 @@ export async function buildFactoryBootstrap(
     dailyPlasticDays,
     clusterPlasticBalances,
     projectPlasticPools,
-    fetchedAt: getVnNowParts().dateTimeStr,
+    aiInsights,
+    fetchedAt: vnNow.dateTimeStr,
   };
 }

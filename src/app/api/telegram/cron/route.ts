@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { buildTelegramAiSection } from "@/lib/ai-gemini";
 import { loadFactorySnapshot } from "@/lib/factory";
 import {
   buildKpiReportHtml,
@@ -38,7 +39,8 @@ export async function GET(req: NextRequest) {
         ? buildKpiReportHtml(snapshot, 7)
         : buildShiftOrDailyReportHtml(snapshot, "daily");
 
-    const sent = await sendTelegramAlert("ketca", html);
+    const aiSection = await buildTelegramAiSection(type);
+    const sent = await sendTelegramAlert("ketca", `${html}${aiSection}`);
     return NextResponse.json({ ok: sent.ok, type, sent });
   } catch (err) {
     return NextResponse.json(

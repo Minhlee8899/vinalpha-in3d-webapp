@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, isManagerRole } from "@/lib/auth";
+import { buildTelegramAiSection } from "@/lib/ai-gemini";
 import { loadFactorySnapshot } from "@/lib/factory";
 import { getVnNowParts } from "@/lib/sheets";
 import {
@@ -90,7 +91,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Loại báo cáo không hợp lệ" }, { status: 400 });
     }
 
-    const sent = await sendTelegramAlert("ketca", html);
+    const aiSection = await buildTelegramAiSection(type);
+    const sent = await sendTelegramAlert("ketca", `${html}${aiSection}`);
     if (!sent.ok) {
       return NextResponse.json(
         { error: sent.error || "Không gửi được báo cáo Telegram" },

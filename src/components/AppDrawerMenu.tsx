@@ -21,6 +21,7 @@ import {
   Settings,
   ShieldAlert,
   Sliders,
+  Sparkles,
   Users,
   X,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import type { AuthUser } from "./AuthGate";
 
 export type AppViewRoute =
   | "dashboard"
+  | "ai"
   | "clusters"
   | "handover"
   | "reprint"
@@ -62,6 +64,7 @@ interface AppDrawerMenuProps {
     pendingAccounts: number;
     unallocated: number;
     printing: number;
+    aiAlerts?: number;
   };
   onClose: () => void;
   onSelectRoute: (route: AppViewRoute) => void;
@@ -95,6 +98,13 @@ export function AppDrawerMenu({
       title: "Vận hành chính",
       items: [
         { route: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+        {
+          route: "ai",
+          label: "Trợ lý AI Xưởng",
+          icon: Sparkles,
+          badge: counts.aiAlerts || 0,
+          badgeColor: "bg-violet-600 text-white",
+        },
         { route: "clusters", label: "Chọn Cụm", icon: Cpu },
         {
           route: "handover",

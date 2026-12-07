@@ -307,11 +307,13 @@ export function PhotoCaptureInput({
   source,
   value,
   onChange,
+  onDataUrlReady,
 }: {
   label: string;
   source: string;
   value: string;
   onChange: (url: string) => void;
+  onDataUrlReady?: (dataUrl: string) => void;
 }) {
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -324,6 +326,7 @@ export function PhotoCaptureInput({
     setErr(null);
     try {
       const dataUrl = await compressImageToDataUrl(file);
+      onDataUrlReady?.(dataUrl);
       const res = await fetch("/api/upload-image", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -348,7 +351,10 @@ export function PhotoCaptureInput({
         {value && (
           <button
             type="button"
-            onClick={() => onChange("")}
+            onClick={() => {
+              onChange("");
+              onDataUrlReady?.("");
+            }}
             className="inline-flex items-center gap-1 text-[11px] font-bold text-red-600"
           >
             <Trash2 className="h-3 w-3" />

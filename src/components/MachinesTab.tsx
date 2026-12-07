@@ -16,7 +16,9 @@ import {
   ArrowLeft,
   ChevronRight,
   Layers,
+  Loader2,
   Package,
+  Sparkles,
 } from "lucide-react";
 import type {
   ClusterOverviewRow,
@@ -27,12 +29,17 @@ import type {
   ProjectRow,
 } from "@/lib/factory";
 import {
+  pickBestDispatchForMachine,
+  type FactoryAiInsights,
+} from "@/lib/ai-analytics";
+import {
   ERROR_GROUPS,
   ERROR_SUGGESTIONS_DEFAULT,
   ERROR_SUGGESTIONS_FILE,
   validateErrorDescription,
 } from "@/lib/constants";
 import { PhotoCaptureInput, PhotoStrip, type PhotoStage } from "./ImageWidgets";
+import { VoiceInputButton } from "./VoiceInputButton";
 
 const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
   "Tất cả",
@@ -315,6 +322,7 @@ export function MachineActionDrawer({
   projectNames = [],
   projectFiles = [],
   clusterPlasticBalances = [],
+  aiInsights,
   canFix,
   canManage,
   currentUserMaNv,
@@ -326,6 +334,7 @@ export function MachineActionDrawer({
   projectNames?: string[];
   projectFiles?: ProjectRow[];
   clusterPlasticBalances?: ClusterPlasticBalance[];
+  aiInsights?: FactoryAiInsights | null;
   canFix?: boolean;
   canManage?: boolean;
   currentUserMaNv?: string;
@@ -389,6 +398,13 @@ export function MachineActionDrawer({
   const [plQty, setPlQty] = useState("1");
   const [plAnh, setPlAnh] = useState("");
 
+  // AI Vision & Hint state
+  const [finAnhDataUrl, setFinAnhDataUrl] = useState("");
+  const [errAnhDataUrl, setErrAnhDataUrl] = useState("");
+  const [plAnhDataUrl, setPlAnhDataUrl] = useState("");
+  const [aiVisionBusy, setAiVisionBusy] = useState(false);
+  const [aiHint, setAiHint] = useState<string | null>(null);
+
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
 
@@ -432,6 +448,10 @@ export function MachineActionDrawer({
     setPlUnitKg(1);
     setPlQty(selectedMachine.cum === "IEMAI" ? "5" : "1");
     setPlAnh("");
+    setFinAnhDataUrl("");
+    setErrAnhDataUrl("");
+    setPlAnhDataUrl("");
+    setAiHint(null);
     setActiveRunId(selectedMachine.activeRuns[0]?.id || "");
   }, [selectedMachine]);
 
@@ -860,7 +880,101 @@ export function MachineActionDrawer({
     }
   };
 
+  const handleRunVision = async (task: "scale" | "error" | "plastic") => {
+    const dataUrl =
+      task === "scale"
+        ? finAnhDataUrl
+        : task === "error"
+        ? errAnhDataUrl
+        : plAnhDataUrl;
+    if (!dataUrl) {
+      setMsg({ type: "err", text: "Vui lòng chụp ảnh trước rồi bấm AI phân tích" });
+      return;
+    }
+    setAiVisionBusy(true);
+    setAiHint(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/ai/vision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task, imageDataUrl: dataUrl }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setMsg({ type: "err", text: json.error || "AI không đọc được ảnh này" });
+        return;
+      }
+      if (task === "scale") {
+        const r = json.result as {
+          grams: number | null;
+          confidence: string;
+          rawReading: string;
+          note: string;
+        };
+        if (r.grams && r.grams > 0) {
+          setKlTong(String(r.grams));
+          setAiHint(
+            `AI đọc cân: ${r.grams}g (${r.rawReading || r.confidence})${r.note ? ` — ${r.note}` : ""}`
+          );
+        } else {
+          setAiHint(
+            `AI chưa thấy rõ số trên cân${r.note ? ` (${r.note})` : ""}. Vui lòng nhập tay.`
+          );
+        }
+      } else if (task === "error") {
+        const r = json.result as {
+          nhomLoi: string;
+          tinhTrangLoi: string;
+          phuongAn: "Cắt" | "Bỏ" | "";
+          confidence: string;
+          note: string;
+        };
+        if (r.nhomLoi) setNhomLoi(r.nhomLoi);
+        if (r.tinhTrangLoi) setTinhTrangLoi(r.tinhTrangLoi);
+        if (r.phuongAn) setPhuongAn(r.phuongAn);
+        setAiHint(
+          `AI chẩn đoán (${r.confidence}): ${r.nhomLoi} • ${r.tinhTrangLoi}${
+            r.phuongAn ? ` • Đề xuất: ${r.phuongAn}` : ""
+          }${r.note ? ` (${r.note})` : ""}`
+        );
+      } else if (task === "plastic") {
+        const r = json.result as {
+          unitKg: 1 | 3 | null;
+          coilCount: number | null;
+          note: string;
+        };
+        if (r.unitKg && !isIemai) setPlUnitKg(r.unitKg);
+        if (r.coilCount) setPlQty(String(r.coilCount));
+        setAiHint(
+          `AI nhận diện: ${r.coilCount ?? "?"} cuộn${
+            r.unitKg ? ` (${r.unitKg} Kg)` : ""
+          }${r.note ? ` — ${r.note}` : ""}`
+        );
+      }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối dịch vụ AI Vision" });
+    } finally {
+      setAiVisionBusy(false);
+    }
+  };
+
   if (!selectedMachine) return null;
+
+  const machineChronicAlert = aiInsights?.chronicMachines.find(
+    (c) =>
+      c.machineId === selectedMachine.id ||
+      c.tenMay === selectedMachine.tenMay
+  );
+  const bestDispatch =
+    selectedMachine.status === "Rảnh" || selectedMachine.status === "Bảo trì"
+      ? pickBestDispatchForMachine(
+          selectedMachine,
+          optionsTree,
+          projectFiles,
+          aiInsights?.chronicMachines || []
+        )
+      : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
@@ -902,6 +1016,34 @@ export function MachineActionDrawer({
                 }`}
               >
                 {msg.text}
+              </div>
+            )}
+
+            {aiHint && (
+              <div className="mb-3 flex items-start gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-900">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-700" />
+                <span>{aiHint}</span>
+              </div>
+            )}
+
+            {machineChronicAlert && (
+              <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-900 space-y-1">
+                <div className="flex items-center gap-1.5 font-extrabold text-rose-800">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Cảnh báo AI sức khỏe máy: {machineChronicAlert.errorRuns}/
+                  {machineChronicAlert.totalRuns} lượt lỗi ({machineChronicAlert.errorRatePct}%)
+                </div>
+                <div>
+                  Hay gặp: <b>{machineChronicAlert.topErrorReason}</b>
+                  {machineChronicAlert.repeatAfterFix
+                    ? " • Từng tái lỗi sau khi sửa"
+                    : ""}
+                </div>
+                {machineChronicAlert.recommendedChecklist[0] && (
+                  <div className="text-rose-700">
+                    Gợi ý kiểm tra: {machineChronicAlert.recommendedChecklist[0]}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1053,7 +1195,23 @@ export function MachineActionDrawer({
                       source={`${selectedMachine.tenMay} - Hoàn thành`}
                       value={finAnhMau}
                       onChange={setFinAnhMau}
+                      onDataUrlReady={setFinAnhDataUrl}
                     />
+                    {finAnhDataUrl && (
+                      <button
+                        type="button"
+                        disabled={aiVisionBusy}
+                        onClick={() => void handleRunVision("scale")}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 py-2 text-xs font-extrabold text-violet-800 active:bg-violet-100 disabled:opacity-50"
+                      >
+                        {aiVisionBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        AI đọc số cân từ ảnh &amp; tự điền Gram
+                      </button>
+                    )}
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -1096,7 +1254,23 @@ export function MachineActionDrawer({
                       source={`${selectedMachine.tenMay} - Lỗi`}
                       value={errAnhMau}
                       onChange={setErrAnhMau}
+                      onDataUrlReady={setErrAnhDataUrl}
                     />
+                    {errAnhDataUrl && (
+                      <button
+                        type="button"
+                        disabled={aiVisionBusy}
+                        onClick={() => void handleRunVision("error")}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 py-2 text-xs font-extrabold text-violet-800 active:bg-violet-100 disabled:opacity-50"
+                      >
+                        {aiVisionBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        AI chẩn đoán ảnh lỗi &amp; gợi ý Nhóm lỗi / Phương án
+                      </button>
+                    )}
 
                     <div>
                       <label className="mb-1 block text-xs font-bold text-slate-600">
@@ -1131,9 +1305,25 @@ export function MachineActionDrawer({
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-slate-600">
-                        Sự cố / Nguyên nhân lỗi cụ thể (VD: Lệch bước, Tắc nhựa...) *
-                      </label>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="block text-xs font-bold text-slate-600">
+                          Sự cố / Nguyên nhân lỗi cụ thể (VD: Lệch bước, Tắc nhựa...) *
+                        </label>
+                        <VoiceInputButton
+                          context="error"
+                          compact
+                          onResult={(v) => {
+                            if (v.nhomLoi) setNhomLoi(v.nhomLoi);
+                            if (v.tinhTrangLoi) setTinhTrangLoi(v.tinhTrangLoi);
+                            else if (v.cleanText) setTinhTrangLoi(v.cleanText);
+                            if (v.phuongAn) setPhuongAn(v.phuongAn);
+                            if (v.klLoiGram && !klLoi) setKlLoi(String(v.klLoiGram));
+                            if (v.chieuCaoCat && !chieuCaoCat)
+                              setChieuCaoCat(String(v.chieuCaoCat));
+                            setAiHint(`Giọng nói đã điền: "${v.cleanText}"`);
+                          }}
+                        />
+                      </div>
                       <div className="mb-2 flex flex-wrap gap-1.5">
                         {presets.map((p) => (
                           <button
@@ -1270,6 +1460,48 @@ export function MachineActionDrawer({
                       </div>
                     ) : (
                       <>
+                        {bestDispatch && (
+                          <div className="rounded-xl border border-violet-200 bg-violet-50/80 p-2.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1 font-extrabold text-violet-900">
+                                  <Sparkles className="h-3.5 w-3.5 text-violet-700" />
+                                  Gợi ý AI ưu tiên
+                                  {bestDispatch.dualHeadPairCum && (
+                                    <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800">
+                                      In Đôi
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="truncate font-bold text-slate-800">
+                                  {bestDispatch.duAn} • {bestDispatch.cumChiTiet} →{" "}
+                                  {bestDispatch.tenFile}
+                                </div>
+                                <div className="text-[10px] text-violet-800">
+                                  {bestDispatch.priorityReason}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDuAn(bestDispatch.duAn);
+                                  setCumChiTiet(bestDispatch.cumChiTiet);
+                                  setTenFile(bestDispatch.tenFile);
+                                  if (
+                                    selectedMachine.isDualHeadModel &&
+                                    bestDispatch.dualHeadPairCum
+                                  ) {
+                                    setChayDau2(true);
+                                    setCumDau2(bestDispatch.dualHeadPairCum);
+                                  }
+                                }}
+                                className="shrink-0 rounded-xl bg-violet-600 px-2.5 py-1.5 text-[11px] font-bold text-white"
+                              >
+                                Chọn ngay
+                              </button>
+                            </div>
+                          </div>
+                        )}
                         <div>
                           <label className="mb-1 block text-xs font-bold text-slate-600">
                             Dự án *
@@ -1406,9 +1638,16 @@ export function MachineActionDrawer({
                 {mode === "maint" && (
                   <form onSubmit={handleReportMaint} className="space-y-3">
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-slate-600">
-                        Lý do / Hạng mục bảo trì *
-                      </label>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="block text-xs font-bold text-slate-600">
+                          Lý do / Hạng mục bảo trì *
+                        </label>
+                        <VoiceInputButton
+                          context="maint"
+                          compact
+                          onResult={(v) => setMaintDesc(v.cleanText)}
+                        />
+                      </div>
                       <input
                         type="text"
                         required
@@ -1650,7 +1889,19 @@ export function MachineActionDrawer({
                   source={`${selectedMachine.tenMay} - Lắp nhựa`}
                   value={plAnh}
                   onChange={setPlAnh}
+                  onDataUrlReady={setPlAnhDataUrl}
                 />
+                {plAnhDataUrl && !isIemai && (
+                  <button
+                    type="button"
+                    disabled={aiVisionBusy}
+                    onClick={() => void handleRunVision("plastic")}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 py-2 text-xs font-extrabold text-violet-800"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    AI đếm cuộn nhựa từ ảnh
+                  </button>
+                )}
 
                 <div className="flex gap-2">
                   <button
@@ -1706,13 +1957,20 @@ export function MachineActionDrawer({
 
                 {canFix && selectedMachine.openError ? (
                   <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                    <input
-                      type="text"
-                      value={fixNote}
-                      onChange={(e) => setFixNote(e.target.value)}
-                      placeholder="Biện pháp sửa chữa (VD: Thay đầu phun mới, căn bàn...)"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={fixNote}
+                        onChange={(e) => setFixNote(e.target.value)}
+                        placeholder="Biện pháp sửa chữa (VD: Thay đầu phun mới, căn bàn...)"
+                        className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                      <VoiceInputButton
+                        context="repair"
+                        compact
+                        onResult={(v) => setFixNote(v.cleanText)}
+                      />
+                    </div>
                     <div className="flex gap-2">
                       {selectedMachine.openError.trangThaiXuLy !== "Đang sửa" && (
                         <button

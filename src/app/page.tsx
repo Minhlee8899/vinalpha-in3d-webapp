@@ -12,6 +12,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  Sparkles,
 } from "lucide-react";
 import { AuthGate, type AuthUser } from "@/components/AuthGate";
 import { matchMachineByQrCode } from "@/lib/constants";
@@ -30,6 +31,8 @@ import { SearchTab } from "@/components/SearchTab";
 import { ProjectsManagerView } from "@/components/ProjectsManagerView";
 import { FloorMapView } from "@/components/FloorMapView";
 import { ReportsView, type ReportSubTab } from "@/components/ReportsView";
+import { AiHubView } from "@/components/AiHubView";
+import type { FactoryAiInsights } from "@/lib/ai-analytics";
 import {
   AdminTab,
   type AdminSubTab,
@@ -80,6 +83,7 @@ interface FactoryBootstrap {
   dailyPlasticDays?: DailyPlasticDay[];
   clusterPlasticBalances?: ClusterPlasticBalance[];
   projectPlasticPools?: ProjectPlasticPool[];
+  aiInsights?: FactoryAiInsights;
   fetchedAt: string;
 }
 
@@ -87,6 +91,7 @@ const CACHE_KEY = "vinalpha_factory_cache_v7";
 
 const ROUTE_TITLES: Record<AppViewRoute, string> = {
   dashboard: "Dashboard",
+  ai: "Trợ lý AI Xưởng",
   clusters: "Chọn Cụm",
   handover: "Bàn giao",
   reprint: "In bù Sau BG",
@@ -493,6 +498,20 @@ export default function HomePage() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => setActiveRoute("ai")}
+              className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold shadow-sm ${
+                activeRoute === "ai"
+                  ? "border-violet-600 bg-violet-600 text-white"
+                  : "border-violet-200 bg-violet-50 text-violet-700"
+              }`}
+              title="Trợ lý AI Xưởng"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">AI</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void syncFactory(true)}
               className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700 shadow-sm active:bg-slate-50"
               title="Đồng bộ Google Sheets"
@@ -535,9 +554,20 @@ export default function HomePage() {
         {activeRoute === "dashboard" && (
           <DashboardTab
             stats={factory?.stats || null}
+            aiInsights={factory?.aiInsights}
             sectionMode="all"
             onOpenQr={() => setQrOpen(true)}
+            onOpenAi={() => setActiveRoute("ai")}
             onNavigate={handleNavigateFromDashboard}
+          />
+        )}
+
+        {activeRoute === "ai" && (
+          <AiHubView
+            insights={factory?.aiInsights}
+            machines={factory?.machines || []}
+            onSelectMachine={(m) => setSelectedMachine(m)}
+            onOpenSettings={() => setActiveRoute("settings")}
           />
         )}
 
@@ -765,6 +795,9 @@ export default function HomePage() {
           pendingAccounts: pendingAccountsCount,
           unallocated: unallocatedCount,
           printing: factory?.stats.machineCounts.printing || 0,
+          aiAlerts:
+            (factory?.aiInsights?.summaryStats.criticalMachineCount || 0) +
+            (factory?.aiInsights?.summaryStats.plasticAlertCount || 0),
         }}
         onClose={() => setDrawerOpen(false)}
         onSelectRoute={(r) => {
@@ -785,6 +818,7 @@ export default function HomePage() {
         projectNames={factory?.projectNames}
         projectFiles={factory?.projectFiles}
         clusterPlasticBalances={factory?.clusterPlasticBalances}
+        aiInsights={factory?.aiInsights}
         canFix={factory?.permissions.canTech}
         canManage={factory?.permissions.canManage}
         currentUserMaNv={user.maNv}
