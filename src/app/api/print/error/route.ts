@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { ERROR_GROUPS, validateErrorDescription } from "@/lib/constants";
 import { ClusterTab, CLUSTER_TABS, loadFactorySnapshot } from "@/lib/factory";
 import { appendAuditLog, appendRow, batchUpdateCells, getVnNowParts } from "@/lib/sheets";
 
@@ -14,7 +15,7 @@ export async function POST(req: NextRequest) {
       nhomLoi?: string;
       tinhTrangLoi?: string;
       chiTietKhac?: string;
-      phuongAn?: "Bỏ" | "Cắt";
+      phuongAn?: "Bỏ" | "Cắt" | "";
       chieuCaoCat?: number;
       klLoiGram?: number;
       anhMau?: string;
@@ -22,21 +23,59 @@ export async function POST(req: NextRequest) {
     };
     const tab = body.tab as ClusterTab;
     const runId = String(body.runId || "").trim();
-    const nhomLoi = String(body.nhomLoi || "Lỗi do máy").trim();
+    const nhomLoi = String(body.nhomLoi || "").trim();
     const tinhTrangLoi = String(body.tinhTrangLoi || "").trim();
     const chiTietKhac = String(body.chiTietKhac || "").trim();
-    const phuongAn = body.phuongAn === "Cắt" ? "Cắt" : "Bỏ";
+    const rawPhuongAn = String(body.phuongAn || "").trim();
     const chieuCaoCat = Number(body.chieuCaoCat || 0);
-    const klLoiGram = Math.max(0, Number(body.klLoiGram || 0));
+    const klLoiGram = Number(body.klLoiGram || 0);
     const anhMau = String(body.anhMau || "").trim();
     const anhBienBan = String(body.anhBienBan || "").trim();
 
     if (!CLUSTER_TABS.includes(tab) || !runId) {
       return NextResponse.json({ error: "Thiếu thông tin phiếu lỗi" }, { status: 400 });
     }
+    if (klLoiGram <= 0) {
+      return NextResponse.json(
+        { error: "Khối lượng phải lớn hơn 0 (Gram)" },
+        { status: 400 }
+      );
+    }
+    if (!anhMau) {
+      return NextResponse.json(
+        { error: "Vui lòng chụp / tải lên Ảnh mẫu" },
+        { status: 400 }
+      );
+    }
+    if (!(ERROR_GROUPS as readonly string[]).includes(nhomLoi)) {
+      return NextResponse.json({ error: "Vui lòng chọn Nhóm lỗi" }, { status: 400 });
+    }
+    const descErr = validateErrorDescription(tinhTrangLoi);
+    if (descErr) {
+      return NextResponse.json({ error: descErr }, { status: 400 });
+    }
+    if (nhomLoi === "Khác" && !chiTietKhac) {
+      return NextResponse.json(
+        { error: "Vui lòng nhập Chi tiết lỗi khác" },
+        { status: 400 }
+      );
+    }
+    if (rawPhuongAn !== "Cắt" && rawPhuongAn !== "Bỏ") {
+      return NextResponse.json(
+        { error: "Vui lòng chọn Phương án xử lý (Cắt hoặc Bỏ)" },
+        { status: 400 }
+      );
+    }
+    const phuongAn: "Cắt" | "Bỏ" = rawPhuongAn;
     if (phuongAn === "Cắt" && chieuCaoCat <= 0) {
       return NextResponse.json(
-        { error: "Phương án Cắt yêu cầu nhập Chiều cao cắt (mm) > 0" },
+        { error: "Chiều cao cắt phải lớn hơn 0" },
+        { status: 400 }
+      );
+    }
+    if (phuongAn === "Bỏ" && !anhBienBan) {
+      return NextResponse.json(
+        { error: "Phương án Bỏ bắt buộc chụp / tải lên Ảnh biên bản" },
         { status: 400 }
       );
     }
@@ -48,10 +87,17 @@ export async function POST(req: NextRequest) {
     }
 
     const vn = getVnNowParts();
+    const storedChiTietKhac = nhomLoi === "Khác" ? chiTietKhac : "";
+    const storedBienBan = phuongAn === "Bỏ" ? anhBienBan : "";
+
     const updates: Array<{ range: string; values: (string | number | boolean)[][] }> = [
       {
         range: `'${tab}'!I${run.rowNum}`,
         values: [["Lỗi"]],
+      },
+      {
+        range: `'${tab}'!J${run.rowNum}:K${run.rowNum}`,
+        values: [[anhMau, storedBienBan]],
       },
       {
         range: `'${tab}'!N${run.rowNum}`,
@@ -64,24 +110,16 @@ export async function POST(req: NextRequest) {
             nhomLoi,
             phuongAn,
             phuongAn === "Cắt" ? chieuCaoCat : "",
-            chiTietKhac,
+            storedChiTietKhac,
             tinhTrangLoi,
           ],
         ],
       },
       {
-        range: `'${tab}'!V${run.rowNum}:Z${run.rowNum}`,
-        values: [[user.tenNv, vn.dateTimeStr, user.maNv, 0, 0]],
+        range: `'${tab}'!V${run.rowNum}:X${run.rowNum}`,
+        values: [[user.tenNv, vn.dateTimeStr, user.maNv]],
       },
     ];
-    if (anhMau || anhBienBan) {
-      const mVal = anhMau || run.anhMau || "";
-      const bVal = anhBienBan || run.anhBienBan || "";
-      updates.push({
-        range: `'${tab}'!J${run.rowNum}:M${run.rowNum}`,
-        values: [[mVal, bVal, mVal, bVal]],
-      });
-    }
 
     const projMatch = snapshot.projectRows.find(
       (p) =>
@@ -97,25 +135,69 @@ export async function POST(req: NextRequest) {
           values: [["Chờ in lại (Bỏ)"]],
         });
         updates.push({
+          range: `'Dự án'!F${projMatch.rowNum}:G${projMatch.rowNum}`,
+          values: [[projMatch.mauGoc || run.tenFile, "Chưa hoàn thành"]],
+        });
+        updates.push({
           range: `'Dự án'!K${projMatch.rowNum}`,
           values: [[vn.dateTimeStr]],
         });
       }
     } else {
-      // Cắt: tạo 1 dòng phần B chờ cắt + đưa trạng thái về Chờ cắt
+      const partAName = `${run.tenFile} A`;
       const partBName = `${run.tenFile} B`;
+      const mauGoc = projMatch?.mauGoc || run.tenFile;
+
+      const dupA = snapshot.projectRows.some(
+        (p) =>
+          p.duAn === run.duAn &&
+          p.cumChiTiet === run.cumChiTiet &&
+          p.tenFile === partAName
+      );
       const dupB = snapshot.projectRows.some(
         (p) =>
           p.duAn === run.duAn &&
           p.cumChiTiet === run.cumChiTiet &&
           p.tenFile === partBName
       );
-      if (projMatch) {
+
+      if (projMatch && !dupA) {
         updates.push({
-          range: `'Dự án'!D${projMatch.rowNum}:E${projMatch.rowNum}`,
-          values: [["Đã in xong (chờ mảnh khác)", chieuCaoCat]],
+          range: `'Dự án'!C${projMatch.rowNum}:I${projMatch.rowNum}`,
+          values: [
+            [
+              partAName,
+              "Cắt chờ in",
+              chieuCaoCat,
+              mauGoc,
+              "Chưa hoàn thành",
+              `Mảnh A (đã in tới cao ${chieuCaoCat}) — chờ ghép với ${partBName}`,
+              run.tenMay,
+            ],
+          ],
         });
+        updates.push({
+          range: `'Dự án'!K${projMatch.rowNum}`,
+          values: [[vn.dateTimeStr]],
+        });
+      } else if (!projMatch && !dupA) {
+        const partARow: (string | number | boolean)[] = new Array(21).fill("");
+        partARow[0] = run.duAn;
+        partARow[1] = run.cumChiTiet;
+        partARow[2] = partAName;
+        partARow[3] = "Cắt chờ in";
+        partARow[4] = chieuCaoCat;
+        partARow[5] = mauGoc;
+        partARow[6] = "Chưa hoàn thành";
+        partARow[7] = `Mảnh A (đã in tới cao ${chieuCaoCat}) — chờ ghép với ${partBName}`;
+        partARow[8] = run.tenMay;
+        partARow[9] = `${run.ngay} ${run.gio}`.trim();
+        partARow[10] = vn.dateTimeStr;
+        partARow[16] = "Lê Hoàng Minh";
+        partARow[20] = 1;
+        await appendRow("Dự án", partARow);
       }
+
       if (!dupB) {
         const partBRow: (string | number | boolean)[] = new Array(21).fill("");
         partBRow[0] = run.duAn;
@@ -123,25 +205,30 @@ export async function POST(req: NextRequest) {
         partBRow[2] = partBName;
         partBRow[3] = "Chờ cắt";
         partBRow[4] = chieuCaoCat;
-        partBRow[5] = projMatch?.mauGoc || run.tenFile;
+        partBRow[5] = mauGoc;
         partBRow[6] = "Chưa hoàn thành";
-        partBRow[7] = `Tạo từ cắt lỗi — ghép với ${run.tenFile} (cao ${chieuCaoCat}mm)`;
+        partBRow[7] = `Tạo từ cắt lỗi — ghép với ${partAName} (cao ${chieuCaoCat})`;
         partBRow[10] = vn.dateTimeStr;
         partBRow[12] = run.tenFile;
         partBRow[13] = projMatch?.nvCat || "";
         partBRow[16] = projMatch?.nguoiTao || "Lê Hoàng Minh";
         partBRow[19] = projMatch?.ngayGiaoHang || "";
+        partBRow[20] = 1;
         await appendRow("Dự án", partBRow);
       }
     }
 
-    // If Lỗi do máy & no other active print & no open Máy lỗi -> add Máy lỗi row
     const hasOpenError = snapshot.errorRows.some(
       (e) =>
         e.tenMay === run.tenMay &&
         !["Đã khắc phục", "Hoàn thành", "Đã sửa xong"].includes(e.trangThaiXuLy)
     );
-    if (nhomLoi === "Lỗi do máy" && !hasOpenError) {
+    const hasSameRunError = snapshot.errorRows.some((e) => e.id === run.id);
+    if (nhomLoi === "Lỗi do máy" && !hasOpenError && !hasSameRunError) {
+      const mlDesc =
+        storedChiTietKhac && storedChiTietKhac !== tinhTrangLoi
+          ? `${tinhTrangLoi} — ${storedChiTietKhac}`
+          : tinhTrangLoi;
       const mlRow: (string | number | boolean)[] = new Array(24).fill("");
       mlRow[0] = run.id;
       mlRow[1] = tab;
@@ -152,11 +239,11 @@ export async function POST(req: NextRequest) {
       mlRow[6] = user.tenNv;
       mlRow[7] = run.duAn;
       mlRow[8] = run.tenFile;
-      mlRow[9] = phuongAn;
-      mlRow[10] = tinhTrangLoi || chiTietKhac || "Lỗi máy khi in";
-      mlRow[11] = anhMau || anhBienBan;
+      mlRow[9] = "Không";
+      mlRow[10] = mlDesc;
+      mlRow[11] = storedBienBan || anhMau;
       mlRow[12] = anhMau;
-      mlRow[13] = anhBienBan;
+      mlRow[13] = "";
       mlRow[14] = run.cumChiTiet;
       mlRow[15] = "Chờ sửa";
       await appendRow("Máy lỗi", mlRow);
@@ -173,7 +260,7 @@ export async function POST(req: NextRequest) {
       khoiLuong: Number((klLoiGram / 1000).toFixed(3)),
       trangThaiMoi: phuongAn === "Bỏ" ? "Chờ in lại (Bỏ)" : "Chờ cắt",
       nguoiThucHien: user.tenNv,
-      ghiChu: `${nhomLoi} • ${tinhTrangLoi || chiTietKhac || ""}`,
+      ghiChu: `${nhomLoi} • ${tinhTrangLoi}${storedChiTietKhac ? ` — ${storedChiTietKhac}` : ""}`,
     });
 
     return NextResponse.json({ ok: true });

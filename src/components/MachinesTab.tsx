@@ -23,6 +23,12 @@ import type {
   MachineInfo,
   PrintOptionsTree,
 } from "@/lib/factory";
+import {
+  ERROR_GROUPS,
+  ERROR_SUGGESTIONS_DEFAULT,
+  ERROR_SUGGESTIONS_FILE,
+  validateErrorDescription,
+} from "@/lib/constants";
 import { PhotoCaptureInput, PhotoStrip, type PhotoStage } from "./ImageWidgets";
 
 const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
@@ -33,30 +39,6 @@ const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
   "Cụm D",
   "IEMAI",
 ];
-
-const ERROR_PRESETS: Record<string, string[]> = {
-  "Lỗi do máy": [
-    "Tắc đầu phun / Tắc nhựa",
-    "Lệch bước / Trượt bước",
-    "Bong bàn / Tuột mẫu",
-    "Lỗi trục X / Y / Z",
-    "Lỗi nhiệt đầu phun / Bàn nhiệt",
-    "Gãy bánh răng đùn",
-    "Đứt nhựa / Kẹt cuộn",
-  ],
-  "Lỗi do file": [
-    "Thiếu support / Gãy support",
-    "Hở lớp / Thiếu nhựa do file",
-    "Sai kích thước / Sai chiều cao",
-    "File xấu, bong lớp ngoài",
-  ],
-  "Lỗi do nhân viên": [
-    "Quên kiểm tra nhựa / Lắp nhầm cuộn",
-    "Chọn nhầm file / Nhầm chiều",
-    "Chưa bôi keo / Vệ sinh bàn chưa kỹ",
-  ],
-  Khác: ["Mất điện / Gián đoạn", "Khác (ghi rõ bên dưới)"],
-};
 
 export function MachinesTab({
   machines,
@@ -370,18 +352,16 @@ export function MachineActionDrawer({
   const [cumDau2, setCumDau2] = useState("");
 
   // Finish state
-  const [klMau, setKlMau] = useState("");
-  const [klSup, setKlSup] = useState("0");
+  const [klTong, setKlTong] = useState("");
   const [finAnhMau, setFinAnhMau] = useState("");
-  const [finAnhBb, setFinAnhBb] = useState("");
 
   // Error state
-  const [nhomLoi, setNhomLoi] = useState("Lỗi do máy");
+  const [nhomLoi, setNhomLoi] = useState("");
   const [tinhTrangLoi, setTinhTrangLoi] = useState("");
   const [chiTietKhac, setChiTietKhac] = useState("");
-  const [phuongAn, setPhuongAn] = useState<"Bỏ" | "Cắt">("Bỏ");
+  const [phuongAn, setPhuongAn] = useState<"" | "Cắt" | "Bỏ">("");
   const [chieuCaoCat, setChieuCaoCat] = useState("");
-  const [klLoi, setKlLoi] = useState("0");
+  const [klLoi, setKlLoi] = useState("");
   const [errAnhMau, setErrAnhMau] = useState("");
   const [errAnhBb, setErrAnhBb] = useState("");
 
@@ -398,16 +378,14 @@ export function MachineActionDrawer({
     if (!selectedMachine) return;
     setMode("main");
     setMsg(null);
-    setKlMau("");
-    setKlSup("0");
+    setKlTong("");
     setFinAnhMau("");
-    setFinAnhBb("");
-    setNhomLoi("Lỗi do máy");
+    setNhomLoi("");
     setTinhTrangLoi("");
     setChiTietKhac("");
-    setPhuongAn("Bỏ");
+    setPhuongAn("");
     setChieuCaoCat("");
-    setKlLoi("0");
+    setKlLoi("");
     setErrAnhMau("");
     setErrAnhBb("");
     setMaintDesc("");
@@ -485,6 +463,15 @@ export function MachineActionDrawer({
   const handleFinishPrint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMachine) return;
+    const tongGram = Number(klTong);
+    if (!Number.isFinite(tongGram) || tongGram <= 0) {
+      setMsg({ type: "err", text: "Khối lượng phải lớn hơn 0 (Gram)" });
+      return;
+    }
+    if (!finAnhMau.trim()) {
+      setMsg({ type: "err", text: "Vui lòng chụp / tải lên Ảnh mẫu" });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
@@ -494,10 +481,8 @@ export function MachineActionDrawer({
         body: JSON.stringify({
           tab: selectedMachine.cum,
           runId: activeRunId,
-          klMauGram: Number(klMau),
-          klSupportGram: Number(klSup || 0),
+          klTongGram: tongGram,
           anhMau: finAnhMau,
-          anhBienBan: finAnhBb,
         }),
       });
       const json = await res.json();
@@ -517,6 +502,41 @@ export function MachineActionDrawer({
   const handleErrorPrint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMachine) return;
+    const errGram = Number(klLoi);
+    if (!Number.isFinite(errGram) || errGram <= 0) {
+      setMsg({ type: "err", text: "Khối lượng phải lớn hơn 0 (Gram)" });
+      return;
+    }
+    if (!errAnhMau.trim()) {
+      setMsg({ type: "err", text: "Vui lòng chụp / tải lên Ảnh mẫu" });
+      return;
+    }
+    if (!nhomLoi) {
+      setMsg({ type: "err", text: "Vui lòng chọn Nhóm lỗi" });
+      return;
+    }
+    const descErr = validateErrorDescription(tinhTrangLoi);
+    if (descErr) {
+      setMsg({ type: "err", text: descErr });
+      return;
+    }
+    if (nhomLoi === "Khác" && !chiTietKhac.trim()) {
+      setMsg({ type: "err", text: "Vui lòng nhập Chi tiết lỗi khác" });
+      return;
+    }
+    if (phuongAn !== "Cắt" && phuongAn !== "Bỏ") {
+      setMsg({ type: "err", text: "Vui lòng chọn Phương án xử lý (Cắt hoặc Bỏ)" });
+      return;
+    }
+    if (phuongAn === "Cắt" && (!Number.isFinite(Number(chieuCaoCat)) || Number(chieuCaoCat) <= 0)) {
+      setMsg({ type: "err", text: "Chiều cao cắt phải lớn hơn 0" });
+      return;
+    }
+    if (phuongAn === "Bỏ" && !errAnhBb.trim()) {
+      setMsg({ type: "err", text: "Phương án Bỏ bắt buộc chụp / tải lên Ảnh biên bản" });
+      return;
+    }
+
     setBusy(true);
     setMsg(null);
     try {
@@ -527,13 +547,13 @@ export function MachineActionDrawer({
           tab: selectedMachine.cum,
           runId: activeRunId,
           nhomLoi,
-          tinhTrangLoi,
-          chiTietKhac,
+          tinhTrangLoi: tinhTrangLoi.trim(),
+          chiTietKhac: nhomLoi === "Khác" ? chiTietKhac.trim() : "",
           phuongAn,
           chieuCaoCat: phuongAn === "Cắt" ? Number(chieuCaoCat) : 0,
-          klLoiGram: Number(klLoi || 0),
+          klLoiGram: errGram,
           anhMau: errAnhMau,
-          anhBienBan: errAnhBb,
+          anhBienBan: phuongAn === "Bỏ" ? errAnhBb : "",
         }),
       });
       const json = await res.json();
@@ -648,7 +668,8 @@ export function MachineActionDrawer({
     ? Object.keys(optionsTree[duAn] || {}).sort((a, b) => a.localeCompare(b, "vi"))
     : [];
   const filesList = duAn && cumChiTiet ? optionsTree[duAn]?.[cumChiTiet] || [] : [];
-  const presets = ERROR_PRESETS[nhomLoi] || ERROR_PRESETS.Khác;
+  const presets =
+    nhomLoi === "Lỗi do file" ? ERROR_SUGGESTIONS_FILE : ERROR_SUGGESTIONS_DEFAULT;
   if (!selectedMachine) return null;
 
   return (
@@ -774,51 +795,67 @@ export function MachineActionDrawer({
                   );
                 })()}
 
+                {(mode === "finish" || mode === "error") && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-600">
+                      Trạng thái *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode("finish");
+                          setMsg(null);
+                        }}
+                        className={`rounded-xl border py-2 text-xs font-bold ${
+                          mode === "finish"
+                            ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                            : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        Chờ bàn giao (In xong)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode("error");
+                          setMsg(null);
+                        }}
+                        className={`rounded-xl border py-2 text-xs font-bold ${
+                          mode === "error"
+                            ? "border-red-600 bg-red-600 text-white shadow-sm"
+                            : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        Lỗi
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {mode === "finish" && (
                   <form onSubmit={handleFinishPrint} className="space-y-3">
                     <div>
                       <label className="mb-1 block text-xs font-bold text-slate-600">
-                        Khối lượng mẫu (Gram) *
+                        Khối lượng (Gram) *
                       </label>
                       <input
                         type="number"
-                        step="0.1"
+                        step="1"
                         min="1"
                         required
-                        value={klMau}
-                        onChange={(e) => setKlMau(e.target.value)}
+                        value={klTong}
+                        onChange={(e) => setKlTong(e.target.value)}
                         placeholder="VD: 850"
                         className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold text-slate-900"
                       />
                     </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-bold text-slate-600">
-                        Khối lượng support (Gram)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        value={klSup}
-                        onChange={(e) => setKlSup(e.target.value)}
-                        placeholder="0"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold text-slate-900"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <PhotoCaptureInput
-                        label="Ảnh mẫu"
-                        source={`${selectedMachine.tenMay} - Hoàn thành`}
-                        value={finAnhMau}
-                        onChange={setFinAnhMau}
-                      />
-                      <PhotoCaptureInput
-                        label="Ảnh biên bản"
-                        source={`${selectedMachine.tenMay} - Biên bản`}
-                        value={finAnhBb}
-                        onChange={setFinAnhBb}
-                      />
-                    </div>
+                    <PhotoCaptureInput
+                      label="Ảnh mẫu *"
+                      source={`${selectedMachine.tenMay} - Hoàn thành`}
+                      value={finAnhMau}
+                      onChange={setFinAnhMau}
+                    />
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -840,42 +877,64 @@ export function MachineActionDrawer({
 
                 {mode === "error" && (
                   <form onSubmit={handleErrorPrint} className="space-y-3">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-600">
-                          Nhóm lỗi *
-                        </label>
-                        <select
-                          value={nhomLoi}
-                          onChange={(e) => {
-                            setNhomLoi(e.target.value);
-                            setTinhTrangLoi("");
-                          }}
-                          className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900"
-                        >
-                          <option value="Lỗi do máy">Lỗi do máy</option>
-                          <option value="Lỗi do nhân viên">Lỗi do nhân viên</option>
-                          <option value="Lỗi do file">Lỗi do file</option>
-                          <option value="Khác">Khác</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-600">
-                          KL nhựa hỏng (Gram)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={klLoi}
-                          onChange={(e) => setKlLoi(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-sm font-bold text-slate-900"
-                        />
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-600">
+                        Khối lượng (Gram) *
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="1"
+                        required
+                        value={klLoi}
+                        onChange={(e) => setKlLoi(e.target.value)}
+                        placeholder="VD: 150"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold text-slate-900"
+                      />
+                    </div>
+
+                    <PhotoCaptureInput
+                      label="Ảnh mẫu *"
+                      source={`${selectedMachine.tenMay} - Lỗi`}
+                      value={errAnhMau}
+                      onChange={setErrAnhMau}
+                    />
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-600">
+                        Nhóm lỗi *
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {ERROR_GROUPS.map((g) => (
+                          <button
+                            key={g}
+                            type="button"
+                            onClick={() => {
+                              const prevWasFile = nhomLoi === "Lỗi do file";
+                              const nextIsFile = g === "Lỗi do file";
+                              setNhomLoi(g);
+                              if (prevWasFile !== nextIsFile) {
+                                setTinhTrangLoi("");
+                              }
+                              if (g !== "Khác") {
+                                setChiTietKhac("");
+                              }
+                            }}
+                            className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+                              nhomLoi === g
+                                ? "border-red-600 bg-red-50 text-red-700"
+                                : "border-slate-200 bg-white text-slate-700"
+                            }`}
+                          >
+                            {g}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
                     <div>
                       <label className="mb-1 block text-xs font-bold text-slate-600">
-                        Chọn nhanh nguyên nhân / Tình trạng lỗi *
+                        Sự cố / Nguyên nhân lỗi cụ thể (VD: Lệch bước, Tắc nhựa...) *
                       </label>
                       <div className="mb-2 flex flex-wrap gap-1.5">
                         {presets.map((p) => (
@@ -898,41 +957,51 @@ export function MachineActionDrawer({
                         required
                         value={tinhTrangLoi}
                         onChange={(e) => setTinhTrangLoi(e.target.value)}
-                        placeholder="Hoặc nhập tình trạng lỗi..."
+                        placeholder="Chọn gợi ý hoặc nhập sự cố cụ thể..."
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-bold text-slate-600">
-                        Chi tiết lỗi khác (tuỳ chọn)
-                      </label>
-                      <input
-                        type="text"
-                        value={chiTietKhac}
-                        onChange={(e) => setChiTietKhac(e.target.value)}
-                        placeholder="Mô tả bổ sung..."
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                      />
-                    </div>
+                    {nhomLoi === "Khác" && (
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-600">
+                          Chi tiết lỗi khác *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={chiTietKhac}
+                          onChange={(e) => setChiTietKhac(e.target.value)}
+                          placeholder="Ghi rõ lỗi khác..."
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <label className="mb-1 block text-xs font-bold text-slate-600">
                         Phương án xử lý *
                       </label>
                       <div className="grid grid-cols-2 gap-2">
-                        {(["Bỏ", "Cắt"] as const).map((pa) => (
+                        {(["Cắt", "Bỏ"] as const).map((pa) => (
                           <button
                             key={pa}
                             type="button"
-                            onClick={() => setPhuongAn(pa)}
-                            className={`rounded-xl border py-2 text-sm font-bold ${
+                            onClick={() => {
+                              setPhuongAn(pa);
+                              if (pa === "Cắt") {
+                                setErrAnhBb("");
+                              } else {
+                                setChieuCaoCat("");
+                              }
+                            }}
+                            className={`rounded-xl border py-2.5 text-sm font-bold ${
                               phuongAn === pa
                                 ? "border-red-600 bg-red-50 text-red-700"
                                 : "border-slate-200 bg-white text-slate-700"
                             }`}
                           >
-                            {pa === "Bỏ" ? "Bỏ (In lại từ đầu)" : "Cắt (In nối phần B)"}
+                            {pa === "Cắt" ? "Cắt (In nối phần B)" : "Bỏ (In lại từ đầu)"}
                           </button>
                         ))}
                       </div>
@@ -941,12 +1010,12 @@ export function MachineActionDrawer({
                     {phuongAn === "Cắt" && (
                       <div>
                         <label className="mb-1 block text-xs font-bold text-slate-600">
-                          Chiều cao đã in được (mm) *
+                          Chiều cao cắt (mm) *
                         </label>
                         <input
                           type="number"
                           step="0.1"
-                          min="1"
+                          min="0.1"
                           required
                           value={chieuCaoCat}
                           onChange={(e) => setChieuCaoCat(e.target.value)}
@@ -956,20 +1025,14 @@ export function MachineActionDrawer({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2">
+                    {phuongAn === "Bỏ" && (
                       <PhotoCaptureInput
-                        label="Ảnh lỗi / mẫu"
-                        source={`${selectedMachine.tenMay} - Lỗi`}
-                        value={errAnhMau}
-                        onChange={setErrAnhMau}
-                      />
-                      <PhotoCaptureInput
-                        label="Ảnh biên bản"
+                        label="Ảnh biên bản *"
                         source={`${selectedMachine.tenMay} - Biên bản lỗi`}
                         value={errAnhBb}
                         onChange={setErrAnhBb}
                       />
-                    </div>
+                    )}
 
                     <div className="flex gap-2">
                       <button
@@ -1036,7 +1099,7 @@ export function MachineActionDrawer({
 
                         <div>
                           <label className="mb-1 block text-xs font-bold text-slate-600">
-                            Cụm chi tiết *
+                            Tên tượng *
                           </label>
                           <select
                             value={cumChiTiet}

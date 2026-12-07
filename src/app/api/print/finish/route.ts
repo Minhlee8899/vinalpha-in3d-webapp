@@ -11,23 +11,35 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       tab?: ClusterTab;
       runId?: string;
+      klTongGram?: number;
       klMauGram?: number;
       klSupportGram?: number;
       anhMau?: string;
-      anhBienBan?: string;
       ghiChu?: string;
     };
     const tab = body.tab as ClusterTab;
     const runId = String(body.runId || "").trim();
+    const rawTong = Number(body.klTongGram || 0);
     const klMau = Math.max(0, Number(body.klMauGram || 0));
     const klSup = Math.max(0, Number(body.klSupportGram || 0));
-    const klTong = klMau + klSup;
+    const klTong = rawTong > 0 ? rawTong : klMau + klSup;
     const anhMau = String(body.anhMau || "").trim();
-    const anhBienBan = String(body.anhBienBan || "").trim();
 
-    if (!CLUSTER_TABS.includes(tab) || !runId || klTong <= 0) {
+    if (!CLUSTER_TABS.includes(tab) || !runId) {
       return NextResponse.json(
-        { error: "Vui lòng nhập khối lượng mẫu (gram) lớn hơn 0" },
+        { error: "Thiếu thông tin phiếu in" },
+        { status: 400 }
+      );
+    }
+    if (klTong <= 0) {
+      return NextResponse.json(
+        { error: "Khối lượng phải lớn hơn 0 (Gram)" },
+        { status: 400 }
+      );
+    }
+    if (!anhMau) {
+      return NextResponse.json(
+        { error: "Vui lòng chụp / tải lên Ảnh mẫu" },
         { status: 400 }
       );
     }
@@ -45,22 +57,18 @@ export async function POST(req: NextRequest) {
         values: [["Chờ bàn giao"]],
       },
       {
+        range: `'${tab}'!J${run.rowNum}`,
+        values: [[anhMau]],
+      },
+      {
         range: `'${tab}'!N${run.rowNum}`,
         values: [[klTong]],
       },
       {
-        range: `'${tab}'!V${run.rowNum}:Z${run.rowNum}`,
-        values: [[user.tenNv, vn.dateTimeStr, user.maNv, klMau, klSup]],
+        range: `'${tab}'!V${run.rowNum}:X${run.rowNum}`,
+        values: [[user.tenNv, vn.dateTimeStr, user.maNv]],
       },
     ];
-    if (anhMau || anhBienBan) {
-      const mVal = anhMau || run.anhMau || "";
-      const bVal = anhBienBan || run.anhBienBan || "";
-      updates.push({
-        range: `'${tab}'!J${run.rowNum}:M${run.rowNum}`,
-        values: [[mVal, bVal, mVal, bVal]],
-      });
-    }
 
     const projMatch = snapshot.projectRows.find(
       (p) =>
@@ -90,7 +98,7 @@ export async function POST(req: NextRequest) {
       khoiLuong: Number((klTong / 1000).toFixed(3)),
       trangThaiMoi: "Chờ bàn giao",
       nguoiThucHien: user.tenNv,
-      ghiChu: `Mẫu: ${klMau}g, Support: ${klSup}g${body.ghiChu ? ` | ${body.ghiChu}` : ""}`,
+      ghiChu: `Khối lượng: ${klTong}g${body.ghiChu ? ` | ${body.ghiChu}` : ""}`,
     });
 
     return NextResponse.json({ ok: true });

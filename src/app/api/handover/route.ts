@@ -137,17 +137,41 @@ export async function POST(req: NextRequest) {
             values: [[vn.dateTimeStr]],
           });
         } else {
-          updates.push({
-            range: `'Dự án'!D${projMatch.rowNum}:E${projMatch.rowNum}`,
-            values: [["Đã in xong (chờ mảnh khác)", cao]],
-          });
+          const partAName = `${run.tenFile} A`;
           const partBName = `${run.tenFile} B`;
+          const mauGoc = projMatch.mauGoc || run.tenFile;
+          const dupA = snapshot.projectRows.some(
+            (p) =>
+              p.duAn === run.duAn &&
+              p.cumChiTiet === run.cumChiTiet &&
+              p.tenFile === partAName
+          );
           const dupB = snapshot.projectRows.some(
             (p) =>
               p.duAn === run.duAn &&
               p.cumChiTiet === run.cumChiTiet &&
               p.tenFile === partBName
           );
+          if (!dupA) {
+            updates.push({
+              range: `'Dự án'!C${projMatch.rowNum}:I${projMatch.rowNum}`,
+              values: [
+                [
+                  partAName,
+                  "Cắt chờ in",
+                  cao,
+                  mauGoc,
+                  "Chưa hoàn thành",
+                  `Mảnh A (đã in tới cao ${cao}) — chờ ghép với ${partBName}: ${body.lyDo || ""}`,
+                  run.tenMay,
+                ],
+              ],
+            });
+            updates.push({
+              range: `'Dự án'!K${projMatch.rowNum}`,
+              values: [[vn.dateTimeStr]],
+            });
+          }
           if (!dupB) {
             const partBRow: (string | number | boolean)[] = new Array(21).fill("");
             partBRow[0] = run.duAn;
@@ -155,7 +179,7 @@ export async function POST(req: NextRequest) {
             partBRow[2] = partBName;
             partBRow[3] = "Chờ cắt";
             partBRow[4] = cao;
-            partBRow[5] = projMatch.mauGoc || run.tenFile;
+            partBRow[5] = mauGoc;
             partBRow[6] = "Chưa hoàn thành";
             partBRow[7] = `Hậu kỳ trả về cắt ghép (${cao}mm): ${body.lyDo || ""}`;
             partBRow[10] = vn.dateTimeStr;
@@ -163,6 +187,7 @@ export async function POST(req: NextRequest) {
             partBRow[13] = projMatch.nvCat || "";
             partBRow[16] = projMatch.nguoiTao || "Lê Hoàng Minh";
             partBRow[19] = projMatch.ngayGiaoHang || "";
+            partBRow[20] = 1;
             await appendRow("Dự án", partBRow);
           }
         }
