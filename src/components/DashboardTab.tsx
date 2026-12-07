@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   QrCode,
   Printer,
@@ -9,7 +10,16 @@ import {
   PackageCheck,
   Scissors,
   RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  ShieldAlert,
 } from "lucide-react";
+import type {
+  ClusterOverviewRow,
+  ErrorGroupRow,
+  ProjectClusterRow,
+} from "@/lib/factory";
 
 export interface DashboardStats {
   machineCounts: {
@@ -45,6 +55,7 @@ export interface DashboardStats {
     pctDatKg: number;
     nhuaCapKg: number;
     nhuaConKg: number;
+    clusters?: ProjectClusterRow[];
   }>;
   factoryFileTotals: {
     hoanThanh: number;
@@ -53,6 +64,8 @@ export interface DashboardStats {
     chuaIn: number;
     choCat: number;
   };
+  clusterOverview?: ClusterOverviewRow[];
+  errorGroups?: ErrorGroupRow[];
   openErrorsCount: number;
   lowStockCount: number;
   reprintCount: number;
@@ -73,9 +86,11 @@ export function DashboardTab({
   onOpenQr: () => void;
   onNavigate: (tab: "machines" | "handover" | "search" | "admin", sub?: string) => void;
 }) {
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+
   if (!stats) {
     return (
-      <div className="p-4 text-center text-sm text-slate-500">
+      <div className="p-6 text-center text-sm font-medium text-slate-500">
         Đang tải dữ liệu Dashboard...
       </div>
     );
@@ -181,134 +196,180 @@ export function DashboardTab({
         </button>
       </div>
 
-      {/* 2. Thẻ tiến độ từng Dự án (3 thanh: Tiến độ file, Tỷ lệ lỗi/DA, Nhựa in Kg) */}
+      {/* 2. Thẻ tiến độ từng Dự án (3 thanh + Chi tiết Cụm dự án) */}
       <section className="space-y-3">
         <h2 className="px-0.5 text-sm font-extrabold text-slate-900">
           2. Tiến độ &amp; Nhựa theo Dự án
         </h2>
-        {projects.map((p) => (
-          <div
-            key={p.duAn}
-            className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
-          >
-            <div className="mb-2 flex items-baseline justify-between gap-2">
-              <h3 className="text-base font-extrabold text-slate-900">{p.duAn}</h3>
-              <span className="shrink-0 text-xs font-extrabold text-emerald-600">
-                HT: {p.pctHtFile}%{p.bgFiles > 0 ? ` • Chờ BG: ${p.pctBgFile}%` : ""}
-              </span>
-            </div>
-
-            {/* Thanh 1: Tiến độ file */}
-            <div className="mb-3">
-              <div className="mb-1 flex items-center justify-between text-[11px]">
-                <span className="font-bold text-slate-700">Tiến độ file</span>
-                <span className="text-slate-600">
-                  HT {p.htFiles} ({p.pctHtFile}%) • BG {p.bgFiles} ({p.pctBgFile}%) • In{" "}
-                  {p.ingFiles} ({p.pctIngFile}%) • Chưa {p.waitFiles} ({p.pctWaitFile}%)
+        {projects.map((p) => {
+          const isExpanded = Boolean(expandedProjects[p.duAn]);
+          const clusters = p.clusters || [];
+          return (
+            <div
+              key={p.duAn}
+              className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+            >
+              <div className="mb-2 flex items-baseline justify-between gap-2">
+                <h3 className="text-base font-extrabold text-slate-900">{p.duAn}</h3>
+                <span className="shrink-0 text-xs font-extrabold text-emerald-600">
+                  HT: {p.pctHtFile}%{p.bgFiles > 0 ? ` • Chờ BG: ${p.pctBgFile}%` : ""}
                 </span>
               </div>
-              <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
-                {p.pctHtFile > 0 && (
-                  <div
-                    style={{ width: `${p.pctHtFile}%` }}
-                    className="bg-emerald-500"
-                  />
-                )}
-                {p.pctBgFile > 0 && (
-                  <div
-                    style={{ width: `${p.pctBgFile}%` }}
-                    className="bg-orange-500"
-                  />
-                )}
-                {p.pctIngFile > 0 && (
-                  <div
-                    style={{ width: `${p.pctIngFile}%` }}
-                    className="bg-yellow-400"
-                  />
-                )}
-              </div>
-            </div>
 
-            {/* Thanh 2: Tỷ lệ lỗi / Dự án */}
-            <div className="mb-3 border-t border-slate-100 pt-2.5">
-              <div className="mb-1 flex items-center justify-between text-[11px]">
-                <span className="font-bold text-slate-700">Tỷ lệ lỗi / Dự án</span>
-                <span className="font-semibold text-red-600">
-                  Lỗi: {p.pctLoiDA}% ({p.mauLoi}/{p.totalFiles}) • Chờ BG: {p.pctBgDA}% (
-                  {p.mauChoBG}) • HT: {p.pctDatDA}% ({p.mauDat})
-                </span>
+              {/* Thanh 1: Tiến độ file */}
+              <div className="mb-3">
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-slate-700">Tiến độ file</span>
+                  <span className="text-slate-600">
+                    HT {p.htFiles} ({p.pctHtFile}%) • BG {p.bgFiles} ({p.pctBgFile}%) • In{" "}
+                    {p.ingFiles} ({p.pctIngFile}%) • Chưa {p.waitFiles} ({p.pctWaitFile}%)
+                  </span>
+                </div>
+                <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  {p.pctHtFile > 0 && (
+                    <div style={{ width: `${p.pctHtFile}%` }} className="bg-emerald-500" />
+                  )}
+                  {p.pctBgFile > 0 && (
+                    <div style={{ width: `${p.pctBgFile}%` }} className="bg-orange-500" />
+                  )}
+                  {p.pctIngFile > 0 && (
+                    <div style={{ width: `${p.pctIngFile}%` }} className="bg-yellow-400" />
+                  )}
+                </div>
               </div>
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
-                {p.pctLoiDA > 0 && (
-                  <div
-                    style={{ width: `${Math.min(100, p.pctLoiDA)}%` }}
-                    className="bg-red-500"
-                  />
-                )}
-                {p.pctBgDA > 0 && (
-                  <div
-                    style={{
-                      width: `${Math.max(0, Math.min(100 - p.pctLoiDA, p.pctBgDA))}%`,
-                    }}
-                    className="bg-orange-500"
-                  />
-                )}
-                {p.pctDatDA > 0 && (
-                  <div
-                    style={{
-                      width: `${Math.max(
-                        0,
-                        Math.min(100 - p.pctLoiDA - p.pctBgDA, p.pctDatDA)
-                      )}%`,
-                    }}
-                    className="bg-sky-500"
-                  />
-                )}
-              </div>
-            </div>
 
-            {/* Thanh 3: Nhựa in (Kg) */}
-            <div className="mb-2.5 border-t border-slate-100 pt-2.5">
-              <div className="mb-1 flex items-center justify-between text-[11px]">
-                <span className="font-bold text-slate-700">Nhựa in (Kg)</span>
-                <span className="font-semibold text-slate-800">
-                  Lỗi: {p.klLoiKg} Kg ({p.pctLoiKg}%) • Đạt: {p.klDatBgKg} Kg ({p.pctDatKg}%) • Tổng:{" "}
-                  {p.klTongKg} Kg
-                </span>
-              </div>
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
-                {p.klTongKg > 0 && (
-                  <>
+              {/* Thanh 2: Tỷ lệ lỗi / Dự án */}
+              <div className="mb-3 border-t border-slate-100 pt-2.5">
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-slate-700">Tỷ lệ lỗi / Dự án</span>
+                  <span className="font-semibold text-red-600">
+                    Lỗi: {p.pctLoiDA}% ({p.mauLoi}/{p.totalFiles}) • Chờ BG: {p.pctBgDA}% (
+                    {p.mauChoBG}) • HT: {p.pctDatDA}% ({p.mauDat})
+                  </span>
+                </div>
+                <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
+                  {p.pctLoiDA > 0 && (
                     <div
-                      style={{ width: `${p.pctLoiKg}%` }}
+                      style={{ width: `${Math.min(100, p.pctLoiDA)}%` }}
                       className="bg-red-500"
                     />
+                  )}
+                  {p.pctBgDA > 0 && (
                     <div
-                      style={{ width: `${p.pctDatKg}%` }}
-                      className="bg-emerald-500"
+                      style={{
+                        width: `${Math.max(0, Math.min(100 - p.pctLoiDA, p.pctBgDA))}%`,
+                      }}
+                      className="bg-orange-500"
                     />
-                  </>
-                )}
+                  )}
+                  {p.pctDatDA > 0 && (
+                    <div
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100 - p.pctLoiDA - p.pctBgDA, p.pctDatDA)
+                        )}%`,
+                      }}
+                      className="bg-sky-500"
+                    />
+                  )}
+                </div>
               </div>
-            </div>
 
-            {/* Khung số liệu 3 dòng */}
-            <div className="space-y-0.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px]">
-              <div className="text-slate-700">
-                HT: <b>{p.mauDat}</b> | Chờ BG: <b>{p.mauChoBG}</b> | Lỗi:{" "}
-                <b>{p.mauLoi}</b> | Tổng file: <b>{p.totalFiles}</b>
+              {/* Thanh 3: Nhựa in (Kg) */}
+              <div className="mb-2.5 border-t border-slate-100 pt-2.5">
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-slate-700">Nhựa in (Kg)</span>
+                  <span className="font-semibold text-slate-800">
+                    Lỗi: {p.klLoiKg} Kg ({p.pctLoiKg}%) • Đạt: {p.klDatBgKg} Kg ({p.pctDatKg}%) • Tổng:{" "}
+                    {p.klTongKg} Kg
+                  </span>
+                </div>
+                <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
+                  {p.klTongKg > 0 && (
+                    <>
+                      <div style={{ width: `${p.pctLoiKg}%` }} className="bg-red-500" />
+                      <div style={{ width: `${p.pctDatKg}%` }} className="bg-emerald-500" />
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="font-bold text-slate-900">
-                KL HT: {p.klDatKg} Kg | Chờ BG: {p.klChoBgKg} Kg | Lỗi: {p.klLoiKg} Kg |
-                Tổng: {p.klTongKg} Kg
+
+              {/* Khung số liệu 3 dòng */}
+              <div className="space-y-0.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px]">
+                <div className="text-slate-700">
+                  HT: <b>{p.mauDat}</b> | Chờ BG: <b>{p.mauChoBG}</b> | Lỗi:{" "}
+                  <b>{p.mauLoi}</b> | Tổng file: <b>{p.totalFiles}</b>
+                </div>
+                <div className="font-bold text-slate-900">
+                  KL HT: {p.klDatKg} Kg | Chờ BG: {p.klChoBgKg} Kg | Lỗi: {p.klLoiKg} Kg |
+                  Tổng: {p.klTongKg} Kg
+                </div>
+                <div className="font-semibold text-sky-700">
+                  Nhựa cấp: {p.nhuaCapKg.toLocaleString("vi-VN")} Kg | Còn lại:{" "}
+                  {p.nhuaConKg.toLocaleString("vi-VN")} Kg | Lỗi Kg: {p.pctLoiKg}%
+                </div>
               </div>
-              <div className="font-semibold text-sky-700">
-                Nhựa cấp: {p.nhuaCapKg.toLocaleString("vi-VN")} Kg | Còn lại:{" "}
-                {p.nhuaConKg.toLocaleString("vi-VN")} Kg | Lỗi Kg: {p.pctLoiKg}%
-              </div>
+
+              {/* Nút mở rộng Chi tiết Cụm dự án */}
+              {clusters.length > 0 && (
+                <div className="mt-2.5 border-t border-slate-100 pt-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedProjects((prev) => ({ ...prev, [p.duAn]: !isExpanded }))
+                    }
+                    className="flex w-full items-center justify-between text-xs font-bold text-blue-700"
+                  >
+                    <span>Chi tiết theo Cụm chi tiết ({clusters.length} cụm)</span>
+                    {isExpanded ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+
+                  {isExpanded && (
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full text-left text-[11px]">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500">
+                            <th className="py-1 pr-2 font-bold">Cụm CT</th>
+                            <th className="py-1 px-1.5 text-right font-bold">HT/Tổng</th>
+                            <th className="py-1 px-1.5 text-right font-bold">%HT</th>
+                            <th className="py-1 px-1.5 text-right font-bold">Lỗi</th>
+                            <th className="py-1 pl-1.5 text-right font-bold">KL Đạt</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {clusters.map((c) => (
+                            <tr key={c.cumChiTiet} className="text-slate-700">
+                              <td className="py-1.5 pr-2 font-semibold text-slate-900">
+                                {c.cumChiTiet}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-right">
+                                {c.htFiles}/{c.totalFiles}
+                              </td>
+                              <td className="py-1.5 px-1.5 text-right font-bold text-emerald-700">
+                                {c.pctHt}%
+                              </td>
+                              <td className="py-1.5 px-1.5 text-right font-semibold text-red-600">
+                                {c.errorRuns} ({c.pctLoi}%)
+                              </td>
+                              <td className="py-1.5 pl-1.5 text-right font-semibold">
+                                {c.klDatKg}kg
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </section>
 
       {/* 3. Tổng xưởng */}
@@ -349,6 +410,77 @@ export function DashboardTab({
           </button>
         </div>
       </section>
+
+      {/* 4. Tổng quan 5 Cụm máy (AppSheet Tổng quan Cụm parity) */}
+      {stats.clusterOverview && stats.clusterOverview.length > 0 && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="mb-2 flex items-center gap-1.5">
+            <Layers className="h-4 w-4 text-blue-600" />
+            <h2 className="text-sm font-extrabold text-slate-900">
+              4. Tổng quan 5 Cụm máy (A, B, C, D, IEMAI)
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[11px]">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="py-1.5 pr-2 font-bold">Cụm</th>
+                  <th className="py-1.5 px-1.5 text-right font-bold">In/Tổng</th>
+                  <th className="py-1.5 px-1.5 text-right font-bold">Lỗi/BT</th>
+                  <th className="py-1.5 px-1.5 text-right font-bold">% Lỗi lượt</th>
+                  <th className="py-1.5 pl-1.5 font-bold">Máy lỗi nhiều</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {stats.clusterOverview.map((co) => (
+                  <tr key={co.cum} className="text-slate-700">
+                    <td className="py-1.5 pr-2 font-bold text-slate-900">{co.cum}</td>
+                    <td className="py-1.5 px-1.5 text-right">
+                      <span className="font-bold text-blue-700">{co.printing}</span>/{co.total}
+                    </td>
+                    <td className="py-1.5 px-1.5 text-right font-semibold text-red-600">
+                      {co.error}/{co.maintenance}
+                    </td>
+                    <td className="py-1.5 px-1.5 text-right font-bold">
+                      {co.pctLoi}%
+                    </td>
+                    <td className="py-1.5 pl-1.5 text-slate-600">{co.topErrorMachine}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* 5. Thống kê Nhóm lỗi (AppSheet Báo cáo Nhóm lỗi parity) */}
+      {stats.errorGroups && stats.errorGroups.length > 0 && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="mb-2 flex items-center gap-1.5">
+            <ShieldAlert className="h-4 w-4 text-red-600" />
+            <h2 className="text-sm font-extrabold text-slate-900">
+              5. Thống kê Nhóm lỗi
+            </h2>
+          </div>
+          <div className="space-y-2">
+            {stats.errorGroups.map((g) => (
+              <div key={g.nhomLoi} className="rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-900">{g.nhomLoi}</span>
+                  <span className="font-extrabold text-red-600">
+                    {g.total} lượt ({g.pct}%)
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  A: {g.byCluster["Cụm A"]} • B: {g.byCluster["Cụm B"]} • C:{" "}
+                  {g.byCluster["Cụm C"]} • D: {g.byCluster["Cụm D"]} • IEMAI:{" "}
+                  {g.byCluster.IEMAI}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

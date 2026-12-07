@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   XCircle,
-  RefreshCw,
   Scissors,
   Plus,
   Check,
   Undo2,
+  Search,
 } from "lucide-react";
 
-interface HandoverItem {
+export interface HandoverItem {
   tab: string;
   id: string;
   tenMay: string;
@@ -23,7 +23,7 @@ interface HandoverItem {
   capNhatLuc: string;
 }
 
-interface ReprintItem {
+export interface ReprintItem {
   id: string;
   thoiGian: string;
   duAn: string;
@@ -42,13 +42,13 @@ interface ReprintItem {
   klKg: number;
 }
 
-interface CompletedFile {
+export interface CompletedFile {
   duAn: string;
   cumChiTiet: string;
   tenFile: string;
 }
 
-interface SliceItem {
+export interface SliceItem {
   rowNum: number;
   duAn: string;
   cumChiTiet: string;
@@ -63,27 +63,35 @@ interface SliceItem {
 export function HandoverTab({
   subTab,
   onChangeSubTab,
+  bgItems,
+  reprintItems,
+  completedFiles,
+  sliceItems,
+  canManageReprint,
+  canSlice,
   prefillReprint,
   onClearPrefill,
   onAfterMutate,
 }: {
   subTab: "bg" | "reprint" | "slice";
   onChangeSubTab: (s: "bg" | "reprint" | "slice") => void;
+  bgItems: HandoverItem[];
+  reprintItems: ReprintItem[];
+  completedFiles: CompletedFile[];
+  sliceItems: SliceItem[];
+  canManageReprint: boolean;
+  canSlice: boolean;
   prefillReprint: CompletedFile | null;
   onClearPrefill: () => void;
   onAfterMutate: () => Promise<void>;
 }) {
-  const [bgItems, setBgItems] = useState<HandoverItem[]>([]);
+  const [query, setQuery] = useState("");
   const [rejectTarget, setRejectTarget] = useState<HandoverItem | null>(null);
   const [rejectPa, setRejectPa] = useState<"Bỏ" | "Cắt">("Bỏ");
   const [rejectCao, setRejectCao] = useState("");
   const [rejectReason, setRejectReason] = useState("");
 
-  const [reprintItems, setReprintItems] = useState<ReprintItem[]>([]);
-  const [completedFiles, setCompletedFiles] = useState<CompletedFile[]>([]);
-  const [canManageReprint, setCanManageReprint] = useState(false);
   const [showReprintForm, setShowReprintForm] = useState(false);
-
   const [rpDuAn, setRpDuAn] = useState("");
   const [rpCum, setRpCum] = useState("");
   const [rpFile, setRpFile] = useState("");
@@ -93,29 +101,8 @@ export function HandoverTab({
   const [rpNguoiHK, setRpNguoiHK] = useState("");
   const [rpGhiChu, setRpGhiChu] = useState("");
 
-  const [sliceItems, setSliceItems] = useState<SliceItem[]>([]);
-  const [canSlice, setCanSlice] = useState(false);
-
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
-
-  const loadAll = async () => {
-    const [r1, r2, r3] = await Promise.all([
-      fetch("/api/handover").then((r) => r.json()),
-      fetch("/api/reprint").then((r) => r.json()),
-      fetch("/api/slicing").then((r) => r.json()),
-    ]);
-    setBgItems(r1.items || []);
-    setReprintItems(r2.requests || []);
-    setCompletedFiles(r2.completedFiles || []);
-    setCanManageReprint(Boolean(r2.canManage));
-    setSliceItems(r3.items || []);
-    setCanSlice(Boolean(r3.canSlice));
-  };
-
-  useEffect(() => {
-    loadAll();
-  }, []);
 
   useEffect(() => {
     if (prefillReprint) {
@@ -130,6 +117,22 @@ export function HandoverTab({
       onClearPrefill();
     }
   }, [prefillReprint, onChangeSubTab, onClearPrefill]);
+
+  const filteredBg = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return bgItems;
+    return bgItems.filter((x) =>
+      `${x.duAn} ${x.cumChiTiet} ${x.tenFile} ${x.tenMay}`.toLowerCase().includes(q)
+    );
+  }, [bgItems, query]);
+
+  const filteredSlice = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return sliceItems;
+    return sliceItems.filter((x) =>
+      `${x.duAn} ${x.cumChiTiet} ${x.tenFile} ${x.fileBiLoiGoc}`.toLowerCase().includes(q)
+    );
+  }, [sliceItems, query]);
 
   const handleAcceptBg = async (item: HandoverItem) => {
     setBusy(true);
@@ -148,8 +151,10 @@ export function HandoverTab({
       if (!res.ok) setMsg({ type: "err", text: json.error || "Lỗi duyệt" });
       else {
         setMsg({ type: "ok", text: `Đã bàn giao Hoàn thành: ${item.tenFile}` });
-        await Promise.all([loadAll(), onAfterMutate()]);
+        await onAfterMutate();
       }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
@@ -176,12 +181,15 @@ export function HandoverTab({
       const json = await res.json();
       if (!res.ok) setMsg({ type: "err", text: json.error || "Lỗi trả về" });
       else {
+        const fileName = rejectTarget.tenFile;
         setRejectTarget(null);
         setRejectReason("");
         setRejectCao("");
-        setMsg({ type: "ok", text: `Đã hoàn trả mẫu: ${rejectTarget.tenFile}` });
-        await Promise.all([loadAll(), onAfterMutate()]);
+        setMsg({ type: "ok", text: `Đã hoàn trả mẫu: ${fileName}` });
+        await onAfterMutate();
       }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
@@ -215,8 +223,10 @@ export function HandoverTab({
           type: "ok",
           text: `Đã lập lệnh In bù [${json.tenFileInBu}] sang Dự án!`,
         });
-        await Promise.all([loadAll(), onAfterMutate()]);
+        await onAfterMutate();
       }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
@@ -224,13 +234,21 @@ export function HandoverTab({
 
   const handleCollectSample = async (id: string) => {
     setBusy(true);
+    setMsg(null);
     try {
-      await fetch("/api/reprint", {
+      const res = await fetch("/api/reprint", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id }),
       });
-      await loadAll();
+      const json = await res.json();
+      if (!res.ok) setMsg({ type: "err", text: json.error || "Lỗi cập nhật thu hồi mẫu" });
+      else {
+        setMsg({ type: "ok", text: "Đã xác nhận thu hồi mẫu hỏng" });
+        await onAfterMutate();
+      }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
@@ -248,8 +266,17 @@ export function HandoverTab({
       const json = await res.json();
       if (!res.ok) setMsg({ type: "err", text: json.error || "Lỗi cập nhật cắt" });
       else {
-        await Promise.all([loadAll(), onAfterMutate()]);
+        setMsg({
+          type: "ok",
+          text:
+            action === "done"
+              ? "Đã xác nhận cắt file xong → Đã cắt"
+              : "Đã hủy cắt → Chờ in lại (Bỏ)",
+        });
+        await onAfterMutate();
       }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
@@ -298,6 +325,19 @@ export function HandoverTab({
         </button>
       </div>
 
+      {subTab !== "reprint" && (
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Lọc nhanh theo dự án, cụm, file hoặc máy..."
+            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+      )}
+
       {msg && (
         <div
           className={`rounded-xl px-3 py-2 text-sm font-medium ${
@@ -313,12 +353,12 @@ export function HandoverTab({
       {/* TAB 1: Chờ bàn giao */}
       {subTab === "bg" && (
         <div className="space-y-2.5">
-          {bgItems.length === 0 ? (
+          {filteredBg.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
               Không có mẫu nào đang chờ bàn giao Hậu kỳ.
             </div>
           ) : (
-            bgItems.map((item) => (
+            filteredBg.map((item) => (
               <div
                 key={`${item.tab}-${item.id}`}
                 className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
@@ -341,9 +381,9 @@ export function HandoverTab({
                 </div>
                 <div className="mt-3 flex gap-2">
                   <button
-                    onClick={() => handleAcceptBg(item)}
+                    onClick={() => void handleAcceptBg(item)}
                     disabled={busy}
-                    className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white active:bg-emerald-700"
+                    className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white active:bg-emerald-700 disabled:opacity-60"
                   >
                     <CheckCircle2 className="h-4 w-4" />
                     Nhận (Hoàn thành)
@@ -351,7 +391,7 @@ export function HandoverTab({
                   <button
                     onClick={() => setRejectTarget(item)}
                     disabled={busy}
-                    className="flex items-center justify-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700"
+                    className="flex items-center justify-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 disabled:opacity-60"
                   >
                     <XCircle className="h-4 w-4" />
                     Trả về
@@ -390,11 +430,8 @@ export function HandoverTab({
           {showReprintForm && canManageReprint && (
             <form
               onSubmit={handleCreateReprint}
-              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+              className="space-y-3 rounded-2xl border border-sky-200 bg-white p-3.5 shadow-sm"
             >
-              <div className="text-sm font-extrabold text-slate-900">
-                Tạo lệnh In bù sau bàn giao
-              </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-600">
                   Dự án (đã có mảnh Hoàn thành) *
@@ -409,7 +446,7 @@ export function HandoverTab({
                     setRpFile(c?.tenFile || "");
                   }}
                   required
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
                 >
                   <option value="">-- Chọn Dự án --</option>
                   {rpProjects.map((da) => (
@@ -434,7 +471,7 @@ export function HandoverTab({
                     setRpFile(f?.tenFile || "");
                   }}
                   required
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
                 >
                   <option value="">-- Chọn Cụm --</option>
                   {rpCums.map((c) => (
@@ -452,7 +489,7 @@ export function HandoverTab({
                   value={rpFile}
                   onChange={(e) => setRpFile(e.target.value)}
                   required
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
                 >
                   <option value="">-- Chọn File --</option>
                   {rpFiles.map((f) => (
@@ -475,7 +512,7 @@ export function HandoverTab({
                     else if (rpThuHoi === "Không có mẫu (Làm mất)")
                       setRpThuHoi("Đã thu hồi mẫu hỏng");
                   }}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
                 >
                   <option value="Hậu kỳ làm mất">
                     Hậu kỳ làm mất (→ Phòng Hậu kỳ)
@@ -499,7 +536,7 @@ export function HandoverTab({
                   <select
                     value={rpPhuongAn}
                     onChange={(e) => setRpPhuongAn(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs font-semibold"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-semibold text-slate-900"
                   >
                     <option value="In bù ngay (File cũ OK)">In bù ngay</option>
                     <option value="Chuyển KS sửa / cắt file trước">
@@ -514,47 +551,45 @@ export function HandoverTab({
                   <select
                     value={rpThuHoi}
                     onChange={(e) => setRpThuHoi(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs font-semibold"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-semibold text-slate-900"
                   >
                     <option value="Đã thu hồi mẫu hỏng">Đã thu hồi</option>
                     <option value="Chưa thu hồi (Hậu kỳ nợ mẫu)">
-                      Hậu kỳ nợ mẫu
+                      Chưa thu hồi (Nợ mẫu)
                     </option>
-                    <option value="Không có mẫu (Làm mất)">
-                      Không có mẫu (Mất)
-                    </option>
+                    <option value="Không có mẫu (Làm mất)">Không có mẫu</option>
                   </select>
                 </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Người Hậu kỳ yêu cầu *
+                  Người Hậu kỳ yêu cầu / làm mất *
                 </label>
                 <input
                   type="text"
                   required
                   value={rpNguoiHK}
                   onChange={(e) => setRpNguoiHK(e.target.value)}
-                  placeholder="VD: Tổ trưởng Hậu kỳ..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  placeholder="VD: Nguyễn Văn A (Phòng HK)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-600">
-                  Ghi chú chi tiết
+                  Ghi chú thêm
                 </label>
                 <input
                   type="text"
                   value={rpGhiChu}
                   onChange={(e) => setRpGhiChu(e.target.value)}
-                  placeholder="Mô tả chỗ lắp không khớp / làm rơi vỡ..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  placeholder="Tuỳ chọn..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
               </div>
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white"
+                className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white disabled:opacity-60"
               >
                 {busy ? "Đang tạo lệnh..." : "Duyệt & Tạo lệnh In bù"}
               </button>
@@ -563,60 +598,47 @@ export function HandoverTab({
 
           {reprintItems.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
-              Chưa có phiếu Yêu cầu In bù sau bàn giao nào.
+              Chưa có phiếu In bù Sau bàn giao nào.
             </div>
           ) : (
-            reprintItems.map((r) => (
+            reprintItems.map((rp) => (
               <div
-                key={r.id}
-                className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                key={rp.id}
+                className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-1.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-sm font-extrabold text-slate-900">
-                      {r.tenFileInBu}
+                      {rp.tenFileInBu}
                     </div>
-                    <div className="text-xs text-slate-600">
-                      {r.duAn} • {r.cumChiTiet}
+                    <div className="text-xs font-semibold text-slate-600">
+                      {rp.duAn} • {rp.cumChiTiet}
                     </div>
                   </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      r.trachNhiem === "Phòng Hậu kỳ"
-                        ? "bg-orange-100 text-orange-800"
-                        : "bg-blue-100 text-blue-800"
-                    }`}
+                  <span className="shrink-0 rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                    {rp.trangThaiLive}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-700">
+                  <b>{rp.trachNhiem}</b> • {rp.nguyenNhan} • HK: {rp.nguoiHauKy}
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>
+                    {rp.thuHoiMau} • Duyệt: {rp.nguoiDuyet}
+                  </span>
+                  {rp.klKg > 0 && <span className="font-bold">{rp.klKg} Kg</span>}
+                </div>
+                {canManageReprint && rp.thuHoiMau.startsWith("Chưa thu hồi") && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleCollectSample(rp.id)}
+                    className="mt-1 inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
                   >
-                    {r.trachNhiem}
-                  </span>
-                </div>
-                <div className="mt-1.5 text-xs text-slate-700">
-                  {r.nguyenNhan} • HK: <b>{r.nguoiHauKy}</b> • Duyệt: {r.nguoiDuyet}
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">
-                    Tiến độ: {r.trangThaiLive}
-                  </span>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">
-                    {r.thuHoiMau}
-                  </span>
-                  {r.klKg > 0 && (
-                    <span className="rounded bg-sky-50 px-2 py-0.5 font-bold text-sky-700">
-                      {r.klKg} Kg
-                    </span>
-                  )}
-                </div>
-                {canManageReprint &&
-                  r.thuHoiMau === "Chưa thu hồi (Hậu kỳ nợ mẫu)" && (
-                    <button
-                      onClick={() => handleCollectSample(r.id)}
-                      disabled={busy}
-                      className="mt-2.5 flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      Xác nhận đã thu hồi mẫu hỏng
-                    </button>
-                  )}
+                    <Check className="h-3.5 w-3.5" />
+                    Xác nhận đã thu hồi mẫu hỏng
+                  </button>
+                )}
               </div>
             ))
           )}
@@ -626,15 +648,15 @@ export function HandoverTab({
       {/* TAB 3: File cần cắt */}
       {subTab === "slice" && (
         <div className="space-y-2.5">
-          {sliceItems.length === 0 ? (
+          {filteredSlice.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
-              Không có file nào đang chờ cắt.
+              Không có file nào đang Chờ cắt.
             </div>
           ) : (
-            sliceItems.map((s) => (
+            filteredSlice.map((s) => (
               <div
-                key={s.rowNum}
-                className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                key={`${s.rowNum}-${s.tenFile}`}
+                className="rounded-2xl border border-purple-200 bg-white p-3.5 shadow-sm space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -645,32 +667,34 @@ export function HandoverTab({
                       {s.duAn} • {s.cumChiTiet}
                     </div>
                   </div>
-                  {s.chieuCaoCat && (
-                    <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-bold text-purple-800">
-                      Cắt {s.chieuCaoCat}mm
-                    </span>
-                  )}
+                  <span className="shrink-0 rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-extrabold text-purple-800">
+                    Cao {s.chieuCaoCat || "?"} mm
+                  </span>
                 </div>
-                {s.ghiChu && (
-                  <div className="mt-1 text-xs text-slate-500">{s.ghiChu}</div>
-                )}
+                <div className="text-xs text-slate-600">
+                  Gốc lỗi: {s.fileBiLoiGoc || "—"} • Lúc: {s.loiLuc || "—"}
+                </div>
+                {s.ghiChu && <div className="text-xs text-slate-500">{s.ghiChu}</div>}
+
                 {canSlice && (
-                  <div className="mt-3 flex gap-2">
+                  <div className="flex gap-2 pt-1">
                     <button
-                      onClick={() => handleSliceAction(s.rowNum, "done")}
+                      type="button"
                       disabled={busy}
-                      className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-purple-600 py-2 text-xs font-bold text-white"
+                      onClick={() => void handleSliceAction(s.rowNum, "done")}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-purple-600 py-2 text-xs font-bold text-white active:bg-purple-700"
                     >
                       <Scissors className="h-3.5 w-3.5" />
                       Đã cắt xong
                     </button>
                     <button
-                      onClick={() => handleSliceAction(s.rowNum, "reprint")}
+                      type="button"
                       disabled={busy}
-                      className="flex items-center justify-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700"
+                      onClick={() => void handleSliceAction(s.rowNum, "reprint")}
+                      className="flex items-center justify-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700"
                     >
                       <Undo2 className="h-3.5 w-3.5" />
-                      Hủy cắt — In lại
+                      In lại từ đầu
                     </button>
                   </div>
                 )}
@@ -680,16 +704,16 @@ export function HandoverTab({
         </div>
       )}
 
-      {/* Modal trả về từ Bàn giao */}
+      {/* Modal Trả về / Không nhận */}
       {rejectTarget && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
           <form
             onSubmit={handleRejectBg}
             className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl"
           >
-            <div className="text-base font-extrabold text-slate-900">
-              Hoàn trả mẫu: {rejectTarget.tenFile}
-            </div>
+            <h3 className="text-base font-extrabold text-slate-900">
+              Trả về mẫu không đạt: {rejectTarget.tenFile}
+            </h3>
             <div className="grid grid-cols-2 gap-2">
               {(["Bỏ", "Cắt"] as const).map((pa) => (
                 <button
@@ -699,10 +723,10 @@ export function HandoverTab({
                   className={`rounded-xl border py-2 text-xs font-bold ${
                     rejectPa === pa
                       ? "border-red-600 bg-red-50 text-red-700"
-                      : "border-slate-200"
+                      : "border-slate-200 bg-white text-slate-700"
                   }`}
                 >
-                  {pa === "Bỏ" ? "Bỏ (In lại từ đầu)" : "Cắt (Gửi KS cắt)"}
+                  {pa === "Bỏ" ? "Bỏ (In lại từ đầu)" : "Cắt (In nối phần B)"}
                 </button>
               ))}
             </div>
@@ -710,11 +734,12 @@ export function HandoverTab({
               <input
                 type="number"
                 step="0.1"
+                min="1"
                 required
                 value={rejectCao}
                 onChange={(e) => setRejectCao(e.target.value)}
-                placeholder="Chiều cao cắt (mm) *"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+                placeholder="Chiều cao đã in được (mm) *"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900"
               />
             )}
             <input
@@ -722,23 +747,23 @@ export function HandoverTab({
               required
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="Lý do Hậu kỳ trả về *"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              placeholder="Lý do trả về (VD: Sai kích thước, nứt vỡ...)"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
             />
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setRejectTarget(null)}
-                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-bold"
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700"
               >
                 Hủy
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white"
+                className="flex-1 rounded-xl bg-red-600 py-2 text-sm font-bold text-white"
               >
-                Xác nhận trả về
+                {busy ? "Đang lưu..." : "Xác nhận trả về"}
               </button>
             </div>
           </form>

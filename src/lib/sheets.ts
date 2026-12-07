@@ -13,8 +13,57 @@ interface ServiceAccount {
 
 let cachedSa: ServiceAccount | null = null;
 let tokenCache: { token: string; expiresAt: number } | null = null;
+let inflightToken: Promise<string> | null = null;
+
 const sheetCache = new Map<string, { data: string[][]; expiresAt: number }>();
-const CACHE_TTL_MS = 5000;
+const inflightBatch = new Map<string, Promise<Record<string, string[][]>>>();
+const CACHE_TTL_MS = 20000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  retries = 3
+): Promise<Response> {
+  const backoffs = [400, 900, 1800];
+  let lastErr: unknown;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(15000),
+        cache: "no-store",
+      });
+      if (
+        attempt < retries &&
+        (res.status === 429 ||
+          res.status === 500 ||
+          res.status === 502 ||
+          res.status === 503 ||
+          res.status === 504)
+      ) {
+        const jitter = Math.floor(Math.random() * 180);
+        await sleep((backoffs[attempt] || 1800) + jitter);
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        const jitter = Math.floor(Math.random() * 180);
+        await sleep((backoffs[attempt] || 1800) + jitter);
+        continue;
+      }
+    }
+  }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error("Lỗi kết nối Google Sheets sau nhiều lần thử lại");
+}
 
 function getServiceAccount(): ServiceAccount {
   if (cachedSa) return cachedSa;
@@ -53,36 +102,49 @@ export async function getAccessToken(): Promise<string> {
   if (tokenCache && tokenCache.expiresAt > nowSec + 60) {
     return tokenCache.token;
   }
-  const sa = getServiceAccount();
-  const tokenUri = sa.token_uri || "https://oauth2.googleapis.com/token";
-  const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claim = base64Url(
-    JSON.stringify({
-      iss: sa.client_email,
-      scope: "https://www.googleapis.com/auth/spreadsheets",
-      aud: tokenUri,
-      exp: nowSec + 3600,
-      iat: nowSec,
-    })
-  );
-  const sig = base64Url(
-    crypto.sign("RSA-SHA256", Buffer.from(`${header}.${claim}`), sa.private_key)
-  );
-  const res = await fetch(tokenUri, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${header}.${claim}.${sig}`,
-    cache: "no-store",
-  });
-  const data = (await res.json()) as { access_token?: string; expires_in?: number; error?: unknown };
-  if (!res.ok || !data.access_token) {
-    throw new Error(`Google OAuth error: ${JSON.stringify(data)}`);
-  }
-  tokenCache = {
-    token: data.access_token,
-    expiresAt: nowSec + (data.expires_in || 3600),
-  };
-  return data.access_token;
+  if (inflightToken) return inflightToken;
+
+  inflightToken = (async () => {
+    try {
+      const sa = getServiceAccount();
+      const tokenUri = sa.token_uri || "https://oauth2.googleapis.com/token";
+      const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+      const claim = base64Url(
+        JSON.stringify({
+          iss: sa.client_email,
+          scope: "https://www.googleapis.com/auth/spreadsheets",
+          aud: tokenUri,
+          exp: nowSec + 3600,
+          iat: nowSec,
+        })
+      );
+      const sig = base64Url(
+        crypto.sign("RSA-SHA256", Buffer.from(`${header}.${claim}`), sa.private_key)
+      );
+      const res = await fetchWithRetry(tokenUri, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${header}.${claim}.${sig}`,
+      });
+      const data = (await res.json()) as {
+        access_token?: string;
+        expires_in?: number;
+        error?: unknown;
+      };
+      if (!res.ok || !data.access_token) {
+        throw new Error(`Google OAuth error: ${JSON.stringify(data)}`);
+      }
+      tokenCache = {
+        token: data.access_token,
+        expiresAt: Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
+      };
+      return data.access_token;
+    } finally {
+      inflightToken = null;
+    }
+  })();
+
+  return inflightToken;
 }
 
 export function invalidateCache(tabs?: string[]) {
@@ -95,14 +157,15 @@ export function invalidateCache(tabs?: string[]) {
 
 export async function batchGetTabs(
   tabs: string[],
-  maxCols = "AB",
+  _maxCols = "AB",
   bypassCache = false
 ): Promise<Record<string, string[][]>> {
+  const uniqueTabs = Array.from(new Set(tabs));
   const result: Record<string, string[][]> = {};
   const missing: string[] = [];
   const now = Date.now();
 
-  for (const t of tabs) {
+  for (const t of uniqueTabs) {
     const hit = !bypassCache ? sheetCache.get(t) : undefined;
     if (hit && hit.expiresAt > now) {
       result[t] = hit.data;
@@ -112,50 +175,70 @@ export async function batchGetTabs(
   }
 
   if (missing.length > 0) {
-    const token = await getAccessToken();
-    const ranges = missing
-      .map((t) => encodeURIComponent(`'${t}'!A1:${maxCols}5000`))
-      .join("&ranges=");
-    const res = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchGet?ranges=${ranges}`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      }
-    );
-    const json = (await res.json()) as {
-      valueRanges?: Array<{ values?: string[][] }>;
-      error?: unknown;
-    };
-    if (!res.ok || json.error) {
-      throw new Error(`Sheets batchGet error: ${JSON.stringify(json.error || json)}`);
+    const batchKey = `${bypassCache ? "1:" : "0:"}${[...missing].sort().join("|")}`;
+    let pending = inflightBatch.get(batchKey);
+    if (!pending) {
+      pending = (async () => {
+        const token = await getAccessToken();
+        const ranges = missing
+          .map((t) => encodeURIComponent(`'${t}'`))
+          .join("&ranges=");
+        const res = await fetchWithRetry(
+          `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchGet?ranges=${ranges}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const json = (await res.json()) as {
+          valueRanges?: Array<{ values?: string[][] }>;
+          error?: unknown;
+        };
+        if (!res.ok || json.error) {
+          throw new Error(
+            `Sheets batchGet error: ${JSON.stringify(json.error || json)}`
+          );
+        }
+        const expiresAt = Date.now() + CACHE_TTL_MS;
+        const fetched: Record<string, string[][]> = {};
+        for (let i = 0; i < missing.length; i++) {
+          const rows = (json.valueRanges?.[i]?.values || []).map((r) =>
+            r.map((c) => String(c ?? ""))
+          );
+          fetched[missing[i]] = rows;
+          sheetCache.set(missing[i], { data: rows, expiresAt });
+        }
+        return fetched;
+      })().finally(() => {
+        inflightBatch.delete(batchKey);
+      });
+      inflightBatch.set(batchKey, pending);
     }
-    const expiresAt = Date.now() + CACHE_TTL_MS;
-    for (let i = 0; i < missing.length; i++) {
-      const rows = (json.valueRanges?.[i]?.values || []).map((r) =>
-        r.map((c) => String(c ?? ""))
-      );
-      result[missing[i]] = rows;
-      sheetCache.set(missing[i], { data: rows, expiresAt });
+
+    const fetched = await pending;
+    for (const t of missing) {
+      result[t] = fetched[t] || [];
     }
   }
+
   return result;
 }
 
-export async function getTabRows(tab: string, bypassCache = false): Promise<string[][]> {
+export async function getTabRows(
+  tab: string,
+  bypassCache = false
+): Promise<string[][]> {
   const data = await batchGetTabs([tab], "AB", bypassCache);
   return data[tab] || [];
 }
 
 export type CellValue = string | number | boolean;
 
-export async function appendRow(
+export async function appendRows(
   tab: string,
-  row: CellValue[]
+  rows: CellValue[][]
 ): Promise<void> {
+  if (rows.length === 0) return;
   const token = await getAccessToken();
   const range = encodeURIComponent(`'${tab}'!A1`);
-  const res = await fetch(
+  const res = await fetchWithRetry(
     `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
     {
       method: "POST",
@@ -163,15 +246,23 @@ export async function appendRow(
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ values: [row] }),
-      cache: "no-store",
+      body: JSON.stringify({ values: rows }),
     }
   );
   const json = (await res.json()) as { error?: unknown };
   if (!res.ok || json.error) {
-    throw new Error(`Sheets append error (${tab}): ${JSON.stringify(json.error || json)}`);
+    throw new Error(
+      `Sheets append error (${tab}): ${JSON.stringify(json.error || json)}`
+    );
   }
   invalidateCache([tab]);
+}
+
+export async function appendRow(
+  tab: string,
+  row: CellValue[]
+): Promise<void> {
+  return appendRows(tab, [row]);
 }
 
 export async function batchUpdateCells(
@@ -180,7 +271,7 @@ export async function batchUpdateCells(
 ): Promise<void> {
   if (updates.length === 0) return;
   const token = await getAccessToken();
-  const res = await fetch(
+  const res = await fetchWithRetry(
     `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchUpdate`,
     {
       method: "POST",
@@ -192,17 +283,17 @@ export async function batchUpdateCells(
         valueInputOption: "USER_ENTERED",
         data: updates,
       }),
-      cache: "no-store",
     }
   );
   const json = (await res.json()) as { error?: unknown };
   if (!res.ok || json.error) {
-    throw new Error(`Sheets batchUpdate error: ${JSON.stringify(json.error || json)}`);
+    throw new Error(
+      `Sheets batchUpdate error: ${JSON.stringify(json.error || json)}`
+    );
   }
   invalidateCache(tabsToInvalidate);
 }
 
-// --- Vietnam timezone & formatting helpers ---
 export function getVnNowParts(date = new Date()) {
   const fmt = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Ho_Chi_Minh",
@@ -242,18 +333,17 @@ export function getVnNowParts(date = new Date()) {
 }
 
 export function shortUid(len = 6): string {
-  return crypto.randomBytes(Math.ceil(len / 2)).toString("hex").slice(0, len).toUpperCase();
+  return crypto
+    .randomBytes(Math.ceil(len / 2))
+    .toString("hex")
+    .slice(0, len)
+    .toUpperCase();
 }
 
-/**
- * Parse Vietnamese/AppSheet number formatting cleanly.
- * Note: "3.580" in Cụm D means 3580 grams, while "1,5" or "150,00" means 1.5 / 150.
- */
 export function parseViNumber(raw: string | number | undefined | null): number {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0;
   const s = String(raw ?? "").trim().replace(/\s+/g, "").replace(/%$/, "");
   if (!s) return 0;
-  // Both '.' and ',' present -> '.' is thousands, ',' is decimal
   if (s.includes(",") && s.includes(".")) {
     const n = Number(s.replace(/\./g, "").replace(",", "."));
     return Number.isFinite(n) ? n : 0;
@@ -262,7 +352,6 @@ export function parseViNumber(raw: string | number | undefined | null): number {
     const n = Number(s.replace(",", "."));
     return Number.isFinite(n) ? n : 0;
   }
-  // Only '.' present: if matches ^-?\d{1,3}(\.\d{3})+$ it's vi-VN thousands separator!
   if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) {
     const n = Number(s.replace(/\./g, ""));
     return Number.isFinite(n) ? n : 0;
@@ -273,7 +362,9 @@ export function parseViNumber(raw: string | number | undefined | null): number {
 
 export function parseDateTimeMs(str: string | undefined): number {
   if (!str) return 0;
-  const m = str.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  const m = str
+    .trim()
+    .match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
   if (!m) return 0;
   const d = Number(m[1]);
   const mo = Number(m[2]) - 1;
@@ -297,20 +388,24 @@ export async function appendAuditLog(params: {
   nguoiThucHien: string;
   ghiChu?: string;
 }) {
-  const vn = getVnNowParts();
-  const id = params.id || shortUid(8).toLowerCase();
-  await appendRow("Sổ cái Biến động", [
-    id,
-    vn.dateTimeStr,
-    vn.dateStr,
-    params.nghiepVu,
-    params.khuVuc,
-    params.doiTuong,
-    params.duAn || "",
-    params.chiTiet || "",
-    Number(params.khoiLuong ?? 0),
-    params.trangThaiMoi,
-    params.nguoiThucHien,
-    params.ghiChu || "",
-  ]);
+  try {
+    const vn = getVnNowParts();
+    const id = params.id || shortUid(8).toLowerCase();
+    await appendRow("Sổ cái Biến động", [
+      id,
+      vn.dateTimeStr,
+      vn.dateStr,
+      params.nghiepVu,
+      params.khuVuc,
+      params.doiTuong,
+      params.duAn || "",
+      params.chiTiet || "",
+      Number(params.khoiLuong ?? 0),
+      params.trangThaiMoi,
+      params.nguoiThucHien,
+      params.ghiChu || "",
+    ]);
+  } catch (err) {
+    console.warn("[appendAuditLog] failed:", err);
+  }
 }

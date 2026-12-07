@@ -134,15 +134,18 @@ export async function PATCH(req: NextRequest) {
       });
     } else if (action === "reset_pin") {
       const newPin = String(body.newPin || "").trim();
-      if (!/^\d{4,8}$/.test(newPin)) {
-        return NextResponse.json({ error: "PIN mới phải từ 4-8 chữ số" }, { status: 400 });
+      if (newPin !== "" && !/^\d{4,8}$/.test(newPin)) {
+        return NextResponse.json(
+          { error: "PIN mới phải từ 4-8 chữ số (hoặc để trống để NV tự đặt lại)" },
+          { status: 400 }
+        );
       }
       updates.push({
         range: `'Tài khoản Web'!D${rowIdx}`,
-        values: [[hashPin(newPin)]],
+        values: [[newPin ? hashPin(newPin) : ""]],
       });
       await appendAuditLog({
-        nghiepVu: "Đặt lại PIN Web",
+        nghiepVu: newPin ? "Đặt lại PIN Web" : "Xóa PIN để NV tự đặt lại",
         khuVuc: "Nhân sự",
         doiTuong: `${tenNv} (${maNv})`,
         trangThaiMoi: "Hoạt động",

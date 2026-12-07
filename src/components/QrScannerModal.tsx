@@ -6,12 +6,27 @@ import type { MachineInfo } from "@/lib/factory";
 
 interface QrScannerModalProps {
   open: boolean;
+  machines?: MachineInfo[];
   onClose: () => void;
   onMachineFound: (machine: MachineInfo) => void;
 }
 
+function findLocalMachine(raw: string, machines?: MachineInfo[]): MachineInfo | undefined {
+  if (!machines || machines.length === 0) return undefined;
+  const trimmed = raw.trim();
+  const clean = trimmed.replace(/^Máy\s+/i, "").trim().toUpperCase();
+  const up = trimmed.toUpperCase();
+  return machines.find(
+    (m) =>
+      m.qrCode === clean ||
+      m.tenMay.toUpperCase() === up ||
+      m.id.toUpperCase() === up
+  );
+}
+
 export function QrScannerModal({
   open,
+  machines,
   onClose,
   onMachineFound,
 }: QrScannerModalProps) {
@@ -24,8 +39,22 @@ export function QrScannerModal({
   const submitCode = async (raw: string) => {
     const code = raw.trim();
     if (!code || busy) return;
-    setBusy(true);
     setError(null);
+
+    // Instant 0ms local lookup when machine list is already loaded
+    const localHit = findLocalMachine(code, machines);
+    if (localHit) {
+      fetch("/api/qr/log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, machineName: localHit.tenMay }),
+      }).catch(() => {});
+      onMachineFound(localHit);
+      onClose();
+      return;
+    }
+
+    setBusy(true);
     try {
       const res = await fetch("/api/qr/log", {
         method: "POST",
@@ -67,12 +96,12 @@ export function QrScannerModal({
         scanner = instance;
         await instance.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 220, height: 220 } },
+          { fps: 12, qrbox: { width: 220, height: 220 } },
           (decodedText) => {
             if (handledRef.current) return;
             handledRef.current = true;
             instance.stop().catch(() => {});
-            submitCode(decodedText);
+            void submitCode(decodedText);
           },
           () => {}
         );
@@ -80,13 +109,13 @@ export function QrScannerModal({
       } catch {
         if (!cancelled) {
           setCamStatus(
-            "Không mở được camera (cần HTTPS trên điện thoại hoặc cấp quyền camera). Anh có thể nhập mã máy bên dưới."
+            "Không mở được camera (cần HTTPS hoặc cấp quyền camera). Có thể nhập mã máy bên dưới."
           );
         }
       }
     };
 
-    start();
+    void start();
     return () => {
       cancelled = true;
       if (scanner) {
@@ -124,7 +153,7 @@ export function QrScannerModal({
             className="min-h-[240px] w-full overflow-hidden rounded-xl bg-black"
           />
           <div className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs text-slate-300">
-            <Camera className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+            <Camera className="h-3.5 w-3.5 shrink-0 text-sky-400" />
             <span>{camStatus}</span>
           </div>
         </div>
@@ -138,7 +167,7 @@ export function QrScannerModal({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            submitCode(manualCode);
+            void submitCode(manualCode);
           }}
           className="mt-4 flex w-full max-w-sm gap-2"
         >

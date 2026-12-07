@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { loadFactorySnapshot } from "@/lib/factory";
+import { INFLOW_TYPES, loadFactorySnapshot, OUTFLOW_TYPES } from "@/lib/factory";
 import {
   appendAuditLog,
   appendRow,
@@ -27,11 +27,9 @@ export async function GET() {
       const maVt = (r[4] || "").trim();
       const sl = parseViNumber(r[5]);
       if (maVt) {
-        if (["Nhập kho nhựa tổng", "Nhập linh kiện", "Nhập kho"].includes(loaiPhieu)) {
+        if (INFLOW_TYPES.has(loaiPhieu)) {
           deltaMap.set(maVt, (deltaMap.get(maVt) || 0) + sl);
-        } else if (
-          ["Xuất nhựa cho Dự án", "Xuất linh kiện", "Xuất kho"].includes(loaiPhieu)
-        ) {
+        } else if (OUTFLOW_TYPES.has(loaiPhieu)) {
           deltaMap.set(maVt, (deltaMap.get(maVt) || 0) - sl);
         }
       }

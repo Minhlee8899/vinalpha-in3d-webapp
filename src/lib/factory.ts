@@ -1,7 +1,26 @@
-import { batchGetTabs, parseViNumber } from "./sheets";
+import {
+  CLUSTER_TABS,
+  type ClusterTab,
+  INFLOW_TYPES,
+  OUTFLOW_TYPES,
+  RESOLVED_ERROR_STATES,
+} from "./constants";
+import {
+  isManagerRole,
+  isSlicerRole,
+  isTechRole,
+  isTopBossRole,
+  ROLE_OPTIONS,
+} from "./auth";
+import { batchGetTabs, getVnNowParts, parseViNumber } from "./sheets";
 
-export const CLUSTER_TABS = ["Cụm A", "Cụm B", "Cụm C", "Cụm D", "IEMAI"] as const;
-export type ClusterTab = (typeof CLUSTER_TABS)[number];
+export {
+  CLUSTER_TABS,
+  type ClusterTab,
+  INFLOW_TYPES,
+  OUTFLOW_TYPES,
+  RESOLVED_ERROR_STATES,
+};
 
 export interface PrintRun {
   tab: ClusterTab;
@@ -82,7 +101,59 @@ export interface MachineInfo {
   openError: MachineErrorRow | null;
   totalRuns: number;
   errorRuns: number;
+  recentRuns: PrintRun[];
 }
+
+export interface ProjectClusterRow {
+  duAn: string;
+  cumChiTiet: string;
+  totalFiles: number;
+  htFiles: number;
+  bgFiles: number;
+  ingFiles: number;
+  waitFiles: number;
+  pctHt: number;
+  totalRuns: number;
+  errorRuns: number;
+  pctLoi: number;
+  klDatKg: number;
+}
+
+export interface ClusterOverviewRow {
+  cum: ClusterTab;
+  total: number;
+  printing: number;
+  idle: number;
+  error: number;
+  maintenance: number;
+  totalRuns: number;
+  errorRuns: number;
+  pctLoi: number;
+  topErrorMachine: string;
+}
+
+export interface ErrorGroupRow {
+  nhomLoi: string;
+  total: number;
+  pct: number;
+  byCluster: Record<ClusterTab, number>;
+}
+
+export interface AllocationRow {
+  rowNum: number;
+  id: string;
+  duAn: string;
+  cumChiTiet: string;
+  allowedClusters: ClusterTab[];
+  nguoiGan: string;
+  capNhatLuc: string;
+  ghiChu: string;
+}
+
+export type PrintOptionsTree = Record<
+  string,
+  Record<string, Array<{ tenFile: string; trangThai: string; priority: number }>>
+>;
 
 export function normalizeMachineName(raw: string): string {
   const s = raw.trim();
@@ -204,24 +275,63 @@ export function parseMachineErrors(rows: string[][]): MachineErrorRow[] {
   return out;
 }
 
-const RESOLVED_ERROR_STATES = new Set(["Đã khắc phục", "Hoàn thành", "Đã sửa xong"]);
+export function parseAllocationRows(rows: string[][]): AllocationRow[] {
+  const out: AllocationRow[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const duAn = (r[1] || "").trim();
+    const cumChiTiet = (r[2] || "").trim();
+    if (!duAn || !cumChiTiet) continue;
+    const rawAssigned = (r[3] || "").trim();
+    const allowedClusters: ClusterTab[] = [];
+    for (const part of rawAssigned.split(",")) {
+      const p = part.trim() as ClusterTab;
+      if (CLUSTER_TABS.includes(p) && !allowedClusters.includes(p)) {
+        allowedClusters.push(p);
+      }
+    }
+    out.push({
+      rowNum: i + 1,
+      id: (r[0] || "").trim() || `${duAn} | ${cumChiTiet}`,
+      duAn,
+      cumChiTiet,
+      allowedClusters,
+      nguoiGan: (r[4] || "").trim(),
+      capNhatLuc: (r[5] || "").trim(),
+      ghiChu: (r[6] || "").trim(),
+    });
+  }
+  return out;
+}
 
-export async function loadFactorySnapshot(bypassCache = false) {
+export function buildAllocationMap(rows: string[][]): Map<string, Set<ClusterTab>> {
+  const map = new Map<string, Set<ClusterTab>>();
+  for (const a of parseAllocationRows(rows)) {
+    map.set(`${a.duAn} | ${a.cumChiTiet}`, new Set(a.allowedClusters));
+  }
+  return map;
+}
+
+export async function loadFactorySnapshot(
+  bypassCache = false,
+  extraTabs: string[] = []
+) {
+  const baseTabs = [
+    "Danh sách Máy",
+    "Cụm A",
+    "Cụm B",
+    "Cụm C",
+    "Cụm D",
+    "IEMAI",
+    "Dự án",
+    "Máy lỗi",
+    "Kho vật tư",
+    "Biến động Kho",
+    "Phân bổ Cụm máy",
+    "Yêu cầu In bù",
+  ];
   const data = await batchGetTabs(
-    [
-      "Danh sách Máy",
-      "Cụm A",
-      "Cụm B",
-      "Cụm C",
-      "Cụm D",
-      "IEMAI",
-      "Dự án",
-      "Máy lỗi",
-      "Kho vật tư",
-      "Biến động Kho",
-      "Phân bổ Cụm máy",
-      "Yêu cầu In bù",
-    ],
+    [...baseTabs, ...extraTabs],
     "AB",
     bypassCache
   );
@@ -233,7 +343,6 @@ export async function loadFactorySnapshot(bypassCache = false) {
   const projectRows = parseProjectRows(data["Dự án"] || []);
   const errorRows = parseMachineErrors(data["Máy lỗi"] || []);
 
-  // Build 134 machine live status map
   const runsByMachine = new Map<string, PrintRun[]>();
   for (const run of runs) {
     if (!run.tenMay) continue;
@@ -290,6 +399,7 @@ export async function loadFactorySnapshot(bypassCache = false) {
       openError: openErr,
       totalRuns,
       errorRuns,
+      recentRuns: mRuns.slice(-10).reverse(),
     });
   }
 
@@ -302,25 +412,9 @@ export async function loadFactorySnapshot(bypassCache = false) {
   };
 }
 
-export function buildAllocationMap(rows: string[][]): Map<string, Set<ClusterTab>> {
-  const map = new Map<string, Set<ClusterTab>>();
-  for (let i = 1; i < rows.length; i++) {
-    const r = rows[i];
-    const duAn = (r[1] || "").trim();
-    const cumCt = (r[2] || "").trim();
-    const rawAssigned = (r[3] || "").trim();
-    if (!duAn || !cumCt || !rawAssigned) continue;
-    const allowed = new Set<ClusterTab>();
-    for (const part of rawAssigned.split(",")) {
-      const p = part.trim() as ClusterTab;
-      if (CLUSTER_TABS.includes(p)) allowed.add(p);
-    }
-    map.set(`${duAn} | ${cumCt}`, allowed);
-  }
-  return map;
-}
-
-export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFactorySnapshot>>) {
+export function computeDashboardStats(
+  snapshot: Awaited<ReturnType<typeof loadFactorySnapshot>>
+) {
   const { machines, runs, projectRows, data } = snapshot;
 
   // 1. Machine KPI
@@ -328,7 +422,8 @@ export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFa
     total: machines.length,
     printing: machines.filter((m) => m.status === "Đang in").length,
     maintenance: machines.filter((m) => m.status === "Bảo trì").length,
-    error: machines.filter((m) => m.status === "Lỗi" || m.status === "Đang sửa").length,
+    error: machines.filter((m) => m.status === "Lỗi" || m.status === "Đang sửa")
+      .length,
     idle: machines.filter((m) => m.status === "Rảnh").length,
   };
 
@@ -350,9 +445,9 @@ export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFa
       plasticIssuedByProj.set(proj, (plasticIssuedByProj.get(proj) || 0) + sl);
     }
     if (maVt) {
-      if (["Nhập kho nhựa tổng", "Nhập linh kiện", "Nhập kho"].includes(loaiPhieu)) {
+      if (INFLOW_TYPES.has(loaiPhieu)) {
         stockDeltaByMat.set(maVt, (stockDeltaByMat.get(maVt) || 0) + sl);
-      } else if (["Xuất nhựa cho Dự án", "Xuất linh kiện", "Xuất kho"].includes(loaiPhieu)) {
+      } else if (OUTFLOW_TYPES.has(loaiPhieu)) {
         stockDeltaByMat.set(maVt, (stockDeltaByMat.get(maVt) || 0) - sl);
       }
     }
@@ -368,24 +463,19 @@ export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFa
     if (dinhMuc > 0 && ton <= dinhMuc) lowStockCount++;
   }
 
-  // 3. Per-project progress (matching SVG 3 bars!)
+  // 3. Per-project progress + per-cluster detail
   const projNamesSet = new Set<string>();
-  for (const p of projectRows) {
-    if (p.duAn && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in") {
-      projNamesSet.add(p.duAn);
-    }
+  const validProjectFiles = projectRows.filter(
+    (p) => p.tenFile && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in"
+  );
+  for (const p of validProjectFiles) {
+    if (p.duAn) projNamesSet.add(p.duAn);
   }
 
   const projects = Array.from(projNamesSet)
     .sort((a, b) => a.localeCompare(b, "vi"))
     .map((duAn) => {
-      const files = projectRows.filter(
-        (p) =>
-          p.duAn === duAn &&
-          p.tenFile &&
-          p.trangThai !== "Yêu cầu dự án" &&
-          p.trangThai !== "Cắt chờ in"
-      );
+      const files = validProjectFiles.filter((p) => p.duAn === duAn);
       const totalFiles = files.length;
       const htFiles = files.filter((p) => p.trangThai === "Hoàn thành").length;
       const bgFiles = files.filter((p) => p.trangThai === "Chờ bàn giao").length;
@@ -417,14 +507,49 @@ export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFa
       const pctIngFile = totalFiles > 0 ? Math.round((100 * ingFiles) / totalFiles) : 0;
       const pctWaitFile = Math.max(0, 100 - pctHtFile - pctBgFile - pctIngFile);
 
-      // New project-based error rate (v1.000328+)
       const pctLoiDA = totalFiles > 0 ? Math.round((100 * mauLoi) / totalFiles) : 0;
       const pctBgDA = totalFiles > 0 ? Math.round((100 * mauChoBG) / totalFiles) : 0;
       const pctDatDA = totalFiles > 0 ? Math.round((100 * mauDat) / totalFiles) : 0;
 
-      // Plastic weight bar (v1.000329)
       const pctLoiKg = klTongKg > 0 ? Math.round((100 * klLoiKg) / klTongKg) : 0;
       const pctDatKg = klTongKg > 0 ? 100 - pctLoiKg : 0;
+
+      // Per-Cụm chi tiết breakdown (AppSheet Báo cáo Cụm dự án parity)
+      const cumNames = Array.from(
+        new Set(files.map((f) => f.cumChiTiet).filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b, "vi"));
+      const clusters: ProjectClusterRow[] = cumNames.map((cumChiTiet) => {
+        const cFiles = files.filter((f) => f.cumChiTiet === cumChiTiet);
+        const cRuns = pRuns.filter((r) => r.cumChiTiet === cumChiTiet);
+        const cHt = cFiles.filter((f) => f.trangThai === "Hoàn thành").length;
+        const cBg = cFiles.filter((f) => f.trangThai === "Chờ bàn giao").length;
+        const cIng = cFiles.filter((f) => f.trangThai === "Đang in").length;
+        const cWait = Math.max(0, cFiles.length - cHt - cBg - cIng);
+        const cTotalRuns = cRuns.filter((r) =>
+          ["Đạt", "Hoàn thành", "Chờ bàn giao", "Không đạt", "Lỗi"].includes(r.trangThai)
+        ).length;
+        const cErrRuns = cRuns.filter((r) =>
+          ["Không đạt", "Lỗi"].includes(r.trangThai)
+        ).length;
+        const cKlDatKg =
+          cRuns
+            .filter((r) => ["Đạt", "Hoàn thành"].includes(r.trangThai))
+            .reduce((s, r) => s + r.klTongGram, 0) / 1000;
+        return {
+          duAn,
+          cumChiTiet,
+          totalFiles: cFiles.length,
+          htFiles: cHt,
+          bgFiles: cBg,
+          ingFiles: cIng,
+          waitFiles: cWait,
+          pctHt: cFiles.length > 0 ? Math.round((100 * cHt) / cFiles.length) : 0,
+          totalRuns: cTotalRuns,
+          errorRuns: cErrRuns,
+          pctLoi: cTotalRuns > 0 ? Math.round((100 * cErrRuns) / cTotalRuns) : 0,
+          klDatKg: Number(cKlDatKg.toFixed(2)),
+        };
+      });
 
       return {
         duAn,
@@ -452,13 +577,11 @@ export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFa
         pctDatKg,
         nhuaCapKg: Number(nhuaCapKg.toFixed(2)),
         nhuaConKg: Number((nhuaCapKg - klTongKg).toFixed(2)),
+        clusters,
       };
     });
 
   // 4. Factory totals
-  const validProjectFiles = projectRows.filter(
-    (p) => p.tenFile && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in"
-  );
   const factoryFileTotals = {
     hoanThanh: validProjectFiles.filter((p) => p.trangThai === "Hoàn thành").length,
     dangIn: validProjectFiles.filter((p) => p.trangThai === "Đang in").length,
@@ -471,6 +594,53 @@ export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFa
     choCat: validProjectFiles.filter((p) => p.trangThai === "Chờ cắt").length,
   };
 
+  // 5. Cluster Overview (Tổng quan Cụm parity)
+  const clusterOverview: ClusterOverviewRow[] = CLUSTER_TABS.map((cum) => {
+    const cm = machines.filter((m) => m.cum === cum);
+    const totalRuns = cm.reduce((s, m) => s + m.totalRuns, 0);
+    const errorRuns = cm.reduce((s, m) => s + m.errorRuns, 0);
+    const topMachine = [...cm]
+      .filter((m) => m.errorRuns > 0)
+      .sort((a, b) => b.errorRuns - a.errorRuns)[0];
+    return {
+      cum,
+      total: cm.length,
+      printing: cm.filter((m) => m.status === "Đang in").length,
+      idle: cm.filter((m) => m.status === "Rảnh").length,
+      error: cm.filter((m) => m.status === "Lỗi" || m.status === "Đang sửa").length,
+      maintenance: cm.filter((m) => m.status === "Bảo trì").length,
+      totalRuns,
+      errorRuns,
+      pctLoi: totalRuns > 0 ? Math.round((100 * errorRuns) / totalRuns) : 0,
+      topErrorMachine: topMachine
+        ? `${topMachine.qrCode} (${topMachine.errorRuns} lỗi)`
+        : "—",
+    };
+  });
+
+  // 6. Error Group Stats (Báo cáo Nhóm lỗi parity)
+  const errRuns = runs.filter((r) => ["Không đạt", "Lỗi"].includes(r.trangThai));
+  const errGroupMap = new Map<string, { total: number; byCluster: Record<ClusterTab, number> }>();
+  for (const r of errRuns) {
+    const grp = r.nhomLoi || "Khác";
+    const entry = errGroupMap.get(grp) || {
+      total: 0,
+      byCluster: { "Cụm A": 0, "Cụm B": 0, "Cụm C": 0, "Cụm D": 0, IEMAI: 0 },
+    };
+    entry.total += 1;
+    entry.byCluster[r.tab] = (entry.byCluster[r.tab] || 0) + 1;
+    errGroupMap.set(grp, entry);
+  }
+  const totalErrCount = errRuns.length;
+  const errorGroups: ErrorGroupRow[] = Array.from(errGroupMap.entries())
+    .map(([nhomLoi, info]) => ({
+      nhomLoi,
+      total: info.total,
+      pct: totalErrCount > 0 ? Math.round((100 * info.total) / totalErrCount) : 0,
+      byCluster: info.byCluster,
+    }))
+    .sort((a, b) => b.total - a.total);
+
   const openErrorsCount = snapshot.errorRows.filter(
     (e) => !RESOLVED_ERROR_STATES.has(e.trangThaiXuLy)
   ).length;
@@ -481,6 +651,8 @@ export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFa
     machineCounts,
     projects,
     factoryFileTotals,
+    clusterOverview,
+    errorGroups,
     openErrorsCount,
     lowStockCount,
     reprintCount,
@@ -490,5 +662,283 @@ export function computeDashboardStats(snapshot: Awaited<ReturnType<typeof loadFa
       loiKg: Number(projects.reduce((s, p) => s + p.klLoiKg, 0).toFixed(2)),
       tongKg: Number(projects.reduce((s, p) => s + p.klTongKg, 0).toFixed(2)),
     },
+  };
+}
+
+export function buildPrintOptionsByCluster(
+  snapshot: Awaited<ReturnType<typeof loadFactorySnapshot>>
+): Record<ClusterTab, PrintOptionsTree> {
+  const { projectRows, runs, data } = snapshot;
+  const allocMap = buildAllocationMap(data["Phân bổ Cụm máy"] || []);
+
+  const blockedKeys = new Set<string>();
+  for (const r of runs) {
+    if (["Đang in", "Chờ bàn giao", "Hoàn thành", "Đạt"].includes(r.trangThai)) {
+      blockedKeys.add(`${r.duAn} | ${r.cumChiTiet} | ${r.tenFile}`);
+    }
+  }
+
+  const readyStatuses = new Set([
+    "Đã cắt",
+    "Chờ in lại (Bỏ)",
+    "Chờ in",
+    "Chưa hoàn thành",
+  ]);
+
+  const byCluster: Record<ClusterTab, PrintOptionsTree> = {
+    "Cụm A": {},
+    "Cụm B": {},
+    "Cụm C": {},
+    "Cụm D": {},
+    IEMAI: {},
+  };
+
+  for (const p of projectRows) {
+    if (!p.duAn || !p.cumChiTiet || !p.tenFile) continue;
+    if (!readyStatuses.has(p.trangThai)) continue;
+    if (blockedKeys.has(`${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`)) continue;
+
+    const priority =
+      p.trangThai === "Đã cắt" ? 1 : p.trangThai === "Chờ in lại (Bỏ)" ? 2 : 3;
+    const allowedClusters = allocMap.get(`${p.duAn} | ${p.cumChiTiet}`);
+
+    for (const clusterTab of CLUSTER_TABS) {
+      if (allowedClusters && !allowedClusters.has(clusterTab)) continue;
+      const tree = byCluster[clusterTab];
+      if (!tree[p.duAn]) tree[p.duAn] = {};
+      if (!tree[p.duAn][p.cumChiTiet]) tree[p.duAn][p.cumChiTiet] = [];
+      tree[p.duAn][p.cumChiTiet].push({
+        tenFile: p.tenFile,
+        trangThai: p.trangThai,
+        priority,
+      });
+    }
+  }
+
+  for (const clusterTab of CLUSTER_TABS) {
+    const tree = byCluster[clusterTab];
+    for (const da of Object.keys(tree)) {
+      for (const cum of Object.keys(tree[da])) {
+        tree[da][cum].sort((a, b) =>
+          a.priority !== b.priority
+            ? a.priority - b.priority
+            : a.tenFile.localeCompare(b.tenFile, "vi")
+        );
+      }
+    }
+  }
+
+  return byCluster;
+}
+
+export async function buildFactoryBootstrap(
+  user: { maNv: string; tenNv: string; vaiTro: string },
+  bypassCache = false
+) {
+  const snapshot = await loadFactorySnapshot(bypassCache, [
+    "Tài khoản Web",
+    "Nhân viên",
+  ]);
+  const stats = computeDashboardStats(snapshot);
+  const printOptionsByCluster = buildPrintOptionsByCluster(snapshot);
+
+  const handoverItems = snapshot.runs
+    .filter((r) => r.trangThai === "Chờ bàn giao")
+    .map((r) => ({
+      tab: r.tab,
+      rowNum: r.rowNum,
+      id: r.id,
+      tenMay: r.tenMay,
+      duAn: r.duAn,
+      cumChiTiet: r.cumChiTiet,
+      tenFile: r.tenFile,
+      klTongGram: r.klTongGram,
+      nvCapNhat: r.nvCapNhat || r.tenNv,
+      capNhatLuc: r.capNhatLuc || `${r.ngay} ${r.gio}`,
+    }))
+    .sort((a, b) => a.duAn.localeCompare(b.duAn, "vi"));
+
+  const ybRows = snapshot.data["Yêu cầu In bù"] || [];
+  const projByKey = new Map(
+    snapshot.projectRows.map((p) => [`${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`, p])
+  );
+  const reprintRequests = [];
+  for (let i = 1; i < ybRows.length; i++) {
+    const r = ybRows[i];
+    if (!r || !r[0]) continue;
+    const duAn = (r[2] || "").trim();
+    const cumChiTiet = (r[3] || "").trim();
+    const tenFileInBu = (r[6] || "").trim();
+    const projMatch = projByKey.get(`${duAn} | ${cumChiTiet} | ${tenFileInBu}`);
+    const klKg =
+      snapshot.runs
+        .filter(
+          (run) =>
+            run.duAn === duAn &&
+            run.cumChiTiet === cumChiTiet &&
+            run.tenFile === tenFileInBu
+        )
+        .reduce((s, x) => s + x.klTongGram, 0) / 1000;
+
+    reprintRequests.push({
+      id: (r[0] || "").trim(),
+      thoiGian: (r[1] || "").trim(),
+      duAn,
+      cumChiTiet,
+      tenFileGoc: (r[4] || "").trim(),
+      lanBu: Number(r[5] || 1),
+      tenFileInBu,
+      nguyenNhan: (r[7] || "").trim(),
+      trachNhiem: (r[8] || "").trim(),
+      phuongAn: (r[9] || "").trim(),
+      thuHoiMau: (r[10] || "").trim(),
+      nguoiHauKy: (r[11] || "").trim(),
+      ghiChu: (r[13] || "").trim(),
+      nguoiDuyet: (r[14] || "").trim(),
+      trangThaiLive: projMatch?.trangThai || "Chưa tạo",
+      klKg: Number(klKg.toFixed(2)),
+    });
+  }
+  reprintRequests.reverse();
+
+  const completedFiles = snapshot.projectRows
+    .filter(
+      (p) =>
+        p.trangThai === "Hoàn thành" && p.tenFile && !p.tenFile.includes(" (Bù ")
+    )
+    .map((p) => ({
+      duAn: p.duAn,
+      cumChiTiet: p.cumChiTiet,
+      tenFile: p.tenFile,
+    }));
+
+  const slicingItems = snapshot.projectRows
+    .filter((p) => p.trangThai === "Chờ cắt")
+    .map((p) => ({
+      rowNum: p.rowNum,
+      duAn: p.duAn,
+      cumChiTiet: p.cumChiTiet,
+      tenFile: p.tenFile,
+      chieuCaoCat: p.chieuCaoCat,
+      fileBiLoiGoc: p.fileBiLoiGoc,
+      nvCat: p.nvCat,
+      loiLuc: p.loiLuc,
+      ghiChu: p.ghiChu,
+    }));
+
+  // Inventory
+  const kvtRows = snapshot.data["Kho vật tư"] || [];
+  const bdRows = snapshot.data["Biến động Kho"] || [];
+  const deltaMap = new Map<string, number>();
+  const transactions = [];
+  for (let i = 1; i < bdRows.length; i++) {
+    const r = bdRows[i];
+    if (!r || !r[0]) continue;
+    const loaiPhieu = (r[3] || "").trim();
+    const maVt = (r[4] || "").trim();
+    const sl = parseViNumber(r[5]);
+    if (maVt) {
+      if (INFLOW_TYPES.has(loaiPhieu)) {
+        deltaMap.set(maVt, (deltaMap.get(maVt) || 0) + sl);
+      } else if (OUTFLOW_TYPES.has(loaiPhieu)) {
+        deltaMap.set(maVt, (deltaMap.get(maVt) || 0) - sl);
+      }
+    }
+    transactions.push({
+      id: (r[0] || "").trim(),
+      ngay: (r[1] || "").trim(),
+      gio: (r[2] || "").trim(),
+      loaiPhieu,
+      maVt,
+      soLuong: sl,
+      doiTuong: (r[8] || "").trim(),
+      nguoiLap: (r[11] || "").trim(),
+      ghiChu: (r[13] || "").trim(),
+    });
+  }
+  const materials = [];
+  for (let i = 1; i < kvtRows.length; i++) {
+    const r = kvtRows[i];
+    const ma = (r[0] || "").trim();
+    if (!ma) continue;
+    const dauKy = parseViNumber(r[5]);
+    const dinhMuc = parseViNumber(r[4]);
+    const ton = dauKy + (deltaMap.get(ma) || 0);
+    materials.push({
+      maVt: ma,
+      tenVt: (r[1] || "").trim(),
+      loai: (r[2] || "").trim(),
+      donVi: (r[3] || "").trim(),
+      dinhMuc,
+      tonSoSach: Number(ton.toFixed(2)),
+      sapHet: dinhMuc > 0 && ton <= dinhMuc,
+    });
+  }
+
+  // Accounts
+  const webRows = snapshot.data["Tài khoản Web"] || [];
+  const nvRows = snapshot.data["Nhân viên"] || [];
+  const accounts = [];
+  for (let i = 1; i < webRows.length; i++) {
+    const r = webRows[i];
+    if (!r || !r[0]) continue;
+    accounts.push({
+      rowNum: i + 1,
+      maNv: (r[0] || "").trim(),
+      tenNv: (r[1] || "").trim(),
+      vaiTro: (r[2] || "").trim(),
+      trangThai: (r[4] || "").trim(),
+      ngayTao: (r[5] || "").trim(),
+      nguoiDuyet: (r[6] || "").trim(),
+      ghiChu: (r[7] || "").trim(),
+    });
+  }
+  const webIdSet = new Set(accounts.map((a) => a.maNv));
+  const unactivatedStaff = [];
+  for (let i = 1; i < nvRows.length; i++) {
+    const r = nvRows[i];
+    const ma = (r[0] || "").trim();
+    if (!ma || webIdSet.has(ma)) continue;
+    unactivatedStaff.push({
+      maNv: ma,
+      tenNv: (r[1] || "").trim(),
+      vaiTro: (r[3] || "").trim(),
+    });
+  }
+
+  const projectFiles = snapshot.projectRows.filter(
+    (p) => p.tenFile && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in"
+  );
+  const projectNames = Array.from(
+    new Set(snapshot.projectRows.map((p) => p.duAn).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b, "vi"));
+  const allocations = parseAllocationRows(snapshot.data["Phân bổ Cụm máy"] || []);
+
+  return {
+    user,
+    permissions: {
+      canManage: isManagerRole(user.vaiTro),
+      canTech: isTechRole(user.vaiTro),
+      canSlice: isSlicerRole(user.vaiTro),
+      isBoss: isTopBossRole(user.vaiTro),
+    },
+    stats,
+    machines: snapshot.machines,
+    printOptionsByCluster,
+    handoverItems,
+    reprintRequests,
+    completedFiles,
+    slicingItems,
+    errorItems: [...snapshot.errorRows].reverse(),
+    materials,
+    transactions: transactions.slice(-60).reverse(),
+    projectNames,
+    machineNames: snapshot.machines.map((m) => m.tenMay),
+    accounts,
+    unactivatedStaff,
+    roles: ROLE_OPTIONS,
+    allocations,
+    projectFiles,
+    fetchedAt: getVnNowParts().dateTimeStr,
   };
 }

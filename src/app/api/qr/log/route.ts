@@ -8,8 +8,21 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
 
   try {
-    const body = (await req.json()) as { code?: string };
+    const body = (await req.json()) as { code?: string; machineName?: string };
     const rawCode = String(body.code || "").trim();
+    const machineName = String(body.machineName || "").trim();
+    const vn = getVnNowParts();
+
+    if (machineName) {
+      await appendRow("Quét QR", [
+        shortUid(8).toLowerCase(),
+        machineName,
+        vn.dateTimeStr,
+        `${user.tenNv} (${user.maNv})`,
+      ]);
+      return NextResponse.json({ ok: true });
+    }
+
     if (!rawCode) {
       return NextResponse.json({ error: "Mã QR trống" }, { status: 400 });
     }
@@ -28,7 +41,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const vn = getVnNowParts();
     await appendRow("Quét QR", [
       shortUid(8).toLowerCase(),
       machine.tenMay,

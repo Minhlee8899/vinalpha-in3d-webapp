@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { appendAuditLog, appendRow, getTabRows, getVnNowParts } from "@/lib/sheets";
+import {
+  appendAuditLog,
+  appendRow,
+  batchGetTabs,
+  batchUpdateCells,
+  getVnNowParts,
+} from "@/lib/sheets";
 import { hashPin, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
@@ -14,15 +20,64 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const webRows = await getTabRows("Tài khoản Web", true);
-    if (webRows.some((r, idx) => idx > 0 && (r[0] || "").trim() === maNv)) {
-      return NextResponse.json(
-        { error: "Mã NV này đã có tài khoản Web, vui lòng đăng nhập bằng PIN" },
-        { status: 409 }
-      );
+    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "H", true);
+    const webRows = data["Tài khoản Web"] || [];
+    const nvRows = data["Nhân viên"] || [];
+    const vn = getVnNowParts();
+
+    // If account exists in Tài khoản Web with empty PIN (after manager cleared PIN), update D{rowNum}
+    for (let i = 1; i < webRows.length; i++) {
+      const r = webRows[i];
+      if ((r[0] || "").trim() === maNv) {
+        const existingPinHash = (r[3] || "").trim();
+        const status = (r[4] || "").trim();
+        if (existingPinHash) {
+          return NextResponse.json(
+            { error: "Mã NV này đã có tài khoản Web, vui lòng đăng nhập bằng PIN" },
+            { status: 409 }
+          );
+        }
+        if (status !== "Hoạt động") {
+          return NextResponse.json(
+            { error: `Tài khoản đang ở trạng thái ${status}` },
+            { status: 403 }
+          );
+        }
+        const rowNum = i + 1;
+        const tenNv = (r[1] || "").trim();
+        const vaiTro = (r[2] || "").trim() || "Nhân viên vận hành";
+        await batchUpdateCells(
+          [
+            {
+              range: `'Tài khoản Web'!D${rowNum}`,
+              values: [[hashPin(pin)]],
+            },
+          ],
+          ["Tài khoản Web"]
+        );
+        await appendAuditLog({
+          nghiepVu: "Đặt lại PIN cá nhân",
+          khuVuc: "Nhân sự",
+          doiTuong: `${tenNv} (${maNv})`,
+          trangThaiMoi: "Hoạt động",
+          nguoiThucHien: tenNv,
+          ghiChu: "Tự đặt PIN sau khi được reset",
+        });
+
+        const user = { maNv, tenNv, vaiTro };
+        const token = signSessionToken(user);
+        const res = NextResponse.json({ ok: true, user });
+        res.cookies.set(SESSION_COOKIE_NAME, token, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: 60 * 60 * 24 * 30,
+        });
+        return res;
+      }
     }
 
-    const nvRows = await getTabRows("Nhân viên", true);
     let found: { tenNv: string; vaiTro: string } | null = null;
     for (let i = 1; i < nvRows.length; i++) {
       const r = nvRows[i];
@@ -37,12 +92,14 @@ export async function POST(req: NextRequest) {
 
     if (!found) {
       return NextResponse.json(
-        { error: "Mã NV chưa có trong danh sách Nhân viên. Vui lòng dùng mục Đăng ký mới." },
+        {
+          error:
+            "Mã NV chưa có trong danh sách Nhân viên. Vui lòng dùng mục Tự đăng ký.",
+        },
         { status: 404 }
       );
     }
 
-    const vn = getVnNowParts();
     await appendRow("Tài khoản Web", [
       maNv,
       found.tenNv,

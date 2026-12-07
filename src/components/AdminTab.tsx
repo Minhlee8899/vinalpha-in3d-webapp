@@ -5,31 +5,31 @@ import {
   CheckCircle2,
   ClipboardList,
   KeyRound,
+  Layers,
   Loader2,
   Lock,
   LogOut,
   Package,
   PlusCircle,
   RefreshCw,
+  Save,
   ShieldAlert,
   Unlock,
   Users,
   Wrench,
 } from "lucide-react";
 import type { AuthUser } from "./AuthGate";
-import type { MachineErrorRow } from "@/lib/factory";
+import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
+import type { AllocationRow, MachineErrorRow } from "@/lib/factory";
 
-export type AdminSubTab = "errors" | "inventory" | "accounts" | "audit";
+export type AdminSubTab =
+  | "errors"
+  | "inventory"
+  | "allocations"
+  | "accounts"
+  | "audit";
 
-interface AdminTabProps {
-  user: AuthUser;
-  subTab: AdminSubTab;
-  onChangeSubTab: (sub: AdminSubTab) => void;
-  onLoggedOut: () => void;
-  onAfterMutate: () => Promise<void>;
-}
-
-interface MaterialItem {
+export interface MaterialItem {
   maVt: string;
   tenVt: string;
   loai: string;
@@ -39,7 +39,7 @@ interface MaterialItem {
   sapHet: boolean;
 }
 
-interface InventoryTx {
+export interface InventoryTx {
   id: string;
   ngay: string;
   gio: string;
@@ -51,7 +51,7 @@ interface InventoryTx {
   ghiChu: string;
 }
 
-interface WebAccountItem {
+export interface WebAccountItem {
   rowNum: number;
   maNv: string;
   tenNv: string;
@@ -62,7 +62,7 @@ interface WebAccountItem {
   ghiChu: string;
 }
 
-interface UnactivatedStaffItem {
+export interface UnactivatedStaffItem {
   maNv: string;
   tenNv: string;
   vaiTro: string;
@@ -82,92 +82,110 @@ interface AuditLogItem {
   ghiChu: string;
 }
 
+interface AdminTabProps {
+  user: AuthUser;
+  subTab: AdminSubTab;
+  onChangeSubTab: (sub: AdminSubTab) => void;
+  errorItems: MachineErrorRow[];
+  canFix: boolean;
+  materials: MaterialItem[];
+  transactions: InventoryTx[];
+  projectNames: string[];
+  machineNames: string[];
+  accounts: WebAccountItem[];
+  unactivatedStaff: UnactivatedStaffItem[];
+  canManage: boolean;
+  roles: string[];
+  allocations: AllocationRow[];
+  onLoggedOut: () => void;
+  onAfterMutate: () => Promise<void>;
+}
+
+const RESOLVED_STATES = new Set(["Đã khắc phục", "Hoàn thành", "Đã sửa xong"]);
+
+const INVENTORY_TYPES = [
+  "Xuất nhựa cho Dự án",
+  "Nhập kho nhựa tổng",
+  "Lấy nhựa lắp máy",
+  "Chia nhựa cho Cụm",
+  "Xuất linh kiện",
+  "Nhập linh kiện",
+  "Thu hồi / Hoàn trả",
+  "Hao hụt / Hủy",
+];
+
 export function AdminTab({
   user,
   subTab,
   onChangeSubTab,
+  errorItems,
+  canFix,
+  materials,
+  transactions,
+  projectNames,
+  machineNames,
+  accounts,
+  unactivatedStaff,
+  canManage,
+  roles,
+  allocations,
   onLoggedOut,
   onAfterMutate,
 }: AdminTabProps) {
-  const [loading, setLoading] = useState(false);
   const [busyKey, setBusyKey] = useState("");
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Maintenance state
-  const [errorsList, setErrorsList] = useState<MachineErrorRow[]>([]);
-  const [canFix, setCanFix] = useState(false);
+  const [showAllErrors, setShowAllErrors] = useState(false);
   const [fixNotes, setFixNotes] = useState<Record<string, string>>({});
 
-  // Inventory state
-  const [materials, setMaterials] = useState<MaterialItem[]>([]);
-  const [transactions, setTransactions] = useState<InventoryTx[]>([]);
-  const [projectNames, setProjectNames] = useState<string[]>([]);
-  const [machineNames, setMachineNames] = useState<string[]>([]);
-  const [loaiPhieu, setLoaiPhieu] = useState("Xuất dùng");
-  const [maVt, setMaVt] = useState("");
+  // Inventory form state
+  const [loaiPhieu, setLoaiPhieu] = useState("Xuất nhựa cho Dự án");
+  const [maVt, setMaVt] = useState(materials[0]?.maVt || "");
   const [soLuong, setSoLuong] = useState("");
   const [doiTuong, setDoiTuong] = useState("");
   const [ghiChu, setGhiChu] = useState("");
 
-  // Accounts state
-  const [accounts, setAccounts] = useState<WebAccountItem[]>([]);
-  const [unactivatedStaff, setUnactivatedStaff] = useState<UnactivatedStaffItem[]>([]);
-  const [canManageAccounts, setCanManageAccounts] = useState(false);
-  const [roleOptions, setRoleOptions] = useState<string[]>([]);
+  useEffect(() => {
+    if (!maVt && materials[0]?.maVt) {
+      setMaVt(materials[0].maVt);
+    }
+  }, [materials, maVt]);
+
+  // Allocations state
+  const [allocDrafts, setAllocDrafts] = useState<Record<string, ClusterTab[]>>({});
+  const [newAllocDuAn, setNewAllocDuAn] = useState(projectNames[0] || "");
+  const [newAllocCum, setNewAllocCum] = useState("");
+  const [newAllocClusters, setNewAllocClusters] = useState<ClusterTab[]>([...CLUSTER_TABS]);
+
+  // Accounts draft roles
   const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>({});
 
-  // Audit state
+  // Audit log (fetched on demand)
   const [auditItems, setAuditItems] = useState<AuditLogItem[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
 
-  const loadSubTab = useCallback(async (tab: AdminSubTab) => {
-    setLoading(true);
-    setBanner(null);
+  const loadAudit = useCallback(async () => {
+    setAuditLoading(true);
+    setAuditError(null);
     try {
-      if (tab === "errors") {
-        const res = await fetch("/api/maintenance", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Không tải được danh sách máy lỗi");
-        setErrorsList(data.items || []);
-        setCanFix(Boolean(data.canFix));
-      } else if (tab === "inventory") {
-        const res = await fetch("/api/inventory", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Không tải được kho vật tư");
-        const mats: MaterialItem[] = data.materials || [];
-        setMaterials(mats);
-        setTransactions(data.transactions || []);
-        setProjectNames(data.projectNames || []);
-        setMachineNames(data.machineNames || []);
-        if (mats.length > 0 && !maVt) {
-          setMaVt(mats[0].maVt);
-        }
-      } else if (tab === "accounts") {
-        const res = await fetch("/api/accounts", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Không tải được danh sách tài khoản");
-        setAccounts(data.accounts || []);
-        setUnactivatedStaff(data.unactivatedStaff || []);
-        setCanManageAccounts(Boolean(data.canManage));
-        setRoleOptions(data.roles || []);
-      } else if (tab === "audit") {
-        const res = await fetch("/api/audit", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Không tải được Sổ cái");
-        setAuditItems(data.items || []);
-      }
+      const res = await fetch("/api/audit", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không tải được Sổ cái");
+      setAuditItems(data.items || []);
     } catch (err) {
-      setBanner({
-        type: "err",
-        text: err instanceof Error ? err.message : "Lỗi tải dữ liệu",
-      });
+      setAuditError(err instanceof Error ? err.message : "Lỗi kết nối Sổ cái");
     } finally {
-      setLoading(false);
+      setAuditLoading(false);
     }
-  }, [maVt]);
+  }, []);
 
   useEffect(() => {
-    void loadSubTab(subTab);
-  }, [subTab, loadSubTab]);
+    if (subTab === "audit") {
+      void loadAudit();
+    }
+  }, [subTab, loadAudit]);
 
   async function handleLogout() {
     setBusyKey("logout");
@@ -179,10 +197,7 @@ export function AdminTab({
     }
   }
 
-  async function handleMaintenanceAction(
-    errorId: string,
-    action: "claim" | "resolve"
-  ) {
+  async function handleMaintenanceAction(errorId: string, action: "claim" | "resolve") {
     setBusyKey(`${action}-${errorId}`);
     setBanner(null);
     try {
@@ -197,8 +212,13 @@ export function AdminTab({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Thao tác bảo trì thất bại");
-      setBanner({ type: "ok", text: data.message || "Đã cập nhật phiếu lỗi" });
-      await loadSubTab("errors");
+      setBanner({
+        type: "ok",
+        text:
+          action === "claim"
+            ? "Đã nhận sửa máy → Đang sửa"
+            : "Đã xác nhận khắc phục → Máy về Rảnh",
+      });
       await onAfterMutate();
     } catch (err) {
       setBanner({
@@ -233,16 +253,47 @@ export function AdminTab({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Không tạo được phiếu kho");
-      setBanner({ type: "ok", text: data.message || "Đã ghi phiếu biến động kho" });
+      setBanner({ type: "ok", text: `Đã lưu phiếu ${data.id || ""} vào Google Sheet` });
       setSoLuong("");
       setDoiTuong("");
       setGhiChu("");
-      await loadSubTab("inventory");
       await onAfterMutate();
     } catch (err) {
       setBanner({
         type: "err",
         text: err instanceof Error ? err.message : "Lỗi tạo phiếu kho",
+      });
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleSaveAllocation(
+    duAn: string,
+    cumChiTiet: string,
+    clusters: ClusterTab[],
+    key: string
+  ) {
+    if (clusters.length === 0) {
+      setBanner({ type: "err", text: "Chọn ít nhất 1 cụm máy được phép in" });
+      return;
+    }
+    setBusyKey(key);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/allocations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ duAn, cumChiTiet, clusters }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không lưu được phân bổ");
+      setBanner({ type: "ok", text: data.message || "Đã cập nhật Phân bổ Cụm máy" });
+      await onAfterMutate();
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi lưu phân bổ",
       });
     } finally {
       setBusyKey("");
@@ -268,8 +319,7 @@ export function AdminTab({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Không cập nhật được tài khoản");
-      setBanner({ type: "ok", text: data.message || "Đã cập nhật tài khoản" });
-      await loadSubTab("accounts");
+      setBanner({ type: "ok", text: "Đã cập nhật tài khoản lên Google Sheet" });
       await onAfterMutate();
     } catch (err) {
       setBanner({
@@ -281,45 +331,40 @@ export function AdminTab({
     }
   }
 
-  const pendingAccountsCount = accounts.filter(
-    (a) => a.trangThai === "Chờ duyệt"
-  ).length;
-  const openErrorsCount = errorsList.filter(
-    (e) => e.trangThaiXuLy !== "Đã sửa xong"
-  ).length;
+  const openErrors = errorItems.filter((e) => !RESOLVED_STATES.has(e.trangThaiXuLy));
+  const displayedErrors = showAllErrors ? errorItems : openErrors;
+  const pendingAccountsCount = accounts.filter((a) => a.trangThai === "Chờ duyệt").length;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 p-3 pb-24">
       {/* User Identity Card */}
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
         <div className="min-w-0">
-          <div className="text-xs text-slate-400">Đang đăng nhập cá nhân</div>
-          <div className="truncate text-sm font-semibold text-white">
-            {user.tenNv} <span className="text-sky-300">({user.maNv})</span>
+          <div className="text-[11px] font-semibold text-slate-500">
+            Đang đăng nhập cá nhân
           </div>
-          <div className="text-xs text-emerald-300">{user.vaiTro}</div>
+          <div className="truncate text-sm font-extrabold text-slate-900">
+            {user.tenNv} <span className="text-blue-700">({user.maNv})</span>
+          </div>
+          <div className="text-xs font-bold text-emerald-700">{user.vaiTro}</div>
         </div>
         <button
           type="button"
           onClick={() => void handleLogout()}
           disabled={busyKey === "logout"}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 active:bg-red-100"
         >
           <LogOut className="h-3.5 w-3.5" />
           Đăng xuất
         </button>
       </div>
 
-      {/* Subtabs */}
-      <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/70 p-1.5">
+      {/* 5 Subtabs */}
+      <div className="grid grid-cols-5 gap-1 rounded-2xl bg-slate-200 p-1">
         {[
-          {
-            key: "errors" as AdminSubTab,
-            label: "Máy lỗi",
-            icon: Wrench,
-            badge: openErrorsCount,
-          },
-          { key: "inventory" as AdminSubTab, label: "Kho nhựa", icon: Package, badge: 0 },
+          { key: "errors" as AdminSubTab, label: "Máy lỗi", icon: Wrench, badge: openErrors.length },
+          { key: "inventory" as AdminSubTab, label: "Kho", icon: Package, badge: 0 },
+          { key: "allocations" as AdminSubTab, label: "Phân bổ", icon: Layers, badge: 0 },
           {
             key: "accounts" as AdminSubTab,
             label: "Tài khoản",
@@ -335,16 +380,16 @@ export function AdminTab({
               key={item.key}
               type="button"
               onClick={() => onChangeSubTab(item.key)}
-              className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-medium transition ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[10px] font-bold transition ${
                 active
-                  ? "bg-sky-500/20 text-sky-200 border border-sky-500/40"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600"
               }`}
             >
               <Icon className="h-4 w-4" />
               <span>{item.label}</span>
               {item.badge > 0 && (
-                <span className="absolute right-1.5 top-1 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
+                <span className="absolute right-1 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
                   {item.badge}
                 </span>
               )}
@@ -355,74 +400,75 @@ export function AdminTab({
 
       {banner && (
         <div
-          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+          className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
             banner.type === "ok"
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-red-200 bg-red-50 text-red-700"
           }`}
         >
           {banner.text}
         </div>
       )}
 
-      <div className="flex items-center justify-between px-1">
-        <span className="text-xs text-slate-400">
-          {loading ? "Đang đồng bộ Google Sheets..." : "Dữ liệu trực tiếp từ Sheet"}
-        </span>
-        <button
-          type="button"
-          onClick={() => void loadSubTab(subTab)}
-          className="inline-flex items-center gap-1 text-xs text-sky-300 hover:text-sky-200"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Tải lại
-        </button>
-      </div>
-
-      {/* ERRORS SUBTAB */}
+      {/* SUBTAB 1: ERRORS */}
       {subTab === "errors" && (
         <div className="space-y-2.5">
-          {errorsList.map((err) => {
-            const done = err.trangThaiXuLy === "Đã sửa xong";
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-bold text-slate-700">
+              {showAllErrors
+                ? `Tất cả phiếu (${errorItems.length})`
+                : `Chờ sửa / Đang sửa (${openErrors.length})`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAllErrors((v) => !v)}
+              className="text-xs font-bold text-blue-700"
+            >
+              {showAllErrors ? "Chỉ xem máy đang lỗi" : "Xem cả lịch sử đã sửa"}
+            </button>
+          </div>
+
+          {displayedErrors.map((err) => {
+            const done = RESOLVED_STATES.has(err.trangThaiXuLy);
             const fixing = err.trangThaiXuLy === "Đang sửa";
             return (
               <div
                 key={err.id}
-                className="rounded-2xl border border-slate-800 bg-slate-900/75 p-3.5 space-y-2"
+                className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="text-xs font-semibold text-amber-300">
+                    <div className="text-xs font-extrabold text-blue-700">
                       {err.tenMay} • {err.cum}
                     </div>
-                    <div className="text-sm font-medium text-white">
+                    <div className="text-sm font-bold text-slate-900">
                       {err.moTaLoi || "(Chưa ghi mô tả lỗi)"}
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[11px] text-slate-500">
                       Báo lúc {err.ngay} {err.gio} • {err.nhanVien}
                     </div>
                   </div>
                   <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                       done
-                        ? "bg-emerald-500/20 text-emerald-300"
+                        ? "bg-emerald-100 text-emerald-800"
                         : fixing
-                        ? "bg-amber-500/20 text-amber-300"
-                        : "bg-rose-500/20 text-rose-300"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-red-100 text-red-700"
                     }`}
                   >
-                    {err.trangThaiXuLy || "Chờ xử lý"}
+                    {err.trangThaiXuLy || "Chờ sửa"}
                   </span>
                 </div>
 
                 {err.duAn && (
-                  <div className="text-xs text-slate-300">
+                  <div className="text-xs text-slate-600">
                     Dự án/File: {err.duAn} — {err.tenFile}
                   </div>
                 )}
 
                 {err.bienPhapSua && (
-                  <div className="rounded-lg bg-slate-950/70 px-2.5 py-1.5 text-xs text-emerald-200">
+                  <div className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800">
                     KTV ({err.ktvKhacPhuc}): {err.bienPhapSua}
                   </div>
                 )}
@@ -435,8 +481,8 @@ export function AdminTab({
                       onChange={(e) =>
                         setFixNotes((prev) => ({ ...prev, [err.id]: e.target.value }))
                       }
-                      placeholder="Ghi chú biện pháp sửa chữa (VD: Thay đầu phun, căn bàn...)"
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                      placeholder="Biện pháp sửa chữa (VD: Thay đầu phun, căn bàn...)"
+                      className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900"
                     />
                     <div className="flex gap-2">
                       {!fixing && (
@@ -444,7 +490,7 @@ export function AdminTab({
                           type="button"
                           disabled={busyKey === `claim-${err.id}`}
                           onClick={() => void handleMaintenanceAction(err.id, "claim")}
-                          className="flex-1 rounded-xl border border-amber-500/40 bg-amber-500/15 py-2 text-xs font-medium text-amber-200"
+                          className="flex-1 rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-bold text-amber-800"
                         >
                           Nhận sửa máy
                         </button>
@@ -453,9 +499,9 @@ export function AdminTab({
                         type="button"
                         disabled={busyKey === `resolve-${err.id}`}
                         onClick={() => void handleMaintenanceAction(err.id, "resolve")}
-                        className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                        className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white active:bg-emerald-700"
                       >
-                        Đã sửa xong
+                        Đã khắc phục (Rảnh)
                       </button>
                     </div>
                   </div>
@@ -463,23 +509,23 @@ export function AdminTab({
               </div>
             );
           })}
-          {!loading && errorsList.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-slate-800 py-8 text-center text-xs text-slate-400">
-              Không có phiếu máy lỗi nào.
+          {displayedErrors.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-8 text-center text-xs text-slate-500">
+              Không có phiếu máy lỗi nào cần xử lý.
             </div>
           )}
         </div>
       )}
 
-      {/* INVENTORY SUBTAB */}
+      {/* SUBTAB 2: INVENTORY */}
       {subTab === "inventory" && (
         <div className="space-y-4">
           <form
             onSubmit={handleInventorySubmit}
-            className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4 space-y-3"
+            className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-3"
           >
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">
-              <PlusCircle className="h-4 w-4 text-sky-400" />
+            <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+              <PlusCircle className="h-4 w-4 text-blue-600" />
               Lập phiếu Nhập / Xuất vật tư
             </div>
 
@@ -487,12 +533,13 @@ export function AdminTab({
               <select
                 value={loaiPhieu}
                 onChange={(e) => setLoaiPhieu(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
               >
-                <option value="Xuất dùng">Xuất dùng</option>
-                <option value="Nhập kho">Nhập kho</option>
-                <option value="Thu hồi / Hoàn trả">Thu hồi / Hoàn trả</option>
-                <option value="Hao hụt / Hủy">Hao hụt / Hủy</option>
+                {INVENTORY_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
               </select>
 
               <input
@@ -501,15 +548,15 @@ export function AdminTab({
                 min="0"
                 value={soLuong}
                 onChange={(e) => setSoLuong(e.target.value)}
-                placeholder="Số lượng"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                placeholder="Số lượng (Kg / Cái)"
+                className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900"
               />
             </div>
 
             <select
               value={maVt}
               onChange={(e) => setMaVt(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
             >
               {materials.map((m) => (
                 <option key={m.maVt} value={m.maVt}>
@@ -522,8 +569,8 @@ export function AdminTab({
               list="inv-targets"
               value={doiTuong}
               onChange={(e) => setDoiTuong(e.target.value)}
-              placeholder="Đối tượng (VD: Tên dự án, tên máy hoặc NCC)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              placeholder="Dự án / Máy liên quan (VD: Điểm nhấn Quảng trường, Máy A01...)"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
             />
             <datalist id="inv-targets">
               {projectNames.map((p) => (
@@ -539,48 +586,50 @@ export function AdminTab({
               value={ghiChu}
               onChange={(e) => setGhiChu(e.target.value)}
               placeholder="Ghi chú phiếu kho (tuỳ chọn)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
             />
 
             <button
               type="submit"
               disabled={busyKey === "inv-submit"}
-              className="w-full rounded-xl bg-sky-600 py-2.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+              className="w-full rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white disabled:opacity-50"
             >
               {busyKey === "inv-submit" ? "Đang ghi vào Sheet..." : "Lưu phiếu biến động kho"}
             </button>
           </form>
 
           <div className="space-y-2">
-            <div className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
               Tồn kho hiện tại ({materials.length} mã)
             </div>
             {materials.map((m) => (
               <div
                 key={m.maVt}
-                className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 ${
+                className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 shadow-sm ${
                   m.sapHet
-                    ? "border-rose-500/40 bg-rose-500/10"
-                    : "border-slate-800 bg-slate-900/70"
+                    ? "border-red-200 bg-red-50"
+                    : "border-slate-200 bg-white"
                 }`}
               >
                 <div>
-                  <div className="text-xs font-semibold text-white">
-                    {m.tenVt} <span className="text-slate-400">({m.maVt})</span>
+                  <div className="text-xs font-bold text-slate-900">
+                    {m.tenVt} <span className="text-slate-500">({m.maVt})</span>
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    {m.loai} • Định mức tối thiểu: {m.dinhMuc} {m.donVi}
+                  <div className="text-[11px] text-slate-500">
+                    {m.loai} • Định mức: {m.dinhMuc} {m.donVi}
                   </div>
                 </div>
                 <div className="text-right">
                   <div
-                    className={`text-sm font-bold ${
-                      m.sapHet ? "text-rose-300" : "text-emerald-300"
+                    className={`text-sm font-extrabold ${
+                      m.sapHet ? "text-red-700" : "text-emerald-700"
                     }`}
                   >
                     {m.tonSoSach} {m.donVi}
                   </div>
-                  {m.sapHet && <div className="text-[10px] text-rose-300">Sắp hết</div>}
+                  {m.sapHet && (
+                    <div className="text-[10px] font-bold text-red-600">Sắp hết</div>
+                  )}
                 </div>
               </div>
             ))}
@@ -588,23 +637,23 @@ export function AdminTab({
 
           {transactions.length > 0 && (
             <div className="space-y-2">
-              <div className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+              <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                 Biến động gần đây
               </div>
-              {transactions.slice(0, 12).map((tx) => (
+              {transactions.slice(0, 15).map((tx) => (
                 <div
                   key={tx.id}
-                  className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs text-slate-300"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs shadow-sm"
                 >
-                  <div className="flex justify-between font-medium text-white">
+                  <div className="flex justify-between font-bold text-slate-900">
                     <span>
                       {tx.loaiPhieu}: {tx.maVt} ({tx.soLuong})
                     </span>
-                    <span className="text-slate-400">
+                    <span className="text-slate-500">
                       {tx.ngay} {tx.gio}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-[11px] text-slate-500">
                     {tx.doiTuong || "—"} • {tx.nguoiLap} {tx.ghiChu ? `• ${tx.ghiChu}` : ""}
                   </div>
                 </div>
@@ -614,18 +663,165 @@ export function AdminTab({
         </div>
       )}
 
-      {/* ACCOUNTS SUBTAB */}
+      {/* SUBTAB 3: ALLOCATIONS (Phân bổ Cụm máy) */}
+      {subTab === "allocations" && (
+        <div className="space-y-3">
+          {!canManage && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              Chỉ Trưởng Bộ phận / Quản lý / Trưởng ca được thay đổi Phân bổ Cụm máy.
+            </div>
+          )}
+
+          {canManage && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
+              <div className="text-xs font-extrabold text-slate-900">
+                Gán mới Phân bổ Cụm máy
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  list="alloc-proj-list"
+                  value={newAllocDuAn}
+                  onChange={(e) => setNewAllocDuAn(e.target.value)}
+                  placeholder="Dự án..."
+                  className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-900"
+                />
+                <datalist id="alloc-proj-list">
+                  {projectNames.map((p) => (
+                    <option key={p} value={p} />
+                  ))}
+                </datalist>
+                <input
+                  type="text"
+                  value={newAllocCum}
+                  onChange={(e) => setNewAllocCum(e.target.value)}
+                  placeholder="Cụm chi tiết..."
+                  className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-900"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {CLUSTER_TABS.map((c) => {
+                  const on = newAllocClusters.includes(c);
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() =>
+                        setNewAllocClusters((prev) =>
+                          on ? prev.filter((x) => x !== c) : [...prev, c]
+                        )
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                        on
+                          ? "border-blue-600 bg-blue-600 text-white"
+                          : "border-slate-200 bg-slate-50 text-slate-600"
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                disabled={busyKey === "alloc-new"}
+                onClick={() =>
+                  void handleSaveAllocation(
+                    newAllocDuAn,
+                    newAllocCum,
+                    newAllocClusters,
+                    "alloc-new"
+                  )
+                }
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 py-2 text-xs font-bold text-white"
+              >
+                <Save className="h-3.5 w-3.5" />
+                Lưu gán mới
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            {allocations.map((a) => {
+              const key = `${a.duAn} | ${a.cumChiTiet}`;
+              const currentClusters = allocDrafts[key] || a.allowedClusters;
+              const dirty = Boolean(allocDrafts[key]);
+              return (
+                <div
+                  key={`${a.rowNum}-${key}`}
+                  className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
+                >
+                  <div>
+                    <div className="text-xs font-extrabold text-blue-700">{a.duAn}</div>
+                    <div className="text-sm font-bold text-slate-900">{a.cumChiTiet}</div>
+                    <div className="text-[11px] text-slate-500">
+                      Cập nhật: {a.capNhatLuc || "—"} • {a.nguoiGan || "—"}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CLUSTER_TABS.map((c) => {
+                      const on = currentClusters.includes(c);
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          disabled={!canManage}
+                          onClick={() =>
+                            setAllocDrafts((prev) => ({
+                              ...prev,
+                              [key]: on
+                                ? currentClusters.filter((x) => x !== c)
+                                : [...currentClusters, c],
+                            }))
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                            on
+                              ? "border-emerald-600 bg-emerald-600 text-white"
+                              : "border-slate-200 bg-slate-50 text-slate-500"
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {canManage && dirty && (
+                    <button
+                      type="button"
+                      disabled={busyKey === `alloc-${key}`}
+                      onClick={() =>
+                        void handleSaveAllocation(
+                          a.duAn,
+                          a.cumChiTiet,
+                          currentClusters,
+                          `alloc-${key}`
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Lưu thay đổi
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 4: ACCOUNTS */}
       {subTab === "accounts" && (
         <div className="space-y-4">
-          {!canManageAccounts && (
-            <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+          {!canManage && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
               <ShieldAlert className="h-4 w-4 shrink-0" />
               Chỉ Trưởng bộ phận / Trưởng ca mới có quyền duyệt, khóa hoặc reset PIN tài khoản khác.
             </div>
           )}
 
           <div className="space-y-2.5">
-            <div className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
               Tài khoản Web ({accounts.length})
             </div>
             {accounts.map((acc) => {
@@ -635,16 +831,16 @@ export function AdminTab({
               return (
                 <div
                   key={acc.maNv}
-                  className="rounded-2xl border border-slate-800 bg-slate-900/75 p-3.5 space-y-2.5"
+                  className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="text-sm font-semibold text-white">
-                        {acc.tenNv} <span className="text-sky-300">({acc.maNv})</span>
+                      <div className="text-sm font-extrabold text-slate-900">
+                        {acc.tenNv} <span className="text-blue-700">({acc.maNv})</span>
                       </div>
-                      <div className="text-xs text-slate-400">
-                        Vai trò: <span className="text-slate-200">{acc.vaiTro}</span> • Tạo:{" "}
-                        {acc.ngayTao || "—"}
+                      <div className="text-xs text-slate-600">
+                        Vai trò: <span className="font-bold text-slate-900">{acc.vaiTro}</span>{" "}
+                        • Tạo: {acc.ngayTao || "—"}
                       </div>
                       {acc.nguoiDuyet && (
                         <div className="text-[11px] text-slate-500">
@@ -653,21 +849,21 @@ export function AdminTab({
                       )}
                     </div>
                     <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                         isPending
-                          ? "bg-amber-500/20 text-amber-300"
+                          ? "bg-amber-100 text-amber-800"
                           : isLocked
-                          ? "bg-rose-500/20 text-rose-300"
-                          : "bg-emerald-500/20 text-emerald-300"
+                          ? "bg-red-100 text-red-700"
+                          : "bg-emerald-100 text-emerald-800"
                       }`}
                     >
                       {acc.trangThai}
                     </span>
                   </div>
 
-                  {canManageAccounts && (
-                    <div className="space-y-2 border-t border-slate-800 pt-2.5">
-                      {roleOptions.length > 0 && (
+                  {canManage && (
+                    <div className="space-y-2 border-t border-slate-100 pt-2.5">
+                      {roles.length > 0 && (
                         <div className="flex gap-2">
                           <select
                             value={draftRole}
@@ -677,9 +873,9 @@ export function AdminTab({
                                 [acc.maNv]: e.target.value,
                               }))
                             }
-                            className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            className="flex-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
                           >
-                            {roleOptions.map((r) => (
+                            {roles.map((r) => (
                               <option key={r} value={r}>
                                 {r}
                               </option>
@@ -693,7 +889,7 @@ export function AdminTab({
                                   vaiTro: draftRole,
                                 })
                               }
-                              className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-medium text-white"
+                              className="rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
                             >
                               Lưu vai trò
                             </button>
@@ -707,7 +903,7 @@ export function AdminTab({
                             type="button"
                             disabled={busyKey === `acc-approve-${acc.maNv}`}
                             onClick={() => void handleAccountAction(acc.maNv, "approve")}
-                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             Duyệt vào xưởng
@@ -718,7 +914,7 @@ export function AdminTab({
                             type="button"
                             disabled={busyKey === `acc-lock-${acc.maNv}`}
                             onClick={() => void handleAccountAction(acc.maNv, "lock")}
-                            className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200"
+                            className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700"
                           >
                             <Lock className="h-3.5 w-3.5" />
                             Khóa TK
@@ -729,7 +925,7 @@ export function AdminTab({
                             type="button"
                             disabled={busyKey === `acc-unlock-${acc.maNv}`}
                             onClick={() => void handleAccountAction(acc.maNv, "unlock")}
-                            className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200"
+                            className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700"
                           >
                             <Unlock className="h-3.5 w-3.5" />
                             Mở khóa
@@ -740,14 +936,14 @@ export function AdminTab({
                           disabled={busyKey === `acc-reset_pin-${acc.maNv}`}
                           onClick={() => {
                             const pin = window.prompt(
-                              `Nhập PIN mới (4-8 số) cho ${acc.tenNv} (${acc.maNv}), để trống để xóa PIN cho NV tự đặt lại:`
+                              `Nhập PIN mới (4-8 số) cho ${acc.tenNv} (${acc.maNv}), hoặc để trống rồi OK để xóa PIN cho NV tự đặt lại:`
                             );
                             if (pin === null) return;
                             void handleAccountAction(acc.maNv, "reset_pin", {
                               newPin: pin.trim(),
                             });
                           }}
-                          className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200"
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700"
                         >
                           <KeyRound className="h-3.5 w-3.5" />
                           Reset PIN
@@ -762,20 +958,20 @@ export function AdminTab({
 
           {unactivatedStaff.length > 0 && (
             <div className="space-y-2">
-              <div className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+              <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                 Nhân viên đã có trên Sheet chưa đặt PIN ({unactivatedStaff.length})
               </div>
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 divide-y divide-slate-800">
+              <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white shadow-sm">
                 {unactivatedStaff.map((s) => (
                   <div
                     key={s.maNv}
                     className="flex items-center justify-between px-3.5 py-2.5 text-xs"
                   >
                     <div>
-                      <span className="font-medium text-white">{s.tenNv}</span>{" "}
-                      <span className="text-sky-300">({s.maNv})</span>
+                      <span className="font-bold text-slate-900">{s.tenNv}</span>{" "}
+                      <span className="font-semibold text-blue-700">({s.maNv})</span>
                     </div>
-                    <span className="text-slate-400">{s.vaiTro}</span>
+                    <span className="text-slate-500">{s.vaiTro}</span>
                   </div>
                 ))}
               </div>
@@ -784,35 +980,56 @@ export function AdminTab({
         </div>
       )}
 
-      {/* AUDIT SUBTAB */}
+      {/* SUBTAB 5: AUDIT */}
       {subTab === "audit" && (
         <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-bold text-slate-600">
+              120 biến động gần nhất trên Sổ cái
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadAudit()}
+              className="inline-flex items-center gap-1 text-xs font-bold text-blue-700"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${auditLoading ? "animate-spin" : ""}`} />
+              Tải lại
+            </button>
+          </div>
+
+          {auditError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {auditError}
+            </div>
+          )}
+
           {auditItems.map((log, idx) => (
             <div
               key={`${log.id}-${idx}`}
-              className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-1 text-xs"
+              className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm space-y-1 text-xs"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-sky-300">{log.nghiepVu}</span>
-                <span className="text-[11px] text-slate-400">{log.thoiGian}</span>
+                <span className="font-extrabold text-blue-700">{log.nghiepVu}</span>
+                <span className="text-[11px] text-slate-500">{log.thoiGian}</span>
               </div>
-              <div className="text-white">
+              <div className="font-semibold text-slate-900">
                 {log.doiTuong} {log.duAn ? `• ${log.duAn}` : ""}
               </div>
-              {log.chiTiet && <div className="text-slate-300">{log.chiTiet}</div>}
-              <div className="flex flex-wrap gap-x-3 text-[11px] text-slate-400">
+              {log.chiTiet && <div className="text-slate-600">{log.chiTiet}</div>}
+              <div className="flex flex-wrap gap-x-3 text-[11px] text-slate-500">
                 <span>Khu vực: {log.khuVuc || "—"}</span>
                 <span>Trạng thái: {log.trangThaiMoi || "—"}</span>
                 <span>NV: {log.nguoiThucHien || "—"}</span>
-                {log.khoiLuong && <span>KL: {log.khoiLuong}g</span>}
+                {log.khoiLuong && <span>KL: {log.khoiLuong}</span>}
               </div>
               {log.ghiChu && (
-                <div className="text-[11px] text-slate-400">Ghi chú: {log.ghiChu}</div>
+                <div className="text-[11px] text-slate-500">Ghi chú: {log.ghiChu}</div>
               )}
             </div>
           ))}
-          {loading && (
-            <div className="flex justify-center py-8 text-xs text-slate-400">
+
+          {auditLoading && (
+            <div className="flex justify-center py-8 text-xs text-slate-500">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Đang tải sổ cái...
             </div>
           )}

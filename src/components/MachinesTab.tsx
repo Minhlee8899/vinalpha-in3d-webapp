@@ -1,8 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { QrCode, Search, X, Play, CheckCircle2, AlertTriangle, Wrench } from "lucide-react";
-import type { ClusterTab, MachineInfo } from "@/lib/factory";
+import {
+  QrCode,
+  Search,
+  X,
+  Play,
+  CheckCircle2,
+  AlertTriangle,
+  Wrench,
+  Ban,
+  History,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
+import type { ClusterTab, MachineInfo, PrintOptionsTree } from "@/lib/factory";
 
 const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
   "Tất cả",
@@ -13,17 +25,49 @@ const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
   "IEMAI",
 ];
 
+const ERROR_PRESETS: Record<string, string[]> = {
+  "Lỗi do máy": [
+    "Tắc đầu phun / Tắc nhựa",
+    "Lệch bước / Trượt bước",
+    "Bong bàn / Tuột mẫu",
+    "Lỗi trục X / Y / Z",
+    "Lỗi nhiệt đầu phun / Bàn nhiệt",
+    "Gãy bánh răng đùn",
+    "Đứt nhựa / Kẹt cuộn",
+  ],
+  "Lỗi do file": [
+    "Thiếu support / Gãy support",
+    "Hở lớp / Thiếu nhựa do file",
+    "Sai kích thước / Sai chiều cao",
+    "File xấu, bong lớp ngoài",
+  ],
+  "Lỗi do nhân viên": [
+    "Quên kiểm tra nhựa / Lắp nhầm cuộn",
+    "Chọn nhầm file / Nhầm chiều",
+    "Chưa bôi keo / Vệ sinh bàn chưa kỹ",
+  ],
+  Khác: ["Mất điện / Gián đoạn", "Khác (ghi rõ bên dưới)"],
+};
+
 export function MachinesTab({
   machines,
+  printOptionsByCluster,
   initialFilterStatus,
   selectedMachine,
+  canFix,
+  canManage,
+  currentUserMaNv,
   onSelectMachine,
   onOpenQr,
   onRefresh,
 }: {
   machines: MachineInfo[];
+  printOptionsByCluster?: Record<ClusterTab, PrintOptionsTree>;
   initialFilterStatus?: string;
   selectedMachine: MachineInfo | null;
+  canFix?: boolean;
+  canManage?: boolean;
+  currentUserMaNv?: string;
   onSelectMachine: (m: MachineInfo | null) => void;
   onOpenQr: () => void;
   onRefresh: () => Promise<void>;
@@ -33,15 +77,13 @@ export function MachinesTab({
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    if (initialFilterStatus) setStatusFilter(initialFilterStatus);
+    setStatusFilter(initialFilterStatus || "Tất cả");
   }, [initialFilterStatus]);
 
   // Print form state inside drawer
   const [mode, setMode] = useState<"main" | "finish" | "error" | "maint">("main");
   const [activeRunId, setActiveRunId] = useState("");
-  const [optionsTree, setOptionsTree] = useState<
-    Record<string, Record<string, Array<{ tenFile: string; trangThai: string; priority: number }>>>
-  >({});
+  const [optionsTree, setOptionsTree] = useState<PrintOptionsTree>({});
   const [loadingOpts, setLoadingOpts] = useState(false);
 
   const [duAn, setDuAn] = useState("");
@@ -57,12 +99,15 @@ export function MachinesTab({
   // Error state
   const [nhomLoi, setNhomLoi] = useState("Lỗi do máy");
   const [tinhTrangLoi, setTinhTrangLoi] = useState("");
+  const [chiTietKhac, setChiTietKhac] = useState("");
   const [phuongAn, setPhuongAn] = useState<"Bỏ" | "Cắt">("Bỏ");
   const [chieuCaoCat, setChieuCaoCat] = useState("");
   const [klLoi, setKlLoi] = useState("0");
 
-  // Maintenance state
+  // Maintenance & Repair state
   const [maintDesc, setMaintDesc] = useState("");
+  const [fixNote, setFixNote] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
@@ -73,10 +118,15 @@ export function MachinesTab({
     setMsg(null);
     setKlMau("");
     setKlSup("0");
+    setNhomLoi("Lỗi do máy");
     setTinhTrangLoi("");
+    setChiTietKhac("");
+    setPhuongAn("Bỏ");
     setChieuCaoCat("");
     setKlLoi("0");
     setMaintDesc("");
+    setFixNote("");
+    setShowHistory(false);
     setChayDau2(false);
     setCumDau2("");
     if (selectedMachine.activeRuns[0]) {
@@ -84,24 +134,34 @@ export function MachinesTab({
     }
 
     if (selectedMachine.status === "Rảnh" || selectedMachine.status === "Bảo trì") {
-      setLoadingOpts(true);
-      fetch(`/api/print/options?cum=${encodeURIComponent(selectedMachine.cum)}`)
-        .then((r) => r.json())
-        .then((json) => {
-          const tree = json.tree || {};
-          setOptionsTree(tree);
-          const firstDa = Object.keys(tree)[0] || "";
-          setDuAn(firstDa);
-          const firstCum = firstDa ? Object.keys(tree[firstDa] || {})[0] || "" : "";
-          setCumChiTiet(firstCum);
-          const firstFile =
-            firstDa && firstCum ? tree[firstDa][firstCum]?.[0]?.tenFile || "" : "";
-          setTenFile(firstFile);
-        })
-        .catch(() => {})
-        .finally(() => setLoadingOpts(false));
+      const applyTree = (tree: PrintOptionsTree) => {
+        setOptionsTree(tree);
+        const firstDa =
+          Object.keys(tree).sort((a, b) => a.localeCompare(b, "vi"))[0] || "";
+        setDuAn(firstDa);
+        const firstCum = firstDa
+          ? Object.keys(tree[firstDa] || {}).sort((a, b) => a.localeCompare(b, "vi"))[0] || ""
+          : "";
+        setCumChiTiet(firstCum);
+        const firstFile =
+          firstDa && firstCum ? tree[firstDa][firstCum]?.[0]?.tenFile || "" : "";
+        setTenFile(firstFile);
+      };
+
+      const preloaded = printOptionsByCluster?.[selectedMachine.cum];
+      if (preloaded) {
+        setLoadingOpts(false);
+        applyTree(preloaded);
+      } else {
+        setLoadingOpts(true);
+        fetch(`/api/print/options?cum=${encodeURIComponent(selectedMachine.cum)}`)
+          .then((r) => r.json())
+          .then((json) => applyTree(json.tree || {}))
+          .catch(() => setMsg({ type: "err", text: "Không tải được danh sách file" }))
+          .finally(() => setLoadingOpts(false));
+      }
     }
-  }, [selectedMachine]);
+  }, [selectedMachine, printOptionsByCluster]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -115,7 +175,9 @@ export function MachinesTab({
         }
       }
       if (q) {
-        const hay = `${m.tenMay} ${m.qrCode} ${m.activeRuns.map((r) => `${r.duAn} ${r.tenFile}`).join(" ")}`.toLowerCase();
+        const hay = `${m.tenMay} ${m.qrCode} ${m.activeRuns
+          .map((r) => `${r.duAn} ${r.cumChiTiet} ${r.tenFile}`)
+          .join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -162,7 +224,7 @@ export function MachinesTab({
         onSelectMachine(null);
       }
     } catch {
-      setMsg({ type: "err", text: "Lỗi kết nối" });
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
@@ -192,7 +254,7 @@ export function MachinesTab({
         onSelectMachine(null);
       }
     } catch {
-      setMsg({ type: "err", text: "Lỗi kết nối" });
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
@@ -212,6 +274,7 @@ export function MachinesTab({
           runId: activeRunId,
           nhomLoi,
           tinhTrangLoi,
+          chiTietKhac,
           phuongAn,
           chieuCaoCat: phuongAn === "Cắt" ? Number(chieuCaoCat) : 0,
           klLoiGram: Number(klLoi || 0),
@@ -225,7 +288,37 @@ export function MachinesTab({
         onSelectMachine(null);
       }
     } catch {
-      setMsg({ type: "err", text: "Lỗi kết nối" });
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelPrint = async () => {
+    if (!selectedMachine) return;
+    const reason = window.prompt("Lý do hủy lệnh in nhầm (để trống nếu bấm nhầm):");
+    if (reason === null) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/print/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tab: selectedMachine.cum,
+          runId: activeRunId,
+          reason: reason.trim() || "Hủy lệnh bấm nhầm",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setMsg({ type: "err", text: json.error || "Không hủy được lệnh in" });
+      } else {
+        await onRefresh();
+        onSelectMachine(null);
+      }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
@@ -254,15 +347,51 @@ export function MachinesTab({
         onSelectMachine(null);
       }
     } catch {
-      setMsg({ type: "err", text: "Lỗi kết nối" });
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRepairInDrawer = async (action: "claim" | "resolve") => {
+    if (!selectedMachine?.openError) return;
+    if (action === "resolve" && !fixNote.trim()) {
+      setMsg({ type: "err", text: "Vui lòng nhập Biện pháp sửa chữa" });
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/maintenance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          errorId: selectedMachine.openError.id,
+          bienPhapSua: fixNote.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setMsg({ type: "err", text: json.error || "Lỗi cập nhật sửa máy" });
+      } else {
+        await onRefresh();
+        if (action === "resolve") onSelectMachine(null);
+        else setMsg({ type: "ok", text: "Đã nhận sửa máy" });
+      }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
       setBusy(false);
     }
   };
 
   const projectsList = Object.keys(optionsTree).sort((a, b) => a.localeCompare(b, "vi"));
-  const cumsList = duAn ? Object.keys(optionsTree[duAn] || {}).sort((a, b) => a.localeCompare(b, "vi")) : [];
+  const cumsList = duAn
+    ? Object.keys(optionsTree[duAn] || {}).sort((a, b) => a.localeCompare(b, "vi"))
+    : [];
   const filesList = duAn && cumChiTiet ? optionsTree[duAn]?.[cumChiTiet] || [] : [];
+  const presets = ERROR_PRESETS[nhomLoi] || ERROR_PRESETS.Khác;
 
   return (
     <div className="space-y-3 p-3 pb-24">
@@ -274,7 +403,7 @@ export function MachinesTab({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Tìm máy (A01, D12...), dự án, file..."
-            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm shadow-sm focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none"
           />
         </div>
         <button
@@ -372,7 +501,7 @@ export function MachinesTab({
       {/* Machine Action Drawer */}
       {selectedMachine && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
+          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -388,8 +517,9 @@ export function MachinesTab({
                   </span>
                 </div>
                 <p className="text-xs text-slate-500">
-                  {selectedMachine.cum} • QR: {selectedMachine.qrCode}
-                  {selectedMachine.isDualHeadModel ? " • Máy In Đôi (2 đầu)" : ""}
+                  {selectedMachine.cum} • QR: {selectedMachine.qrCode} • Lượt in:{" "}
+                  {selectedMachine.totalRuns} (Lỗi: {selectedMachine.errorRuns})
+                  {selectedMachine.isDualHeadModel ? " • 2 đầu phun" : ""}
                 </p>
               </div>
               <button
@@ -412,7 +542,7 @@ export function MachinesTab({
               </div>
             )}
 
-            {/* Case 1: Đang in -> chọn hoàn thành hoặc báo lỗi */}
+            {/* Case 1: Đang in -> chọn hoàn thành, báo lỗi hoặc hủy lệnh nhầm */}
             {selectedMachine.status === "Đang in" && (
               <div className="space-y-3">
                 {selectedMachine.activeRuns.length > 1 && (
@@ -439,40 +569,58 @@ export function MachinesTab({
                     selectedMachine.activeRuns.find((r) => r.id === activeRunId) ||
                     selectedMachine.activeRuns[0];
                   if (!curRun) return null;
+                  const canCancel = Boolean(
+                    canManage || (currentUserMaNv && curRun.maNv === currentUserMaNv)
+                  );
                   return (
-                    <div className="rounded-xl bg-slate-50 p-3 text-xs">
-                      <div className="font-bold text-slate-900">
-                        {curRun.duAn} • {curRun.cumChiTiet}
+                    <>
+                      <div className="rounded-xl bg-slate-50 p-3 text-xs">
+                        <div className="font-bold text-slate-900">
+                          {curRun.duAn} • {curRun.cumChiTiet}
+                        </div>
+                        <div className="mt-0.5 text-sm font-extrabold text-blue-700">
+                          {curRun.tenFile}
+                        </div>
+                        <div className="mt-1 text-slate-500">
+                          Bắt đầu: {curRun.ngay} {curRun.gio} ({curRun.ca}) • NV:{" "}
+                          {curRun.tenNv}
+                        </div>
                       </div>
-                      <div className="mt-0.5 text-sm font-extrabold text-blue-700">
-                        {curRun.tenFile}
-                      </div>
-                      <div className="mt-1 text-slate-500">
-                        Bắt đầu: {curRun.ngay} {curRun.gio} ({curRun.ca}) • NV:{" "}
-                        {curRun.tenNv}
-                      </div>
-                    </div>
+
+                      {mode === "main" && (
+                        <div className="space-y-2 pt-1">
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <button
+                              onClick={() => setMode("finish")}
+                              className="flex flex-col items-center gap-1 rounded-2xl bg-emerald-600 p-4 text-white shadow-sm active:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="h-6 w-6" />
+                              <span className="text-sm font-bold">In xong &amp; Cân</span>
+                            </button>
+                            <button
+                              onClick={() => setMode("error")}
+                              className="flex flex-col items-center gap-1 rounded-2xl bg-red-600 p-4 text-white shadow-sm active:bg-red-700"
+                            >
+                              <AlertTriangle className="h-6 w-6" />
+                              <span className="text-sm font-bold">Báo lỗi in</span>
+                            </button>
+                          </div>
+                          {canCancel && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleCancelPrint()}
+                              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                            >
+                              <Ban className="h-3.5 w-3.5 text-red-500" />
+                              Hủy lệnh in nhầm (Trả file về Chờ in)
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </>
                   );
                 })()}
-
-                {mode === "main" && (
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    <button
-                      onClick={() => setMode("finish")}
-                      className="flex flex-col items-center gap-1 rounded-2xl bg-emerald-600 p-4 text-white shadow-sm active:bg-emerald-700"
-                    >
-                      <CheckCircle2 className="h-6 w-6" />
-                      <span className="text-sm font-bold">In xong &amp; Cân</span>
-                    </button>
-                    <button
-                      onClick={() => setMode("error")}
-                      className="flex flex-col items-center gap-1 rounded-2xl bg-red-600 p-4 text-white shadow-sm active:bg-red-700"
-                    >
-                      <AlertTriangle className="h-6 w-6" />
-                      <span className="text-sm font-bold">Báo lỗi in</span>
-                    </button>
-                  </div>
-                )}
 
                 {mode === "finish" && (
                   <form onSubmit={handleFinishPrint} className="space-y-3">
@@ -488,7 +636,7 @@ export function MachinesTab({
                         value={klMau}
                         onChange={(e) => setKlMau(e.target.value)}
                         placeholder="VD: 850"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold text-slate-900"
                       />
                     </div>
                     <div>
@@ -502,7 +650,7 @@ export function MachinesTab({
                         value={klSup}
                         onChange={(e) => setKlSup(e.target.value)}
                         placeholder="0"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold text-slate-900"
                       />
                     </div>
                     <div className="flex gap-2">
@@ -533,8 +681,11 @@ export function MachinesTab({
                         </label>
                         <select
                           value={nhomLoi}
-                          onChange={(e) => setNhomLoi(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-sm font-semibold"
+                          onChange={(e) => {
+                            setNhomLoi(e.target.value);
+                            setTinhTrangLoi("");
+                          }}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900"
                         >
                           <option value="Lỗi do máy">Lỗi do máy</option>
                           <option value="Lỗi do nhân viên">Lỗi do nhân viên</option>
@@ -551,22 +702,51 @@ export function MachinesTab({
                           min="0"
                           value={klLoi}
                           onChange={(e) => setKlLoi(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-sm font-bold"
+                          className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-sm font-bold text-slate-900"
                         />
                       </div>
                     </div>
 
                     <div>
                       <label className="mb-1 block text-xs font-bold text-slate-600">
-                        Tình trạng / Mô tả lỗi *
+                        Chọn nhanh nguyên nhân / Tình trạng lỗi *
                       </label>
+                      <div className="mb-2 flex flex-wrap gap-1.5">
+                        {presets.map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setTinhTrangLoi(p)}
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                              tinhTrangLoi === p
+                                ? "border-red-600 bg-red-50 text-red-700"
+                                : "border-slate-200 bg-slate-50 text-slate-700"
+                            }`}
+                          >
+                            {p}
+                          </button>
+                        ))}
+                      </div>
                       <input
                         type="text"
                         required
                         value={tinhTrangLoi}
                         onChange={(e) => setTinhTrangLoi(e.target.value)}
-                        placeholder="VD: Đứt nhựa, tắc đầu phun, bong bàn..."
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        placeholder="Hoặc nhập tình trạng lỗi..."
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-600">
+                        Chi tiết lỗi khác (tuỳ chọn)
+                      </label>
+                      <input
+                        type="text"
+                        value={chiTietKhac}
+                        onChange={(e) => setChiTietKhac(e.target.value)}
+                        placeholder="Mô tả bổ sung..."
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                       />
                     </div>
 
@@ -605,7 +785,7 @@ export function MachinesTab({
                           value={chieuCaoCat}
                           onChange={(e) => setChieuCaoCat(e.target.value)}
                           placeholder="VD: 145.5"
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900"
                         />
                       </div>
                     )}
@@ -656,11 +836,14 @@ export function MachinesTab({
                             onChange={(e) => {
                               const da = e.target.value;
                               setDuAn(da);
-                              const c1 = Object.keys(optionsTree[da] || {})[0] || "";
+                              const c1 =
+                                Object.keys(optionsTree[da] || {}).sort((a, b) =>
+                                  a.localeCompare(b, "vi")
+                                )[0] || "";
                               setCumChiTiet(c1);
                               setTenFile(optionsTree[da]?.[c1]?.[0]?.tenFile || "");
                             }}
-                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
                           >
                             {projectsList.map((da) => (
                               <option key={da} value={da}>
@@ -681,7 +864,7 @@ export function MachinesTab({
                               setCumChiTiet(c);
                               setTenFile(optionsTree[duAn]?.[c]?.[0]?.tenFile || "");
                             }}
-                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
                           >
                             {cumsList.map((c) => (
                               <option key={c} value={c}>
@@ -698,7 +881,7 @@ export function MachinesTab({
                           <select
                             value={tenFile}
                             onChange={(e) => setTenFile(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
                           >
                             {filesList.map((f) => (
                               <option key={f.tenFile} value={f.tenFile}>
@@ -730,7 +913,7 @@ export function MachinesTab({
                               <select
                                 value={cumDau2}
                                 onChange={(e) => setCumDau2(e.target.value)}
-                                className="w-full rounded-lg border border-sky-300 bg-white px-2.5 py-2 text-xs font-semibold"
+                                className="w-full rounded-lg border border-sky-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
                               >
                                 <option value="">-- Chọn Cụm chi tiết Đầu 2 --</option>
                                 {cumsList
@@ -777,7 +960,7 @@ export function MachinesTab({
                         value={maintDesc}
                         onChange={(e) => setMaintDesc(e.target.value)}
                         placeholder="VD: Thay đầu phun, căn bàn..."
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                       />
                     </div>
                     <div className="flex gap-2">
@@ -801,7 +984,7 @@ export function MachinesTab({
               </div>
             )}
 
-            {/* Case 3: Máy đang Lỗi / Đang sửa */}
+            {/* Case 3: Máy đang Lỗi / Đang sửa -> KTV nhận sửa & hoàn tất ngay tại đây */}
             {(selectedMachine.status === "Lỗi" ||
               selectedMachine.status === "Đang sửa") && (
               <div className="space-y-3">
@@ -817,10 +1000,86 @@ export function MachinesTab({
                     {selectedMachine.openError?.ktvKhacPhuc || "Chưa nhận"}
                   </div>
                 </div>
-                <p className="text-xs text-slate-500">
-                  KTV bảo trì / Trưởng ca vào mục <b>Quản trị → Máy lỗi</b> để nhận sửa
-                  và xác nhận hoàn tất trước khi in tiếp.
-                </p>
+
+                {canFix && selectedMachine.openError ? (
+                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <input
+                      type="text"
+                      value={fixNote}
+                      onChange={(e) => setFixNote(e.target.value)}
+                      placeholder="Biện pháp sửa chữa (VD: Thay đầu phun mới, căn bàn...)"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                    />
+                    <div className="flex gap-2">
+                      {selectedMachine.openError.trangThaiXuLy !== "Đang sửa" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleRepairInDrawer("claim")}
+                          className="flex-1 rounded-xl border border-amber-400 bg-amber-100 py-2 text-xs font-bold text-amber-900"
+                        >
+                          Nhận sửa máy
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRepairInDrawer("resolve")}
+                        className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white"
+                      >
+                        Đã sửa xong (Trả máy Rảnh)
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    KTV bảo trì / Trưởng ca nhận sửa và xác nhận hoàn tất trước khi in tiếp.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Lịch sử 10 lượt gần nhất của máy */}
+            {selectedMachine.recentRuns && selectedMachine.recentRuns.length > 0 && (
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowHistory((s) => !s)}
+                  className="flex w-full items-center justify-between text-xs font-bold text-slate-600"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <History className="h-3.5 w-3.5" />
+                    Lịch sử in gần đây ({selectedMachine.recentRuns.length} lượt)
+                  </span>
+                  {showHistory ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
+                </button>
+                {showHistory && (
+                  <div className="mt-2 space-y-1.5">
+                    {selectedMachine.recentRuns.map((r) => (
+                      <div
+                        key={r.id}
+                        className="rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-2 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-bold text-slate-900">
+                            {r.tenFile || r.duAn}
+                          </span>
+                          <span className="shrink-0 font-semibold text-blue-700">
+                            {r.trangThai}
+                          </span>
+                        </div>
+                        <div className="text-slate-500">
+                          {r.ngay} {r.gio} • {r.tenNv}
+                          {r.klTongGram > 0 ? ` • ${r.klTongGram}g` : ""}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

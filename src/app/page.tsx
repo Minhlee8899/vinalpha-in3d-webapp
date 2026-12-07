@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  AlertCircle,
   ArrowLeftRight,
   Cpu,
   LayoutDashboard,
@@ -14,66 +15,109 @@ import { AuthGate, type AuthUser } from "@/components/AuthGate";
 import { QrScannerModal } from "@/components/QrScannerModal";
 import { DashboardTab, type DashboardStats } from "@/components/DashboardTab";
 import { MachinesTab } from "@/components/MachinesTab";
-import { HandoverTab } from "@/components/HandoverTab";
+import {
+  HandoverTab,
+  type CompletedFile,
+  type HandoverItem,
+  type ReprintItem,
+  type SliceItem,
+} from "@/components/HandoverTab";
 import { SearchTab } from "@/components/SearchTab";
-import { AdminTab, type AdminSubTab } from "@/components/AdminTab";
-import type { MachineInfo } from "@/lib/factory";
+import {
+  AdminTab,
+  type AdminSubTab,
+  type InventoryTx,
+  type MaterialItem,
+  type UnactivatedStaffItem,
+  type WebAccountItem,
+} from "@/components/AdminTab";
+import type {
+  AllocationRow,
+  ClusterTab,
+  MachineErrorRow,
+  MachineInfo,
+  PrintOptionsTree,
+  ProjectRow,
+} from "@/lib/factory";
 
 type MainTab = "dashboard" | "machines" | "handover" | "search" | "admin";
+
+interface FactoryBootstrap {
+  user: AuthUser;
+  permissions: {
+    canManage: boolean;
+    canTech: boolean;
+    canSlice: boolean;
+    isBoss: boolean;
+  };
+  stats: DashboardStats;
+  machines: MachineInfo[];
+  printOptionsByCluster: Record<ClusterTab, PrintOptionsTree>;
+  handoverItems: HandoverItem[];
+  reprintRequests: ReprintItem[];
+  completedFiles: CompletedFile[];
+  slicingItems: SliceItem[];
+  errorItems: MachineErrorRow[];
+  materials: MaterialItem[];
+  transactions: InventoryTx[];
+  projectNames: string[];
+  machineNames: string[];
+  accounts: WebAccountItem[];
+  unactivatedStaff: UnactivatedStaffItem[];
+  roles: string[];
+  allocations: AllocationRow[];
+  projectFiles: ProjectRow[];
+  fetchedAt: string;
+}
+
+const CACHE_KEY = "vinalpha_factory_cache_v2";
 
 export default function HomePage() {
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [factory, setFactory] = useState<FactoryBootstrap | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<MainTab>("dashboard");
   const [handoverSubTab, setHandoverSubTab] = useState<"bg" | "reprint" | "slice">("bg");
   const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>("errors");
 
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [machines, setMachines] = useState<MachineInfo[]>([]);
-  const [pendingAccountsCount, setPendingAccountsCount] = useState(0);
   const [selectedMachine, setSelectedMachine] = useState<MachineInfo | null>(null);
   const [initialMachineFilterStatus, setInitialMachineFilterStatus] = useState<string>("");
-  const [prefillReprint, setPrefillReprint] = useState<{
-    duAn: string;
-    cumChiTiet: string;
-    tenFile: string;
-  } | null>(null);
+  const [prefillReprint, setPrefillReprint] = useState<CompletedFile | null>(null);
 
   const [qrOpen, setQrOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  const refreshCore = useCallback(async () => {
+  const syncFactory = useCallback(async (fresh = false) => {
     setSyncing(true);
+    setSyncError(null);
     try {
-      const [dashRes, machRes, accRes] = await Promise.all([
-        fetch("/api/dashboard", { cache: "no-store" }),
-        fetch("/api/machines", { cache: "no-store" }),
-        fetch("/api/accounts", { cache: "no-store" }),
-      ]);
-      if (dashRes.status === 401 || machRes.status === 401) {
+      const res = await fetch(`/api/factory${fresh ? "?fresh=1" : ""}`, {
+        cache: "no-store",
+      });
+      if (res.status === 401) {
         setUser(null);
+        setFactory(null);
+        try {
+          localStorage.removeItem(CACHE_KEY);
+        } catch {}
         return;
       }
-      if (dashRes.ok) {
-        const d = await dashRes.json();
-        setStats(d.stats || null);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Không thể đồng bộ Google Sheets");
       }
-      if (machRes.ok) {
-        const m = await machRes.json();
-        const list: MachineInfo[] = m.machines || [];
-        setMachines(list);
-        setSelectedMachine((prev) =>
-          prev ? list.find((item) => item.id === prev.id) || null : null
-        );
-      }
-      if (accRes.ok) {
-        const a = await accRes.json();
-        const accs: Array<{ trangThai: string }> = a.accounts || [];
-        setPendingAccountsCount(
-          accs.filter((x) => x.trangThai === "Chờ duyệt").length
-        );
-      }
+      const typed = data as FactoryBootstrap;
+      setFactory(typed);
+      setSelectedMachine((prev) =>
+        prev ? typed.machines.find((item) => item.id === prev.id) || null : null
+      );
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(typed));
+      } catch {}
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : "Mất kết nối máy chủ");
     } finally {
       setSyncing(false);
     }
@@ -88,6 +132,15 @@ export default function HomePage() {
           const data = await res.json();
           if (mounted && data.user) {
             setUser(data.user);
+            try {
+              const cached = localStorage.getItem(CACHE_KEY);
+              if (cached) {
+                const parsed = JSON.parse(cached) as FactoryBootstrap;
+                if (parsed?.user?.maNv === data.user.maNv && parsed.stats) {
+                  setFactory(parsed);
+                }
+              }
+            } catch {}
           }
         }
       } finally {
@@ -101,10 +154,17 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (user) {
-      void refreshCore();
-    }
-  }, [user, refreshCore]);
+    if (!user) return;
+    void syncFactory(false);
+
+    // Silent background refresh every 45s while app is open
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void syncFactory(false);
+      }
+    }, 45000);
+    return () => clearInterval(timer);
+  }, [user, syncFactory]);
 
   function handleNavigate(tab: "machines" | "handover" | "search" | "admin", sub?: string) {
     if (tab === "machines") {
@@ -117,7 +177,13 @@ export default function HomePage() {
       }
       setActiveTab("handover");
     } else if (tab === "admin") {
-      if (sub === "errors" || sub === "inventory" || sub === "accounts" || sub === "audit") {
+      if (
+        sub === "errors" ||
+        sub === "inventory" ||
+        sub === "allocations" ||
+        sub === "accounts" ||
+        sub === "audit"
+      ) {
         setAdminSubTab(sub);
       }
       setActiveTab("admin");
@@ -128,9 +194,9 @@ export default function HomePage() {
 
   if (!authChecked) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-300">
-        <div className="flex items-center gap-2 text-sm">
-          <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
+      <main className="flex min-h-screen items-center justify-center bg-slate-100 text-slate-600">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <RefreshCw className="h-4 w-4 animate-spin text-blue-600" />
           Đang khởi động VinAlpha In 3D...
         </div>
       </main>
@@ -141,23 +207,33 @@ export default function HomePage() {
     return <AuthGate onAuthenticated={(u) => setUser(u)} />;
   }
 
-  const adminAlertCount = pendingAccountsCount + (stats?.openErrorsCount || 0);
+  const pendingAccountsCount =
+    factory?.accounts.filter((a) => a.trangThai === "Chờ duyệt").length || 0;
+  const adminAlertCount =
+    pendingAccountsCount + (factory?.stats.openErrorsCount || 0);
   const handoverAlertCount =
-    (stats?.reprintCount || 0) + (stats?.factoryFileTotals.choBanGiao || 0);
+    (factory?.handoverItems.length || 0) + (factory?.slicingItems.length || 0);
 
   return (
-    <div className="min-h-screen bg-slate-950 pb-24 text-slate-100">
-      {/* Top App Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
+    <div className="min-h-screen bg-slate-100 pb-24 text-slate-900">
+      {/* Top App Bar (Light Factory Header) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/20 text-xs font-bold text-sky-300 border border-sky-500/30">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-xs font-extrabold text-sky-400">
                 VA
               </span>
-              <h1 className="truncate text-sm font-bold text-white">VinAlpha In 3D</h1>
+              <h1 className="truncate text-sm font-extrabold text-slate-900">
+                VinAlpha In 3D
+              </h1>
+              {factory?.fetchedAt && (
+                <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 sm:inline">
+                  {factory.fetchedAt.split(" ")[1] || factory.fetchedAt}
+                </span>
+              )}
             </div>
-            <div className="truncate text-[11px] text-slate-400">
+            <div className="truncate text-[11px] font-medium text-slate-500">
               {user.tenNv} ({user.maNv}) • {user.vaiTro}
             </div>
           </div>
@@ -165,18 +241,20 @@ export default function HomePage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void refreshCore()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-200 hover:bg-slate-800"
+              onClick={() => void syncFactory(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700 shadow-sm active:bg-slate-50"
               title="Đồng bộ Google Sheets"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-sky-400" : ""}`} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-blue-600" : ""}`}
+              />
               <span className="hidden sm:inline">Đồng bộ</span>
             </button>
 
             <button
               type="button"
               onClick={() => setQrOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-semibold text-white shadow-sm hover:bg-sky-500"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-sm active:bg-blue-700"
             >
               <QrCode className="h-4 w-4" />
               <span>Quét QR</span>
@@ -186,10 +264,26 @@ export default function HomePage() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-2xl px-4 pt-4">
+      <main className="mx-auto max-w-2xl">
+        {syncError && (
+          <div className="mx-3 mt-3 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+            <span className="flex items-center gap-1.5">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              {syncError}
+            </span>
+            <button
+              type="button"
+              onClick={() => void syncFactory(true)}
+              className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1 text-white"
+            >
+              Thử lại
+            </button>
+          </div>
+        )}
+
         {activeTab === "dashboard" && (
           <DashboardTab
-            stats={stats}
+            stats={factory?.stats || null}
             onOpenQr={() => setQrOpen(true)}
             onNavigate={handleNavigate}
           />
@@ -197,12 +291,16 @@ export default function HomePage() {
 
         {activeTab === "machines" && (
           <MachinesTab
-            machines={machines}
+            machines={factory?.machines || []}
+            printOptionsByCluster={factory?.printOptionsByCluster}
             initialFilterStatus={initialMachineFilterStatus}
             selectedMachine={selectedMachine}
+            canFix={factory?.permissions.canTech}
+            canManage={factory?.permissions.canManage}
+            currentUserMaNv={user.maNv}
             onSelectMachine={setSelectedMachine}
             onOpenQr={() => setQrOpen(true)}
-            onRefresh={refreshCore}
+            onRefresh={() => syncFactory(true)}
           />
         )}
 
@@ -210,19 +308,30 @@ export default function HomePage() {
           <HandoverTab
             subTab={handoverSubTab}
             onChangeSubTab={setHandoverSubTab}
+            bgItems={factory?.handoverItems || []}
+            reprintItems={factory?.reprintRequests || []}
+            completedFiles={factory?.completedFiles || []}
+            sliceItems={factory?.slicingItems || []}
+            canManageReprint={Boolean(factory?.permissions.canManage)}
+            canSlice={Boolean(factory?.permissions.canSlice)}
             prefillReprint={prefillReprint}
             onClearPrefill={() => setPrefillReprint(null)}
-            onAfterMutate={refreshCore}
+            onAfterMutate={() => syncFactory(true)}
           />
         )}
 
         {activeTab === "search" && (
           <SearchTab
+            projectFiles={factory?.projectFiles || []}
+            projectNames={factory?.projectNames || []}
+            canManage={Boolean(factory?.permissions.canManage)}
+            canSlice={Boolean(factory?.permissions.canSlice)}
             onTriggerReprint={(prefill) => {
               setPrefillReprint(prefill);
               setHandoverSubTab("reprint");
               setActiveTab("handover");
             }}
+            onAfterMutate={() => syncFactory(true)}
           />
         )}
 
@@ -231,14 +340,31 @@ export default function HomePage() {
             user={user}
             subTab={adminSubTab}
             onChangeSubTab={setAdminSubTab}
-            onLoggedOut={() => setUser(null)}
-            onAfterMutate={refreshCore}
+            errorItems={factory?.errorItems || []}
+            canFix={Boolean(factory?.permissions.canTech)}
+            materials={factory?.materials || []}
+            transactions={factory?.transactions || []}
+            projectNames={factory?.projectNames || []}
+            machineNames={factory?.machineNames || []}
+            accounts={factory?.accounts || []}
+            unactivatedStaff={factory?.unactivatedStaff || []}
+            canManage={Boolean(factory?.permissions.canManage)}
+            roles={factory?.roles || []}
+            allocations={factory?.allocations || []}
+            onLoggedOut={() => {
+              setUser(null);
+              setFactory(null);
+              try {
+                localStorage.removeItem(CACHE_KEY);
+              } catch {}
+            }}
+            onAfterMutate={() => syncFactory(true)}
           />
         )}
       </main>
 
       {/* Bottom 5-Tab Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-md">
+      <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md">
         <div className="mx-auto grid max-w-2xl grid-cols-5 px-2 py-1.5">
           {[
             { key: "dashboard" as MainTab, label: "Tổng quan", icon: LayoutDashboard, badge: 0 },
@@ -264,14 +390,14 @@ export default function HomePage() {
                   }
                   setActiveTab(item.key);
                 }}
-                className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition ${
-                  active ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
+                  active ? "text-blue-600" : "text-slate-500"
                 }`}
               >
                 <Icon className="h-5 w-5" />
                 <span>{item.label}</span>
                 {item.badge > 0 && (
-                  <span className="absolute right-3 top-0.5 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
+                  <span className="absolute right-3 top-0.5 rounded-full bg-red-600 px-1.5 text-[10px] font-extrabold text-white">
                     {item.badge}
                   </span>
                 )}
@@ -284,12 +410,12 @@ export default function HomePage() {
       {/* QR Scanner Modal */}
       <QrScannerModal
         open={qrOpen}
+        machines={factory?.machines}
         onClose={() => setQrOpen(false)}
         onMachineFound={(machine) => {
           setQrOpen(false);
           setSelectedMachine(machine);
           setActiveTab("machines");
-          void refreshCore();
         }}
       />
     </div>
