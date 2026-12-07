@@ -16,12 +16,15 @@ import {
   ArrowLeft,
   ChevronRight,
   Layers,
+  Package,
 } from "lucide-react";
 import type {
   ClusterOverviewRow,
+  ClusterPlasticBalance,
   ClusterTab,
   MachineInfo,
   PrintOptionsTree,
+  ProjectRow,
 } from "@/lib/factory";
 import {
   ERROR_GROUPS,
@@ -309,6 +312,9 @@ export function MachinesTab({
 export function MachineActionDrawer({
   selectedMachine,
   printOptionsByCluster,
+  projectNames = [],
+  projectFiles = [],
+  clusterPlasticBalances = [],
   canFix,
   canManage,
   currentUserMaNv,
@@ -317,6 +323,9 @@ export function MachineActionDrawer({
 }: {
   selectedMachine: MachineInfo | null;
   printOptionsByCluster?: Record<ClusterTab, PrintOptionsTree>;
+  projectNames?: string[];
+  projectFiles?: ProjectRow[];
+  clusterPlasticBalances?: ClusterPlasticBalance[];
   canFix?: boolean;
   canManage?: boolean;
   currentUserMaNv?: string;
@@ -340,7 +349,9 @@ export function MachineActionDrawer({
     }
   };
   // Print form state inside drawer
-  const [mode, setMode] = useState<"main" | "finish" | "error" | "maint">("main");
+  const [mode, setMode] = useState<
+    "main" | "finish" | "error" | "maint" | "plastic"
+  >("main");
   const [activeRunId, setActiveRunId] = useState("");
   const [optionsTree, setOptionsTree] = useState<PrintOptionsTree>({});
   const [loadingOpts, setLoadingOpts] = useState(false);
@@ -370,6 +381,13 @@ export function MachineActionDrawer({
   const [maintAnh, setMaintAnh] = useState("");
   const [fixNote, setFixNote] = useState("");
   const [showHistory, setShowHistory] = useState(false);
+
+  // Plastic mount state ("Lắp nhựa cho máy")
+  const [plDuAn, setPlDuAn] = useState("");
+  const [plCumChiTiet, setPlCumChiTiet] = useState("");
+  const [plUnitKg, setPlUnitKg] = useState<1 | 3>(1);
+  const [plQty, setPlQty] = useState("1");
+  const [plAnh, setPlAnh] = useState("");
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
@@ -409,6 +427,11 @@ export function MachineActionDrawer({
     setShowHistory(false);
     setChayDau2(false);
     setCumDau2("");
+    setPlDuAn("");
+    setPlCumChiTiet("");
+    setPlUnitKg(1);
+    setPlQty(selectedMachine.cum === "IEMAI" ? "5" : "1");
+    setPlAnh("");
     setActiveRunId(selectedMachine.activeRuns[0]?.id || "");
   }, [selectedMachine]);
 
@@ -724,6 +747,119 @@ export function MachineActionDrawer({
   const filesList = duAn && cumChiTiet ? optionsTree[duAn]?.[cumChiTiet] || [] : [];
   const presets =
     nhomLoi === "Lỗi do file" ? ERROR_SUGGESTIONS_FILE : ERROR_SUGGESTIONS_DEFAULT;
+
+  const plasticProjects = useMemo(() => {
+    const s = new Set<string>(projectNames);
+    for (const b of clusterPlasticBalances) {
+      if (b.duAn) s.add(b.duAn);
+    }
+    for (const p of Object.keys(optionsTree)) {
+      if (p) s.add(p);
+    }
+    return Array.from(s).sort((a, b) => a.localeCompare(b, "vi"));
+  }, [projectNames, clusterPlasticBalances, optionsTree]);
+
+  const statuesForPlasticProject = (da: string): string[] => {
+    if (!da) return [];
+    const s = new Set<string>();
+    for (const b of clusterPlasticBalances) {
+      if (b.duAn === da && b.cumChiTiet) s.add(b.cumChiTiet);
+    }
+    for (const pf of projectFiles) {
+      if (pf.duAn === da && pf.cumChiTiet?.trim()) s.add(pf.cumChiTiet.trim());
+    }
+    for (const c of Object.keys(optionsTree[da] || {})) {
+      if (c) s.add(c);
+    }
+    return Array.from(s).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
+  };
+
+  const plasticStatues = statuesForPlasticProject(plDuAn);
+  const selectedStatueBalance =
+    clusterPlasticBalances.find(
+      (b) => b.duAn === plDuAn && b.cumChiTiet === plCumChiTiet
+    ) || null;
+  const isIemai = selectedMachine?.cum === "IEMAI";
+  const parsedPlQty = Number(plQty);
+  const totalPlasticKg =
+    Number.isFinite(parsedPlQty) && parsedPlQty > 0
+      ? Number((parsedPlQty * (isIemai ? 1 : plUnitKg)).toFixed(2))
+      : 0;
+
+  const openPlasticMode = () => {
+    if (!selectedMachine) return;
+    const curRun =
+      selectedMachine.activeRuns.find((r) => r.id === activeRunId) ||
+      selectedMachine.activeRuns[0];
+    const defaultDa =
+      (selectedMachine.status === "Đang in" ? curRun?.duAn : duAn) ||
+      plasticProjects[0] ||
+      "";
+    const candidates = statuesForPlasticProject(defaultDa);
+    const defaultCum =
+      (selectedMachine.status === "Đang in" ? curRun?.cumChiTiet : cumChiTiet) ||
+      candidates[0] ||
+      "";
+    setPlDuAn(defaultDa);
+    setPlCumChiTiet(defaultCum);
+    setPlUnitKg(1);
+    setPlQty(selectedMachine.cum === "IEMAI" ? "5" : "1");
+    setPlAnh("");
+    setMsg(null);
+    setMode("plastic");
+  };
+
+  const handleMountPlastic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMachine) return;
+    if (!plDuAn.trim() || !plCumChiTiet.trim()) {
+      setMsg({ type: "err", text: "Vui lòng chọn Dự án và Tên tượng trừ nhựa" });
+      return;
+    }
+    if (totalPlasticKg <= 0) {
+      setMsg({ type: "err", text: "Số lượng nhựa lắp phải lớn hơn 0" });
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const nextRemaining =
+        selectedStatueBalance !== null
+          ? Number((selectedStatueBalance.remainingKg - totalPlasticKg).toFixed(2))
+          : null;
+      const res = await fetch("/api/inventory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          loaiPhieu: "Lấy nhựa lắp máy",
+          maVt: "",
+          soLuong: totalPlasticKg,
+          doiTuong: plDuAn.trim(),
+          cumChiTiet: plCumChiTiet.trim(),
+          ghiChu: selectedMachine.tenMay,
+          anhChungTu: plAnh,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setMsg({ type: "err", text: json.error || "Không ghi được phiếu lắp nhựa" });
+        return;
+      }
+      await onRefresh();
+      setMode("main");
+      setMsg({
+        type: "ok",
+        text: `Đã lắp ${totalPlasticKg} Kg cho ${selectedMachine.tenMay} • Trừ ${plCumChiTiet}${
+          nextRemaining !== null ? ` (còn ${nextRemaining} Kg)` : ""
+        }`,
+      });
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!selectedMachine) return null;
 
   return (
@@ -769,8 +905,8 @@ export function MachineActionDrawer({
               </div>
             )}
 
-            {/* Case 1: Đang in -> chọn hoàn thành, báo lỗi hoặc hủy lệnh nhầm */}
-            {selectedMachine.status === "Đang in" && (
+            {/* Case 1: Đang in -> chọn hoàn thành, báo lỗi, lắp thêm nhựa hoặc hủy lệnh nhầm */}
+            {selectedMachine.status === "Đang in" && mode !== "plastic" && (
               <div className="space-y-3">
                 {selectedMachine.activeRuns.length > 1 && (
                   <div className="flex gap-1.5">
@@ -832,6 +968,14 @@ export function MachineActionDrawer({
                               <span className="text-sm font-bold">Báo lỗi in</span>
                             </button>
                           </div>
+                          <button
+                            type="button"
+                            onClick={openPlasticMode}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 py-2.5 text-xs font-bold text-teal-800 active:bg-teal-100"
+                          >
+                            <Package className="h-4 w-4" />
+                            Lắp thêm nhựa cho máy (Trừ nhựa cụm tượng)
+                          </button>
                           {canCancel && (
                             <button
                               type="button"
@@ -1109,11 +1253,12 @@ export function MachineActionDrawer({
               </div>
             )}
 
-            {/* Case 2: Rảnh / Bảo trì -> Bắt đầu in hoặc báo bảo trì */}
+            {/* Case 2: Rảnh / Bảo trì -> Bắt đầu in, lắp nhựa hoặc báo bảo trì */}
             {(selectedMachine.status === "Rảnh" ||
-              selectedMachine.status === "Bảo trì") && (
+              selectedMachine.status === "Bảo trì") &&
+              mode !== "plastic" && (
               <div className="space-y-3">
-                {mode === "main" ? (
+                {mode === "main" && (
                   <form onSubmit={handleStartPrint} className="space-y-3">
                     {loadingOpts ? (
                       <div className="py-4 text-center text-sm text-slate-500">
@@ -1237,16 +1382,28 @@ export function MachineActionDrawer({
                       </>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => setMode("maint")}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-800"
-                    >
-                      <Wrench className="h-4 w-4" />
-                      Báo Bảo trì máy
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={openPlasticMode}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 py-2.5 text-xs font-bold text-teal-800 active:bg-teal-100"
+                      >
+                        <Package className="h-4 w-4" />
+                        Lắp nhựa cho máy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMode("maint")}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-800 active:bg-amber-100"
+                      >
+                        <Wrench className="h-4 w-4" />
+                        Báo Bảo trì máy
+                      </button>
+                    </div>
                   </form>
-                ) : (
+                )}
+
+                {mode === "maint" && (
                   <form onSubmit={handleReportMaint} className="space-y-3">
                     <div>
                       <label className="mb-1 block text-xs font-bold text-slate-600">
@@ -1286,6 +1443,237 @@ export function MachineActionDrawer({
                   </form>
                 )}
               </div>
+            )}
+
+            {/* Shared Mode: Lắp nhựa cho máy (trừ thẳng vào nhựa cụm tượng) */}
+            {mode === "plastic" && (
+              <form onSubmit={handleMountPlastic} className="space-y-3">
+                <div className="flex items-center justify-between rounded-xl border border-teal-200 bg-teal-50 px-3 py-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-teal-900">
+                    <Package className="h-4 w-4 text-teal-700" />
+                    Lắp nhựa cho {selectedMachine.tenMay}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("main");
+                      setMsg(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-teal-700"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Quay lại
+                  </button>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Dự án *
+                  </label>
+                  <select
+                    required
+                    value={plDuAn}
+                    onChange={(e) => {
+                      const da = e.target.value;
+                      setPlDuAn(da);
+                      const nextStatues = statuesForPlasticProject(da);
+                      setPlCumChiTiet(nextStatues[0] || "");
+                    }}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
+                  >
+                    <option value="">-- Chọn Dự án --</option>
+                    {plasticProjects.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Tên tượng / Cụm chi tiết trừ nhựa *
+                  </label>
+                  <select
+                    required
+                    value={plCumChiTiet}
+                    onChange={(e) => setPlCumChiTiet(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
+                  >
+                    <option value="">-- Chọn Tên tượng --</option>
+                    {plasticStatues.map((c) => {
+                      const bal = clusterPlasticBalances.find(
+                        (b) => b.duAn === plDuAn && b.cumChiTiet === c
+                      );
+                      return (
+                        <option key={c} value={c}>
+                          {c}
+                          {bal ? ` (Còn ${bal.remainingKg} Kg)` : " (Chưa chia nhựa)"}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {plDuAn && plCumChiTiet && (
+                  selectedStatueBalance ? (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-700">
+                          Nhựa cụm {plCumChiTiet}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                            selectedStatueBalance.remainingKg <= 0
+                              ? "bg-red-100 text-red-700"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          Còn {selectedStatueBalance.remainingKg} Kg
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        Đã chia: <b>{selectedStatueBalance.allocatedKg} Kg</b> • Đã lắp máy:{" "}
+                        <b>{selectedStatueBalance.mountedKg} Kg</b>
+                        {totalPlasticKg > 0 && (
+                          <>
+                            {" "}
+                            • Sau lắp này:{" "}
+                            <b
+                              className={
+                                selectedStatueBalance.remainingKg - totalPlasticKg < 0
+                                  ? "text-red-600"
+                                  : "text-teal-700"
+                              }
+                            >
+                              {Number(
+                                (selectedStatueBalance.remainingKg - totalPlasticKg).toFixed(2)
+                              )}{" "}
+                              Kg
+                            </b>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                      Cụm tượng <b>{plCumChiTiet}</b> chưa có phiếu &ldquo;Chia nhựa cho Cụm&rdquo;. Vẫn ghi nhận lắp máy (còn lại sẽ ghi âm -{totalPlasticKg} Kg đến khi chia bổ sung).
+                    </div>
+                  )
+                )}
+
+                {!isIemai ? (
+                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <label className="block text-xs font-bold text-slate-600">
+                      Quy cách &amp; Số cuộn lắp máy *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[1, 3].map((u) => (
+                        <button
+                          key={u}
+                          type="button"
+                          onClick={() => setPlUnitKg(u as 1 | 3)}
+                          className={`rounded-xl border py-2 text-xs font-bold ${
+                            plUnitKg === u
+                              ? "border-teal-600 bg-teal-600 text-white"
+                              : "border-slate-300 bg-white text-slate-700"
+                          }`}
+                        >
+                          Cuộn {u} Kg
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {[1, 2, 3, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setPlQty(String(n))}
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                            plQty === String(n)
+                              ? "border-teal-600 bg-teal-50 text-teal-800"
+                              : "border-slate-300 bg-white text-slate-700"
+                          }`}
+                        >
+                          {n} cuộn
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.1"
+                        required
+                        value={plQty}
+                        onChange={(e) => setPlQty(e.target.value)}
+                        className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                    <div className="text-right text-[11px] font-bold text-teal-800">
+                      Tổng trừ cụm tượng: {totalPlasticKg} Kg
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <label className="block text-xs font-bold text-slate-600">
+                      Số Kg nhựa hạt nạp máy Fast-Jet-1500 *
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      {[5, 10, 20, 25].map((kg) => (
+                        <button
+                          key={kg}
+                          type="button"
+                          onClick={() => setPlQty(String(kg))}
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                            plQty === String(kg)
+                              ? "border-teal-600 bg-teal-50 text-teal-800"
+                              : "border-slate-300 bg-white text-slate-700"
+                          }`}
+                        >
+                          {kg} Kg
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.1"
+                        required
+                        value={plQty}
+                        onChange={(e) => setPlQty(e.target.value)}
+                        className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <PhotoCaptureInput
+                  label="Ảnh cuộn nhựa / máy lắp (tuỳ chọn)"
+                  source={`${selectedMachine.tenMay} - Lắp nhựa`}
+                  value={plAnh}
+                  onChange={setPlAnh}
+                />
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("main");
+                      setMsg(null);
+                    }}
+                    className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700"
+                  >
+                    Quay lại
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy || totalPlasticKg <= 0}
+                    className="flex-1 rounded-xl bg-teal-600 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-60"
+                  >
+                    {busy
+                      ? "Đang trừ nhựa..."
+                      : `Xác nhận Lắp nhựa (-${totalPlasticKg} Kg)`}
+                  </button>
+                </div>
+              </form>
             )}
 
             {/* Case 3: Máy đang Lỗi / Đang sửa -> KTV nhận sửa & hoàn tất ngay tại đây */}

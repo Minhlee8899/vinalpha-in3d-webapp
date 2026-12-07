@@ -104,6 +104,7 @@ export async function POST(req: NextRequest) {
       maVt?: string;
       soLuong?: number;
       doiTuong?: string;
+      cumChiTiet?: string;
       anhChungTu?: string;
       ghiChu?: string;
     };
@@ -111,6 +112,7 @@ export async function POST(req: NextRequest) {
     let maVt = String(body.maVt || "").trim();
     const soLuong = Number(body.soLuong || 0);
     const doiTuong = String(body.doiTuong || "").trim();
+    const cumChiTiet = String(body.cumChiTiet || "").trim();
     const anhChungTu = String(body.anhChungTu || "").trim();
     const ghiChu = String(body.ghiChu || "").trim();
 
@@ -121,6 +123,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let storedGhiChu = ghiChu;
     if (loaiPhieu === "Lấy nhựa lắp máy") {
       if (!doiTuong || !ghiChu) {
         return NextResponse.json(
@@ -130,6 +133,9 @@ export async function POST(req: NextRequest) {
       }
       // AppSheet leaves Mã VT blank for Lấy nhựa lắp máy
       maVt = "";
+      if (cumChiTiet && !ghiChu.includes("|")) {
+        storedGhiChu = `${ghiChu} | ${cumChiTiet}`;
+      }
     } else if (loaiPhieu === "Chia nhựa cho Cụm") {
       if (!doiTuong || !ghiChu) {
         return NextResponse.json(
@@ -163,7 +169,7 @@ export async function POST(req: NextRequest) {
       "",
       user.tenNv,
       loaiPhieu === "Chia nhựa cho Cụm" ? "" : anhChungTu,
-      ghiChu,
+      storedGhiChu,
     ]);
 
     await appendAuditLog({
@@ -171,11 +177,13 @@ export async function POST(req: NextRequest) {
       khuVuc: loaiPhieu === "Lấy nhựa lắp máy" ? ghiChu : "Kho vật tư",
       doiTuong: maVt || `${soLuong} cuộn`,
       duAn: doiTuong,
-      chiTiet: `${loaiPhieu}: ${maVt || ghiChu || ""}`,
+      chiTiet: `${loaiPhieu}: ${
+        maVt || (cumChiTiet ? `${ghiChu} (${cumChiTiet})` : ghiChu) || ""
+      }`,
       khoiLuong: soLuong,
       trangThaiMoi: "Đã ghi sổ",
       nguoiThucHien: user.tenNv,
-      ghiChu: `Phiếu ${id}${ghiChu ? ` | ${ghiChu}` : ""}`,
+      ghiChu: `Phiếu ${id}${storedGhiChu ? ` | ${storedGhiChu}` : ""}`,
     });
 
     if (maVt && OUTFLOW_TYPES.has(loaiPhieu)) {

@@ -173,6 +173,7 @@ export interface DailyPlasticCoilItem {
   id: string;
   gio: string;
   duAn: string;
+  cumChiTiet: string;
   mayIn: string;
   cumMay: string;
   soCuon: number;
@@ -194,10 +195,14 @@ export interface ClusterPlasticBalance {
   duAn: string;
   cumChiTiet: string;
   allocatedKg: number;
+  mountedKg: number;
+  mountedCount: number;
   usedGoodKg: number;
   usedErrorKg: number;
   usedTotalKg: number;
   remainingKg: number;
+  remainingByWeighKg: number;
+  deltaMountedVsUsedKg: number;
   pctUsed: number;
   lastAllocatedAt: string;
 }
@@ -1168,6 +1173,10 @@ export async function buildFactoryBootstrap(
     string,
     { duAn: string; cumChiTiet: string; allocatedKg: number; lastAllocatedAt: string }
   >();
+  const mountedByCluster = new Map<
+    string,
+    { duAn: string; cumChiTiet: string; kg: number; count: number; lastAt: string }
+  >();
 
   for (let i = 1; i < bdRows.length; i++) {
     const r = bdRows[i];
@@ -1194,7 +1203,9 @@ export async function buildFactoryBootstrap(
     }
 
     if (loaiPhieu === "Lấy nhựa lắp máy" && ngay) {
-      const mayIn = ghiChu;
+      const parts = ghiChu.split("|").map((s) => s.trim());
+      const mayIn = parts[0] || "";
+      const cumChiTiet = parts[1] || "";
       const cumMay = mayIn ? clusterTabFromMachine(mayIn) : "Khác";
       const existing = dailyCoilsMap.get(ngay) || {
         ngay,
@@ -1219,6 +1230,7 @@ export async function buildFactoryBootstrap(
         id,
         gio,
         duAn: doiTuong,
+        cumChiTiet,
         mayIn,
         cumMay,
         soCuon: sl,
@@ -1226,6 +1238,21 @@ export async function buildFactoryBootstrap(
         anhChungTu,
       });
       dailyCoilsMap.set(ngay, existing);
+
+      if (doiTuong && cumChiTiet) {
+        const key = `${doiTuong} | ${cumChiTiet}`;
+        const mnt = mountedByCluster.get(key) || {
+          duAn: doiTuong,
+          cumChiTiet,
+          kg: 0,
+          count: 0,
+          lastAt: "",
+        };
+        mnt.kg += sl;
+        mnt.count += 1;
+        mnt.lastAt = `${ngay} ${gio}`.trim();
+        mountedByCluster.set(key, mnt);
+      }
     }
 
     if (
@@ -1307,28 +1334,44 @@ export async function buildFactoryBootstrap(
     usageByCluster.set(k, u);
   }
 
-  const clusterPlasticBalances: ClusterPlasticBalance[] = Array.from(
-    clusterAllocMap.entries()
-  )
-    .map(([k, alloc]) => {
+  const allClusterKeys = Array.from(
+    new Set([...clusterAllocMap.keys(), ...mountedByCluster.keys()])
+  );
+
+  const clusterPlasticBalances: ClusterPlasticBalance[] = allClusterKeys
+    .map((k) => {
+      const alloc = clusterAllocMap.get(k);
+      const mnt = mountedByCluster.get(k);
       const u = usageByCluster.get(k) || { goodG: 0, errorG: 0 };
-      const allocatedKg = Number(alloc.allocatedKg.toFixed(2));
+      const duAn = alloc?.duAn || mnt?.duAn || "";
+      const cumChiTiet = alloc?.cumChiTiet || mnt?.cumChiTiet || "";
+      const allocatedKg = Number((alloc?.allocatedKg || 0).toFixed(2));
+      const mountedKg = Number((mnt?.kg || 0).toFixed(2));
+      const mountedCount = mnt?.count || 0;
       const usedGoodKg = Number((u.goodG / 1000).toFixed(2));
       const usedErrorKg = Number((u.errorG / 1000).toFixed(2));
       const usedTotalKg = Number((usedGoodKg + usedErrorKg).toFixed(2));
-      const remainingKg = Number((allocatedKg - usedTotalKg).toFixed(2));
+      const remainingKg = Number((allocatedKg - mountedKg).toFixed(2));
+      const remainingByWeighKg = Number((allocatedKg - usedTotalKg).toFixed(2));
+      const deltaMountedVsUsedKg = Number((mountedKg - usedTotalKg).toFixed(2));
       const pctUsed =
-        allocatedKg > 0 ? Math.round((usedTotalKg * 100) / allocatedKg) : 0;
+        allocatedKg > 0
+          ? Math.round(((mountedKg > 0 ? mountedKg : usedTotalKg) * 100) / allocatedKg)
+          : 0;
       return {
-        duAn: alloc.duAn,
-        cumChiTiet: alloc.cumChiTiet,
+        duAn,
+        cumChiTiet,
         allocatedKg,
+        mountedKg,
+        mountedCount,
         usedGoodKg,
         usedErrorKg,
         usedTotalKg,
         remainingKg,
+        remainingByWeighKg,
+        deltaMountedVsUsedKg,
         pctUsed,
-        lastAllocatedAt: alloc.lastAllocatedAt,
+        lastAllocatedAt: alloc?.lastAllocatedAt || mnt?.lastAt || "",
       };
     })
     .sort((a, b) => {

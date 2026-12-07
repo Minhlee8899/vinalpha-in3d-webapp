@@ -782,6 +782,9 @@ export default function HomePage() {
       <MachineActionDrawer
         selectedMachine={selectedMachine}
         printOptionsByCluster={factory?.printOptionsByCluster}
+        projectNames={factory?.projectNames}
+        projectFiles={factory?.projectFiles}
+        clusterPlasticBalances={factory?.clusterPlasticBalances}
         canFix={factory?.permissions.canTech}
         canManage={factory?.permissions.canManage}
         currentUserMaNv={user.maNv}

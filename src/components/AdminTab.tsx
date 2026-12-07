@@ -170,6 +170,7 @@ export function AdminTab({
   const [doiTuong, setDoiTuong] = useState(projectNames[0] || "");
   const [anhChungTu, setAnhChungTu] = useState("");
   const [ghiChu, setGhiChu] = useState("");
+  const [plCumChiTiet, setPlCumChiTiet] = useState("");
   const [expandedCoilDay, setExpandedCoilDay] = useState<string | null>(null);
   const [plasticProjectFilter, setPlasticProjectFilter] = useState("ALL");
 
@@ -308,6 +309,7 @@ export function AdminTab({
           maVt: loaiPhieu === "Lấy nhựa lắp máy" ? "" : maVt,
           soLuong: qty,
           doiTuong,
+          cumChiTiet: loaiPhieu === "Lấy nhựa lắp máy" ? plCumChiTiet : "",
           anhChungTu: loaiPhieu === "Chia nhựa cho Cụm" ? "" : anhChungTu,
           ghiChu,
         }),
@@ -327,6 +329,7 @@ export function AdminTab({
       }
       setAnhChungTu("");
       setGhiChu("");
+      setPlCumChiTiet("");
       await onAfterMutate();
     } catch (err) {
       setBanner({
@@ -672,6 +675,7 @@ export function AdminTab({
                     const nextType = e.target.value;
                     setLoaiPhieu(nextType);
                     setGhiChu("");
+                    setPlCumChiTiet("");
                     setAnhChungTu("");
                     if (nextType === "Lấy nhựa lắp máy") {
                       setSoLuong("1");
@@ -758,6 +762,7 @@ export function AdminTab({
                   onChange={(e) => {
                     setDoiTuong(e.target.value);
                     if (isSplitCluster) setGhiChu("");
+                    if (isCoilPickup) setPlCumChiTiet("");
                   }}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
                 >
@@ -793,23 +798,49 @@ export function AdminTab({
             )}
 
             {isCoilPickup ? (
-              <div>
-                <label className="mb-1 block text-[11px] font-bold text-slate-600">
-                  Máy in lắp nhựa *
-                </label>
-                <select
-                  required
-                  value={ghiChu}
-                  onChange={(e) => setGhiChu(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
-                >
-                  <option value="">-- Chọn Máy in --</option>
-                  {machineNames.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+              <div className="space-y-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                    Máy in lắp nhựa *
+                  </label>
+                  <select
+                    required
+                    value={ghiChu}
+                    onChange={(e) => setGhiChu(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">-- Chọn Máy in --</option>
+                    {machineNames.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                    Tên tượng trừ nhựa (tự động trừ vào Cụm tượng)
+                  </label>
+                  <select
+                    value={plCumChiTiet}
+                    onChange={(e) => setPlCumChiTiet(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">-- Không trừ riêng tượng (chỉ ghi theo Dự án) --</option>
+                    {statuesForProject.map((s) => {
+                      const bal = clusterPlasticBalances.find(
+                        (b) => b.duAn === doiTuong && b.cumChiTiet === s
+                      );
+                      return (
+                        <option key={s} value={s}>
+                          {s}
+                          {bal ? ` (Còn ${bal.remainingKg} Kg)` : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
               </div>
             ) : isSplitCluster ? (
               <div>
@@ -950,15 +981,29 @@ export function AdminTab({
                         />
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600">
-                        <span>
-                          Đã chia: <b className="text-slate-900">{b.allocatedKg} Kg</b> • Đã in:{" "}
-                          <b className="text-slate-900">{b.usedTotalKg} Kg</b>{" "}
-                          <span className="text-slate-500">
-                            (Đạt {b.usedGoodKg} Kg + Lỗi {b.usedErrorKg} Kg)
+                      <div className="space-y-0.5 text-[11px] text-slate-600">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span>
+                            Đã chia: <b className="text-slate-900">{b.allocatedKg} Kg</b> • Đã lắp máy:{" "}
+                            <b className="text-teal-700">{b.mountedKg} Kg</b>{" "}
+                            <span className="text-slate-500">({b.mountedCount} lượt)</span>
                           </span>
-                        </span>
-                        <span className="font-bold text-slate-700">{b.pctUsed}%</span>
+                          <span className="font-bold text-slate-700">{b.pctUsed}%</span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-500">
+                          <span>
+                            Đã cân in: <b>{b.usedTotalKg} Kg</b> (Đạt {b.usedGoodKg} + Lỗi {b.usedErrorKg})
+                          </span>
+                          {b.mountedKg > 0 ? (
+                            <span>
+                              Chênh lắp - cân: <b>{b.deltaMountedVsUsedKg} Kg</b>
+                            </span>
+                          ) : b.usedTotalKg > 0 ? (
+                            <span>
+                              Còn theo cân cũ: <b>{b.remainingByWeighKg} Kg</b>
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
                   );
@@ -1039,6 +1084,7 @@ export function AdminTab({
                                 </div>
                                 <div className="truncate text-slate-500">
                                   {item.gio} • {item.nguoiLap} • {item.duAn}
+                                  {item.cumChiTiet ? ` • ${item.cumChiTiet}` : ""}
                                 </div>
                               </div>
                               {item.anhChungTu && (
