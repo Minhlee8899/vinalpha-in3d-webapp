@@ -1,0 +1,316 @@
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+
+export const SPREADSHEET_ID =
+  process.env.SPREADSHEET_ID || "11BBtNh2BaYJ9cQ7JcjyhCNf2BYSgbNoA237sDVO2uZA";
+
+interface ServiceAccount {
+  client_email: string;
+  private_key: string;
+  token_uri?: string;
+}
+
+let cachedSa: ServiceAccount | null = null;
+let tokenCache: { token: string; expiresAt: number } | null = null;
+const sheetCache = new Map<string, { data: string[][]; expiresAt: number }>();
+const CACHE_TTL_MS = 5000;
+
+function getServiceAccount(): ServiceAccount {
+  if (cachedSa) return cachedSa;
+  const rawJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+  if (rawJson && rawJson.trim().startsWith("{")) {
+    cachedSa = JSON.parse(rawJson) as ServiceAccount;
+    return cachedSa;
+  }
+  const candidates = [
+    process.env.GOOGLE_SERVICE_ACCOUNT_PATH,
+    path.resolve(process.cwd(), "../vinalpha-engine/service-account.json"),
+    "C:/Users/lemin/.gemini/antigravity/scratch/vinalpha-engine/service-account.json",
+  ].filter(Boolean) as string[];
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      cachedSa = JSON.parse(fs.readFileSync(p, "utf8")) as ServiceAccount;
+      return cachedSa;
+    }
+  }
+  throw new Error(
+    "Missing GOOGLE_SERVICE_ACCOUNT_JSON or service-account.json file"
+  );
+}
+
+function base64Url(input: Buffer | string): string {
+  return Buffer.from(input)
+    .toString("base64")
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+}
+
+export async function getAccessToken(): Promise<string> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (tokenCache && tokenCache.expiresAt > nowSec + 60) {
+    return tokenCache.token;
+  }
+  const sa = getServiceAccount();
+  const tokenUri = sa.token_uri || "https://oauth2.googleapis.com/token";
+  const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claim = base64Url(
+    JSON.stringify({
+      iss: sa.client_email,
+      scope: "https://www.googleapis.com/auth/spreadsheets",
+      aud: tokenUri,
+      exp: nowSec + 3600,
+      iat: nowSec,
+    })
+  );
+  const sig = base64Url(
+    crypto.sign("RSA-SHA256", Buffer.from(`${header}.${claim}`), sa.private_key)
+  );
+  const res = await fetch(tokenUri, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${header}.${claim}.${sig}`,
+    cache: "no-store",
+  });
+  const data = (await res.json()) as { access_token?: string; expires_in?: number; error?: unknown };
+  if (!res.ok || !data.access_token) {
+    throw new Error(`Google OAuth error: ${JSON.stringify(data)}`);
+  }
+  tokenCache = {
+    token: data.access_token,
+    expiresAt: nowSec + (data.expires_in || 3600),
+  };
+  return data.access_token;
+}
+
+export function invalidateCache(tabs?: string[]) {
+  if (!tabs || tabs.length === 0) {
+    sheetCache.clear();
+    return;
+  }
+  for (const t of tabs) sheetCache.delete(t);
+}
+
+export async function batchGetTabs(
+  tabs: string[],
+  maxCols = "AB",
+  bypassCache = false
+): Promise<Record<string, string[][]>> {
+  const result: Record<string, string[][]> = {};
+  const missing: string[] = [];
+  const now = Date.now();
+
+  for (const t of tabs) {
+    const hit = !bypassCache ? sheetCache.get(t) : undefined;
+    if (hit && hit.expiresAt > now) {
+      result[t] = hit.data;
+    } else {
+      missing.push(t);
+    }
+  }
+
+  if (missing.length > 0) {
+    const token = await getAccessToken();
+    const ranges = missing
+      .map((t) => encodeURIComponent(`'${t}'!A1:${maxCols}5000`))
+      .join("&ranges=");
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchGet?ranges=${ranges}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      }
+    );
+    const json = (await res.json()) as {
+      valueRanges?: Array<{ values?: string[][] }>;
+      error?: unknown;
+    };
+    if (!res.ok || json.error) {
+      throw new Error(`Sheets batchGet error: ${JSON.stringify(json.error || json)}`);
+    }
+    const expiresAt = Date.now() + CACHE_TTL_MS;
+    for (let i = 0; i < missing.length; i++) {
+      const rows = (json.valueRanges?.[i]?.values || []).map((r) =>
+        r.map((c) => String(c ?? ""))
+      );
+      result[missing[i]] = rows;
+      sheetCache.set(missing[i], { data: rows, expiresAt });
+    }
+  }
+  return result;
+}
+
+export async function getTabRows(tab: string, bypassCache = false): Promise<string[][]> {
+  const data = await batchGetTabs([tab], "AB", bypassCache);
+  return data[tab] || [];
+}
+
+export type CellValue = string | number | boolean;
+
+export async function appendRow(
+  tab: string,
+  row: CellValue[]
+): Promise<void> {
+  const token = await getAccessToken();
+  const range = encodeURIComponent(`'${tab}'!A1`);
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ values: [row] }),
+      cache: "no-store",
+    }
+  );
+  const json = (await res.json()) as { error?: unknown };
+  if (!res.ok || json.error) {
+    throw new Error(`Sheets append error (${tab}): ${JSON.stringify(json.error || json)}`);
+  }
+  invalidateCache([tab]);
+}
+
+export async function batchUpdateCells(
+  updates: Array<{ range: string; values: CellValue[][] }>,
+  tabsToInvalidate: string[]
+): Promise<void> {
+  if (updates.length === 0) return;
+  const token = await getAccessToken();
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchUpdate`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        valueInputOption: "USER_ENTERED",
+        data: updates,
+      }),
+      cache: "no-store",
+    }
+  );
+  const json = (await res.json()) as { error?: unknown };
+  if (!res.ok || json.error) {
+    throw new Error(`Sheets batchUpdate error: ${JSON.stringify(json.error || json)}`);
+  }
+  invalidateCache(tabsToInvalidate);
+}
+
+// --- Vietnam timezone & formatting helpers ---
+export function getVnNowParts(date = new Date()) {
+  const fmt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+  const parts = Object.fromEntries(
+    fmt.formatToParts(date).map((p) => [p.type, p.value])
+  );
+  const dd = parts.day;
+  const mm = parts.month;
+  const yyyy = parts.year;
+  const yy = yyyy.slice(2);
+  const HH = parts.hour === "24" ? "00" : parts.hour;
+  const MM = parts.minute;
+  const SS = parts.second;
+  const hourNum = Number(HH);
+  const shift =
+    hourNum >= 6 && hourNum < 14
+      ? "Ca 1"
+      : hourNum >= 14 && hourNum < 22
+      ? "Ca 2"
+      : "Ca 3";
+
+  return {
+    dateStr: `${dd}/${mm}/${yyyy}`,
+    shortDateStr: `${dd}/${mm}/${yy}`,
+    timeStr: `${HH}:${MM}:${SS}`,
+    dateTimeStr: `${dd}/${mm}/${yyyy} ${HH}:${MM}:${SS}`,
+    shift,
+  };
+}
+
+export function shortUid(len = 6): string {
+  return crypto.randomBytes(Math.ceil(len / 2)).toString("hex").slice(0, len).toUpperCase();
+}
+
+/**
+ * Parse Vietnamese/AppSheet number formatting cleanly.
+ * Note: "3.580" in Cụm D means 3580 grams, while "1,5" or "150,00" means 1.5 / 150.
+ */
+export function parseViNumber(raw: string | number | undefined | null): number {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0;
+  const s = String(raw ?? "").trim().replace(/\s+/g, "").replace(/%$/, "");
+  if (!s) return 0;
+  // Both '.' and ',' present -> '.' is thousands, ',' is decimal
+  if (s.includes(",") && s.includes(".")) {
+    const n = Number(s.replace(/\./g, "").replace(",", "."));
+    return Number.isFinite(n) ? n : 0;
+  }
+  if (s.includes(",")) {
+    const n = Number(s.replace(",", "."));
+    return Number.isFinite(n) ? n : 0;
+  }
+  // Only '.' present: if matches ^-?\d{1,3}(\.\d{3})+$ it's vi-VN thousands separator!
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) {
+    const n = Number(s.replace(/\./g, ""));
+    return Number.isFinite(n) ? n : 0;
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function parseDateTimeMs(str: string | undefined): number {
+  if (!str) return 0;
+  const m = str.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (!m) return 0;
+  const d = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  let y = Number(m[3]);
+  if (y < 100) y += 2000;
+  const h = Number(m[4] || 0);
+  const mi = Number(m[5] || 0);
+  const s = Number(m[6] || 0);
+  return Date.UTC(y, mo, d, h, mi, s);
+}
+
+export async function appendAuditLog(params: {
+  id?: string;
+  nghiepVu: string;
+  khuVuc: string;
+  doiTuong: string;
+  duAn?: string;
+  chiTiet?: string;
+  khoiLuong?: number;
+  trangThaiMoi: string;
+  nguoiThucHien: string;
+  ghiChu?: string;
+}) {
+  const vn = getVnNowParts();
+  const id = params.id || shortUid(8).toLowerCase();
+  await appendRow("Sổ cái Biến động", [
+    id,
+    vn.dateTimeStr,
+    vn.dateStr,
+    params.nghiepVu,
+    params.khuVuc,
+    params.doiTuong,
+    params.duAn || "",
+    params.chiTiet || "",
+    Number(params.khoiLuong ?? 0),
+    params.trangThaiMoi,
+    params.nguoiThucHien,
+    params.ghiChu || "",
+  ]);
+}

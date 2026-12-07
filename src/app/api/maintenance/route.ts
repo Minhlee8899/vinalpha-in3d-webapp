@@ -1,0 +1,195 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getCurrentUser, isTechRole } from "@/lib/auth";
+import { clusterTabFromMachine, loadFactorySnapshot } from "@/lib/factory";
+import {
+  appendAuditLog,
+  appendRow,
+  batchUpdateCells,
+  getVnNowParts,
+  shortUid,
+} from "@/lib/sheets";
+
+export async function GET() {
+  const user = getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+
+  try {
+    const snapshot = await loadFactorySnapshot(false);
+    return NextResponse.json({
+      items: [...snapshot.errorRows].reverse(),
+      canFix: isTechRole(user.vaiTro),
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Lỗi tải danh sách máy lỗi" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const user = getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+
+  try {
+    const body = (await req.json()) as {
+      action?: "claim" | "resolve" | "report_maintenance";
+      errorId?: string;
+      bienPhapSua?: string;
+      machineId?: string;
+      moTa?: string;
+    };
+    const action = body.action;
+    const vn = getVnNowParts();
+    const snapshot = await loadFactorySnapshot(true);
+
+    if (action === "report_maintenance") {
+      const m = snapshot.machines.find(
+        (x) => x.id === body.machineId || x.tenMay === body.machineId
+      );
+      if (!m) return NextResponse.json({ error: "Không tìm thấy máy" }, { status: 404 });
+      const id = `${vn.shortDateStr}-${m.qrCode}-BT-${shortUid(3)}`;
+      const row: (string | number | boolean)[] = new Array(m.cum === "IEMAI" ? 28 : 26).fill("");
+      row[0] = id;
+      row[1] = m.tenMay;
+      row[2] = vn.dateStr;
+      row[3] = vn.timeStr;
+      row[4] = vn.shift;
+      row[5] = user.tenNv;
+      row[6] = "Bảo trì / Sửa chữa";
+      row[7] = body.moTa || "Bảo trì máy";
+      row[8] = "Bảo trì";
+      row[14] = user.maNv;
+      await appendRow(m.cum, row);
+
+      const mlRow: (string | number | boolean)[] = new Array(24).fill("");
+      mlRow[0] = id;
+      mlRow[1] = m.cum;
+      mlRow[2] = m.tenMay;
+      mlRow[3] = vn.dateStr;
+      mlRow[4] = vn.timeStr;
+      mlRow[5] = vn.shift;
+      mlRow[6] = user.tenNv;
+      mlRow[7] = "Bảo trì / Sửa chữa";
+      mlRow[8] = "Bảo trì";
+      mlRow[9] = "Bảo trì";
+      mlRow[10] = body.moTa || "Bảo trì định kỳ / kiểm tra";
+      mlRow[15] = "Chờ sửa";
+      await appendRow("Máy lỗi", mlRow);
+
+      await appendAuditLog({
+        nghiepVu: "Báo bảo trì máy",
+        khuVuc: m.cum,
+        doiTuong: m.tenMay,
+        trangThaiMoi: "Bảo trì",
+        nguoiThucHien: user.tenNv,
+        ghiChu: body.moTa || "",
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (!isTechRole(user.vaiTro)) {
+      return NextResponse.json(
+        { error: "Chỉ KTV bảo trì / TBP / Trưởng ca được nhận & hoàn tất sửa máy" },
+        { status: 403 }
+      );
+    }
+
+    const errRow = snapshot.errorRows.find((e) => e.id === body.errorId);
+    if (!errRow) {
+      return NextResponse.json({ error: "Không tìm thấy phiếu lỗi" }, { status: 404 });
+    }
+
+    if (action === "claim") {
+      await batchUpdateCells(
+        [
+          {
+            range: `'Máy lỗi'!P${errRow.rowNum}:Q${errRow.rowNum}`,
+            values: [["Đang sửa", user.tenNv]],
+          },
+          {
+            range: `'Máy lỗi'!T${errRow.rowNum}:U${errRow.rowNum}`,
+            values: [[user.maNv, user.vaiTro]],
+          },
+        ],
+        ["Máy lỗi"]
+      );
+      await appendAuditLog({
+        nghiepVu: "KTV nhận sửa máy",
+        khuVuc: errRow.cum,
+        doiTuong: errRow.tenMay,
+        trangThaiMoi: "Đang sửa",
+        nguoiThucHien: user.tenNv,
+        ghiChu: errRow.moTaLoi,
+      });
+    } else if (action === "resolve") {
+      const bienPhap = String(body.bienPhapSua || "").trim();
+      if (!bienPhap) {
+        return NextResponse.json(
+          { error: "Vui lòng nhập Biện pháp sửa chữa" },
+          { status: 400 }
+        );
+      }
+      await batchUpdateCells(
+        [
+          {
+            range: `'Máy lỗi'!P${errRow.rowNum}:X${errRow.rowNum}`,
+            values: [
+              [
+                "Đã khắc phục",
+                user.tenNv,
+                bienPhap,
+                vn.dateTimeStr,
+                user.maNv,
+                user.vaiTro,
+                vn.dateStr,
+                vn.timeStr,
+                vn.shift,
+              ],
+            ],
+          },
+        ],
+        ["Máy lỗi"]
+      );
+
+      const tab = clusterTabFromMachine(errRow.tenMay, errRow.cum);
+      const suaId = `${errRow.id}-SUA-${shortUid(3)}`;
+      const suaRow: (string | number | boolean)[] = new Array(tab === "IEMAI" ? 28 : 26).fill("");
+      suaRow[0] = suaId;
+      suaRow[1] = errRow.tenMay;
+      suaRow[2] = vn.dateStr;
+      suaRow[3] = vn.timeStr;
+      suaRow[4] = vn.shift;
+      suaRow[5] = user.tenNv;
+      suaRow[6] = "Bảo trì / Sửa chữa";
+      suaRow[7] = `Đã sửa: ${bienPhap}`;
+      suaRow[8] = "Rảnh";
+      suaRow[14] = user.maNv;
+      suaRow[18] = bienPhap;
+      suaRow[19] = errRow.moTaLoi;
+      suaRow[20] = `Lỗi: ${errRow.moTaLoi}`;
+      suaRow[21] = user.tenNv;
+      suaRow[22] = vn.dateTimeStr;
+      suaRow[23] = user.maNv;
+      await appendRow(tab, suaRow);
+
+      await appendAuditLog({
+        nghiepVu: "Hoàn tất sửa máy",
+        khuVuc: tab,
+        doiTuong: errRow.tenMay,
+        duAn: "Bảo trì / Sửa chữa",
+        chiTiet: `Đã sửa: ${bienPhap}`,
+        trangThaiMoi: "Rảnh",
+        nguoiThucHien: user.tenNv,
+        ghiChu: `Phiếu ${errRow.id}`,
+      });
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Lỗi xử lý sửa máy" },
+      { status: 500 }
+    );
+  }
+}
