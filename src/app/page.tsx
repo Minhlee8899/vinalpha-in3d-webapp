@@ -1,20 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
-  ArrowLeftRight,
+  AlertTriangle,
+  CheckSquare,
   Cpu,
   LayoutDashboard,
+  Menu,
   QrCode,
   RefreshCw,
   Search,
-  Settings,
 } from "lucide-react";
 import { AuthGate, type AuthUser } from "@/components/AuthGate";
+import { AppDrawerMenu, type AppViewRoute } from "@/components/AppDrawerMenu";
 import { QrScannerModal } from "@/components/QrScannerModal";
 import { DashboardTab, type DashboardStats } from "@/components/DashboardTab";
-import { MachinesTab } from "@/components/MachinesTab";
+import { MachinesTab, MachineActionDrawer } from "@/components/MachinesTab";
 import {
   HandoverTab,
   type CompletedFile,
@@ -23,6 +25,8 @@ import {
   type SliceItem,
 } from "@/components/HandoverTab";
 import { SearchTab } from "@/components/SearchTab";
+import { ProjectsManagerView } from "@/components/ProjectsManagerView";
+import { FloorMapView } from "@/components/FloorMapView";
 import {
   AdminTab,
   type AdminSubTab,
@@ -39,8 +43,6 @@ import type {
   PrintOptionsTree,
   ProjectRow,
 } from "@/lib/factory";
-
-type MainTab = "dashboard" | "machines" | "handover" | "search" | "admin";
 
 interface FactoryBootstrap {
   user: AuthUser;
@@ -70,7 +72,30 @@ interface FactoryBootstrap {
   fetchedAt: string;
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v4";
+const CACHE_KEY = "vinalpha_factory_cache_v5";
+
+const ROUTE_TITLES: Record<AppViewRoute, string> = {
+  dashboard: "Dashboard",
+  clusters: "Chọn Cụm",
+  handover: "Bàn giao",
+  reprint: "In bù Sau BG",
+  slicing: "File cần cắt",
+  errors: "Máy lỗi",
+  search: "Tra cứu",
+  projects: "Dự án",
+  allocations: "Phân bổ Cụm máy",
+  unallocated: "Cụm chờ gán máy",
+  map: "Sơ đồ 134 Máy",
+  running: "Máy đang vận hành",
+  report_projects: "Báo cáo Dự án",
+  report_errors: "Báo cáo Nhóm lỗi",
+  qr_list: "Tem QR 134 Máy",
+  stock: "Kho vật tư",
+  inventory_tx: "Phiếu Nhựa & Linh kiện",
+  audit: "Sổ cái Biến động",
+  accounts: "Nhân viên",
+  settings: "Settings",
+};
 
 export default function HomePage() {
   const [authChecked, setAuthChecked] = useState(false);
@@ -78,9 +103,8 @@ export default function HomePage() {
   const [factory, setFactory] = useState<FactoryBootstrap | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<MainTab>("dashboard");
-  const [handoverSubTab, setHandoverSubTab] = useState<"bg" | "reprint" | "slice">("bg");
-  const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>("errors");
+  const [activeRoute, setActiveRoute] = useState<AppViewRoute>("dashboard");
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const [selectedMachine, setSelectedMachine] = useState<MachineInfo | null>(null);
   const [initialMachineFilterStatus, setInitialMachineFilterStatus] = useState<string>("");
@@ -157,7 +181,6 @@ export default function HomePage() {
     if (!user) return;
     void syncFactory(false);
 
-    // Silent background refresh every 45s while app is open
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         void syncFactory(false);
@@ -166,30 +189,50 @@ export default function HomePage() {
     return () => clearInterval(timer);
   }, [user, syncFactory]);
 
-  function handleNavigate(tab: "machines" | "handover" | "search" | "admin", sub?: string) {
+  const unallocatedCount = useMemo(() => {
+    if (!factory) return 0;
+    const allocSet = new Set(
+      factory.allocations.map((a) => `${a.duAn} | ${a.cumChiTiet}`)
+    );
+    const missing = new Set<string>();
+    for (const pf of factory.projectFiles) {
+      if (!pf.duAn || !pf.cumChiTiet) continue;
+      const k = `${pf.duAn} | ${pf.cumChiTiet}`;
+      if (!allocSet.has(k)) missing.add(k);
+    }
+    return missing.size;
+  }, [factory]);
+
+  function handleNavigateFromDashboard(
+    tab: "machines" | "handover" | "search" | "admin",
+    sub?: string
+  ) {
     if (tab === "machines") {
       setInitialMachineFilterStatus(sub || "");
       setSelectedMachine(null);
-      setActiveTab("machines");
+      setActiveRoute("clusters");
     } else if (tab === "handover") {
-      if (sub === "bg" || sub === "reprint" || sub === "slice") {
-        setHandoverSubTab(sub);
-      }
-      setActiveTab("handover");
+      if (sub === "slice") setActiveRoute("slicing");
+      else if (sub === "reprint") setActiveRoute("reprint");
+      else setActiveRoute("handover");
     } else if (tab === "admin") {
-      if (
-        sub === "errors" ||
-        sub === "inventory" ||
-        sub === "allocations" ||
-        sub === "accounts" ||
-        sub === "audit"
-      ) {
-        setAdminSubTab(sub);
-      }
-      setActiveTab("admin");
+      if (sub === "inventory") setActiveRoute("stock");
+      else if (sub === "allocations") setActiveRoute("allocations");
+      else if (sub === "accounts") setActiveRoute("accounts");
+      else if (sub === "audit") setActiveRoute("audit");
+      else setActiveRoute("errors");
     } else {
-      setActiveTab(tab);
+      setActiveRoute("search");
     }
+  }
+
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setUser(null);
+    setFactory(null);
+    try {
+      localStorage.removeItem(CACHE_KEY);
+    } catch {}
   }
 
   if (!authChecked) {
@@ -209,46 +252,92 @@ export default function HomePage() {
 
   const pendingAccountsCount =
     factory?.accounts.filter((a) => a.trangThai === "Chờ duyệt").length || 0;
-  const adminAlertCount =
-    pendingAccountsCount + (factory?.stats.openErrorsCount || 0);
-  const handoverAlertCount =
-    (factory?.handoverItems.length || 0) + (factory?.slicingItems.length || 0);
+  const openErrorsCount = factory?.stats.openErrorsCount || 0;
+  const handoverCount = factory?.handoverItems.length || 0;
+  const slicingCount = factory?.slicingItems.length || 0;
+  const drawerAlertDot = pendingAccountsCount > 0 || slicingCount > 0;
+
+  const isHandoverFamily =
+    activeRoute === "handover" ||
+    activeRoute === "reprint" ||
+    activeRoute === "slicing";
+  const handoverSubTab =
+    activeRoute === "reprint"
+      ? "reprint"
+      : activeRoute === "slicing"
+      ? "slice"
+      : "bg";
+
+  const isAdminFamily =
+    activeRoute === "errors" ||
+    activeRoute === "stock" ||
+    activeRoute === "inventory_tx" ||
+    activeRoute === "allocations" ||
+    activeRoute === "unallocated" ||
+    activeRoute === "accounts" ||
+    activeRoute === "audit" ||
+    activeRoute === "settings";
+  const adminSubTab: AdminSubTab =
+    activeRoute === "stock"
+      ? "stock"
+      : activeRoute === "inventory_tx"
+      ? "inventory_tx"
+      : activeRoute === "allocations"
+      ? "allocations"
+      : activeRoute === "unallocated"
+      ? "unallocated"
+      : activeRoute === "accounts"
+      ? "accounts"
+      : activeRoute === "audit"
+      ? "audit"
+      : activeRoute === "settings"
+      ? "settings"
+      : "errors";
 
   return (
     <div className="min-h-screen bg-slate-100 pb-24 text-slate-900">
-      {/* Top App Bar (Light Factory Header) */}
+      {/* Top AppSheet Header Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-2.5">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-xs font-extrabold text-sky-400">
-                VA
-              </span>
-              <h1 className="truncate text-sm font-extrabold text-slate-900">
-                VinAlpha In 3D
-              </h1>
-              {factory?.fetchedAt && (
-                <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 sm:inline">
-                  {factory.fetchedAt.split(" ")[1] || factory.fetchedAt}
-                </span>
+        <div className="mx-auto flex max-w-2xl items-center justify-between px-3 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-800 active:bg-slate-100"
+              title="Menu AppSheet"
+            >
+              <Menu className="h-5 w-5" />
+              {drawerAlertDot && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-red-600" />
               )}
-            </div>
-            <div className="truncate text-[11px] font-medium text-slate-500">
-              {user.tenNv} ({user.maNv}) • {user.vaiTro}
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-sm font-extrabold text-slate-900">
+                  {ROUTE_TITLES[activeRoute]}
+                </h1>
+                {factory?.fetchedAt && (
+                  <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 sm:inline">
+                    {factory.fetchedAt.split(" ")[1] || factory.fetchedAt}
+                  </span>
+                )}
+              </div>
+              <div className="truncate text-[11px] font-medium text-slate-500">
+                {user.tenNv} ({user.maNv}) • {user.vaiTro}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => void syncFactory(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700 shadow-sm active:bg-slate-50"
+              className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700 shadow-sm active:bg-slate-50"
               title="Đồng bộ Google Sheets"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-blue-600" : ""}`}
               />
-              <span className="hidden sm:inline">Đồng bộ</span>
             </button>
 
             <button
@@ -281,33 +370,42 @@ export default function HomePage() {
           </div>
         )}
 
-        {activeTab === "dashboard" && (
+        {(activeRoute === "dashboard" ||
+          activeRoute === "report_projects" ||
+          activeRoute === "report_errors") && (
           <DashboardTab
             stats={factory?.stats || null}
+            sectionMode={
+              activeRoute === "report_projects"
+                ? "projects"
+                : activeRoute === "report_errors"
+                ? "errors"
+                : "all"
+            }
             onOpenQr={() => setQrOpen(true)}
-            onNavigate={handleNavigate}
+            onNavigate={handleNavigateFromDashboard}
           />
         )}
 
-        {activeTab === "machines" && (
+        {activeRoute === "clusters" && (
           <MachinesTab
             machines={factory?.machines || []}
-            printOptionsByCluster={factory?.printOptionsByCluster}
+            clusterOverview={factory?.stats.clusterOverview}
             initialFilterStatus={initialMachineFilterStatus}
-            selectedMachine={selectedMachine}
-            canFix={factory?.permissions.canTech}
-            canManage={factory?.permissions.canManage}
-            currentUserMaNv={user.maNv}
             onSelectMachine={setSelectedMachine}
             onOpenQr={() => setQrOpen(true)}
-            onRefresh={() => syncFactory(true)}
           />
         )}
 
-        {activeTab === "handover" && (
+        {isHandoverFamily && (
           <HandoverTab
             subTab={handoverSubTab}
-            onChangeSubTab={setHandoverSubTab}
+            standaloneMode={true}
+            onChangeSubTab={(s) =>
+              setActiveRoute(
+                s === "reprint" ? "reprint" : s === "slice" ? "slicing" : "handover"
+              )
+            }
             bgItems={factory?.handoverItems || []}
             reprintItems={factory?.reprintRequests || []}
             completedFiles={factory?.completedFiles || []}
@@ -320,7 +418,7 @@ export default function HomePage() {
           />
         )}
 
-        {activeTab === "search" && (
+        {activeRoute === "search" && (
           <SearchTab
             projectFiles={factory?.projectFiles || []}
             projectNames={factory?.projectNames || []}
@@ -328,18 +426,58 @@ export default function HomePage() {
             canSlice={Boolean(factory?.permissions.canSlice)}
             onTriggerReprint={(prefill) => {
               setPrefillReprint(prefill);
-              setHandoverSubTab("reprint");
-              setActiveTab("handover");
+              setActiveRoute("reprint");
             }}
             onAfterMutate={() => syncFactory(true)}
           />
         )}
 
-        {activeTab === "admin" && (
+        {activeRoute === "projects" && (
+          <ProjectsManagerView
+            projectFiles={factory?.projectFiles || []}
+            projectNames={factory?.projectNames || []}
+            canEdit={Boolean(factory?.permissions.canSlice)}
+            canManage={Boolean(factory?.permissions.canManage)}
+            onTriggerReprint={(prefill) => {
+              setPrefillReprint(prefill);
+              setActiveRoute("reprint");
+            }}
+            onAfterMutate={() => syncFactory(true)}
+          />
+        )}
+
+        {(activeRoute === "map" ||
+          activeRoute === "running" ||
+          activeRoute === "qr_list") && (
+          <FloorMapView
+            mode={
+              activeRoute === "running"
+                ? "running"
+                : activeRoute === "qr_list"
+                ? "qr_list"
+                : "map"
+            }
+            machines={factory?.machines || []}
+            onSelectMachine={setSelectedMachine}
+          />
+        )}
+
+        {isAdminFamily && (
           <AdminTab
             user={user}
             subTab={adminSubTab}
-            onChangeSubTab={setAdminSubTab}
+            standalone={true}
+            onChangeSubTab={(s) => {
+              if (s === "errors") setActiveRoute("errors");
+              else if (s === "stock") setActiveRoute("stock");
+              else if (s === "inventory_tx" || s === "inventory")
+                setActiveRoute("inventory_tx");
+              else if (s === "allocations") setActiveRoute("allocations");
+              else if (s === "unallocated") setActiveRoute("unallocated");
+              else if (s === "accounts") setActiveRoute("accounts");
+              else if (s === "audit") setActiveRoute("audit");
+              else if (s === "settings") setActiveRoute("settings");
+            }}
             errorItems={factory?.errorItems || []}
             canFix={Boolean(factory?.permissions.canTech)}
             materials={factory?.materials || []}
@@ -351,53 +489,68 @@ export default function HomePage() {
             canManage={Boolean(factory?.permissions.canManage)}
             roles={factory?.roles || []}
             allocations={factory?.allocations || []}
-            onLoggedOut={() => {
-              setUser(null);
-              setFactory(null);
-              try {
-                localStorage.removeItem(CACHE_KEY);
-              } catch {}
-            }}
+            projectFiles={factory?.projectFiles || []}
+            onLoggedOut={handleLogout}
             onAfterMutate={() => syncFactory(true)}
           />
         )}
       </main>
 
-      {/* Bottom 5-Tab Bar */}
+      {/* Exact AppSheet 5-Tab Primary Bottom Bar */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto grid max-w-2xl grid-cols-5 px-2 py-1.5">
+        <div className="mx-auto grid max-w-2xl grid-cols-5 px-1 py-1.5">
           {[
-            { key: "dashboard" as MainTab, label: "Tổng quan", icon: LayoutDashboard, badge: 0 },
-            { key: "machines" as MainTab, label: "Máy in", icon: Cpu, badge: 0 },
             {
-              key: "handover" as MainTab,
-              label: "Bàn giao",
-              icon: ArrowLeftRight,
-              badge: handoverAlertCount,
+              key: "dashboard" as AppViewRoute,
+              label: "Dashboard",
+              icon: LayoutDashboard,
+              badge: 0,
             },
-            { key: "search" as MainTab, label: "Tra cứu", icon: Search, badge: 0 },
-            { key: "admin" as MainTab, label: "Quản trị", icon: Settings, badge: adminAlertCount },
+            {
+              key: "clusters" as AppViewRoute,
+              label: "Chọn Cụm",
+              icon: Cpu,
+              badge: 0,
+            },
+            {
+              key: "handover" as AppViewRoute,
+              label: "Bàn giao",
+              icon: CheckSquare,
+              badge: handoverCount,
+            },
+            {
+              key: "errors" as AppViewRoute,
+              label: "Máy lỗi",
+              icon: AlertTriangle,
+              badge: openErrorsCount,
+            },
+            {
+              key: "search" as AppViewRoute,
+              label: "Tra cứu",
+              icon: Search,
+              badge: 0,
+            },
           ].map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.key;
+            const active = activeRoute === item.key;
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => {
-                  if (item.key === "machines") {
+                  if (item.key === "clusters") {
                     setInitialMachineFilterStatus("");
                   }
-                  setActiveTab(item.key);
+                  setActiveRoute(item.key);
                 }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
                   active ? "text-blue-600" : "text-slate-500"
                 }`}
               >
                 <Icon className="h-5 w-5" />
                 <span>{item.label}</span>
                 {item.badge > 0 && (
-                  <span className="absolute right-3 top-0.5 rounded-full bg-red-600 px-1.5 text-[10px] font-extrabold text-white">
+                  <span className="absolute right-2.5 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
                     {item.badge}
                   </span>
                 )}
@@ -407,6 +560,40 @@ export default function HomePage() {
         </div>
       </nav>
 
+      {/* AppSheet Drawer Menu (☰) */}
+      <AppDrawerMenu
+        open={drawerOpen}
+        activeRoute={activeRoute}
+        user={user}
+        counts={{
+          handover: handoverCount,
+          slicing: slicingCount,
+          errors: openErrorsCount,
+          reprint: factory?.stats.reprintCount || 0,
+          lowStock: factory?.stats.lowStockCount || 0,
+          pendingAccounts: pendingAccountsCount,
+          unallocated: unallocatedCount,
+          printing: factory?.stats.machineCounts.printing || 0,
+        }}
+        onClose={() => setDrawerOpen(false)}
+        onSelectRoute={(r) => {
+          if (r === "clusters") setInitialMachineFilterStatus("");
+          setActiveRoute(r);
+        }}
+        onLogout={() => void handleLogout()}
+      />
+
+      {/* Global Machine Action Drawer (opens over any screen) */}
+      <MachineActionDrawer
+        selectedMachine={selectedMachine}
+        printOptionsByCluster={factory?.printOptionsByCluster}
+        canFix={factory?.permissions.canTech}
+        canManage={factory?.permissions.canManage}
+        currentUserMaNv={user.maNv}
+        onClose={() => setSelectedMachine(null)}
+        onRefresh={() => syncFactory(true)}
+      />
+
       {/* QR Scanner Modal */}
       <QrScannerModal
         open={qrOpen}
@@ -415,7 +602,6 @@ export default function HomePage() {
         onMachineFound={(machine) => {
           setQrOpen(false);
           setSelectedMachine(machine);
-          setActiveTab("machines");
         }}
       />
     </div>

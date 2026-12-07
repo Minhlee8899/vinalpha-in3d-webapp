@@ -193,3 +193,56 @@ export async function PATCH(req: NextRequest) {
     );
   }
 }
+
+export async function DELETE(req: NextRequest) {
+  const user = getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+  if (!isSlicerRole(user.vaiTro)) {
+    return NextResponse.json(
+      { error: "Chỉ Kỹ sư slicing / TBP / Trưởng ca được xóa file Dự án" },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const body = (await req.json()) as { rowNum?: number };
+    const rowNum = Number(body.rowNum || 0);
+    if (!rowNum) {
+      return NextResponse.json({ error: "Thiếu rowNum" }, { status: 400 });
+    }
+
+    const existingRows = parseProjectRows(await getTabRows("Dự án", true));
+    const target = existingRows.find((p) => p.rowNum === rowNum);
+    if (!target) {
+      return NextResponse.json({ error: "Không tìm thấy dòng Dự án" }, { status: 404 });
+    }
+
+    await batchUpdateCells(
+      [
+        {
+          range: `'Dự án'!C${rowNum}:D${rowNum}`,
+          values: [[`DEL_${target.tenFile}`, "Đã xóa"]],
+        },
+      ],
+      ["Dự án"]
+    );
+
+    const vn = getVnNowParts();
+    await appendAuditLog({
+      nghiepVu: "Xóa File Dự án",
+      khuVuc: target.cumChiTiet,
+      doiTuong: target.tenFile,
+      duAn: target.duAn,
+      trangThaiMoi: "Đã xóa",
+      nguoiThucHien: user.tenNv,
+      ghiChu: `Xóa lúc ${vn.dateTimeStr}`,
+    });
+
+    return NextResponse.json({ ok: true, message: `Đã xóa file ${target.tenFile}` });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Lỗi xóa file dự án" },
+      { status: 500 }
+    );
+  }
+}

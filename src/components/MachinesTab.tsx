@@ -13,8 +13,16 @@ import {
   History,
   ChevronDown,
   ChevronUp,
+  ArrowLeft,
+  ChevronRight,
+  Layers,
 } from "lucide-react";
-import type { ClusterTab, MachineInfo, PrintOptionsTree } from "@/lib/factory";
+import type {
+  ClusterOverviewRow,
+  ClusterTab,
+  MachineInfo,
+  PrintOptionsTree,
+} from "@/lib/factory";
 import { PhotoCaptureInput, PhotoStrip, type PhotoStage } from "./ImageWidgets";
 
 const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
@@ -52,26 +60,16 @@ const ERROR_PRESETS: Record<string, string[]> = {
 
 export function MachinesTab({
   machines,
-  printOptionsByCluster,
+  clusterOverview,
   initialFilterStatus,
-  selectedMachine,
-  canFix,
-  canManage,
-  currentUserMaNv,
   onSelectMachine,
   onOpenQr,
-  onRefresh,
 }: {
   machines: MachineInfo[];
-  printOptionsByCluster?: Record<ClusterTab, PrintOptionsTree>;
+  clusterOverview?: ClusterOverviewRow[];
   initialFilterStatus?: string;
-  selectedMachine: MachineInfo | null;
-  canFix?: boolean;
-  canManage?: boolean;
-  currentUserMaNv?: string;
   onSelectMachine: (m: MachineInfo | null) => void;
   onOpenQr: () => void;
-  onRefresh: () => Promise<void>;
 }) {
   const [cumFilter, setCumFilter] = useState<"Tất cả" | ClusterTab>("Tất cả");
   const [statusFilter, setStatusFilter] = useState<string>(initialFilterStatus || "Tất cả");
@@ -79,8 +77,286 @@ export function MachinesTab({
 
   useEffect(() => {
     setStatusFilter(initialFilterStatus || "Tất cả");
+    if (initialFilterStatus) {
+      setCumFilter("Tất cả");
+    }
   }, [initialFilterStatus]);
 
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return machines.filter((m) => {
+      if (cumFilter !== "Tất cả" && m.cum !== cumFilter) return false;
+      if (statusFilter !== "Tất cả") {
+        if (statusFilter === "Lỗi" && m.status !== "Lỗi" && m.status !== "Đang sửa") {
+          return false;
+        } else if (statusFilter !== "Lỗi" && m.status !== statusFilter) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = `${m.tenMay} ${m.qrCode} ${m.activeRuns
+          .map((r) => `${r.duAn} ${r.cumChiTiet} ${r.tenFile}`)
+          .join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [machines, cumFilter, statusFilter, query]);
+
+  const statusBadgeClass = (s: MachineInfo["status"]) => {
+    switch (s) {
+      case "Đang in":
+        return "bg-blue-100 text-blue-700 border-blue-200";
+      case "Rảnh":
+        return "bg-emerald-100 text-emerald-700 border-emerald-200";
+      case "Bảo trì":
+        return "bg-amber-100 text-amber-800 border-amber-200";
+      case "Đang sửa":
+      case "Lỗi":
+        return "bg-red-100 text-red-700 border-red-200";
+    }
+  };
+
+  const clusterCards = useMemo(() => {
+    if (clusterOverview && clusterOverview.length > 0) return clusterOverview;
+    return (["Cụm A", "Cụm B", "Cụm C", "Cụm D", "IEMAI"] as ClusterTab[]).map(
+      (cum) => {
+        const cm = machines.filter((m) => m.cum === cum);
+        const totalRuns = cm.reduce((s, m) => s + m.totalRuns, 0);
+        const errorRuns = cm.reduce((s, m) => s + m.errorRuns, 0);
+        return {
+          cum,
+          total: cm.length,
+          printing: cm.filter((m) => m.status === "Đang in").length,
+          idle: cm.filter((m) => m.status === "Rảnh").length,
+          error: cm.filter((m) => m.status === "Lỗi" || m.status === "Đang sửa")
+            .length,
+          maintenance: cm.filter((m) => m.status === "Bảo trì").length,
+          totalRuns,
+          errorRuns,
+          pctLoi: totalRuns > 0 ? Math.round((100 * errorRuns) / totalRuns) : 0,
+          topErrorMachine: "—",
+        };
+      }
+    );
+  }, [clusterOverview, machines]);
+
+  const showClusterDeck =
+    cumFilter === "Tất cả" && statusFilter === "Tất cả" && !query.trim();
+
+  return (
+    <div className="space-y-3 p-3 pb-24">
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Tìm máy (A01, D12...), dự án, file..."
+            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+        <button
+          onClick={onOpenQr}
+          className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm"
+        >
+          <QrCode className="h-4 w-4 text-sky-400" />
+          Quét QR
+        </button>
+      </div>
+
+      {showClusterDeck ? (
+        /* AppSheet Chọn Cụm Deck View */
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+              Chọn Cụm Máy ({machines.length} máy)
+            </span>
+          </div>
+          <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            {clusterCards.map((c) => (
+              <button
+                key={c.cum}
+                type="button"
+                onClick={() => setCumFilter(c.cum)}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left active:bg-slate-50"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 text-blue-600" />
+                    <span className="text-base font-extrabold text-slate-900">
+                      {c.cum}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                      {c.total} máy
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    <b className="text-blue-700">{c.printing} đang in</b> •{" "}
+                    <b className="text-emerald-700">{c.idle} rảnh</b> •{" "}
+                    <b className="text-red-600">{c.error} lỗi</b>
+                    {c.maintenance > 0 ? ` • ${c.maintenance} BT` : ""}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-700">
+                    Lỗi {c.pctLoi}%
+                  </span>
+                  <ChevronRight className="h-5 w-5 text-slate-400" />
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setCumFilter("Tất cả");
+                setStatusFilter("Tất cả");
+                setQuery("");
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-700"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Chọn Cụm
+            </button>
+            <span className="text-xs font-semibold text-slate-500">
+              {filtered.length} máy
+            </span>
+          </div>
+
+          {/* Bộ lọc Cụm */}
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {CLUSTER_FILTER.map((c) => (
+              <button
+                key={c}
+                onClick={() => setCumFilter(c)}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
+                  cumFilter === c
+                    ? "bg-slate-900 text-white"
+                    : "border border-slate-200 bg-white text-slate-700"
+                }`}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+
+          {/* Bộ lọc Trạng thái */}
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {["Tất cả", "Đang in", "Rảnh", "Lỗi", "Bảo trì"].map((st) => (
+              <button
+                key={st}
+                onClick={() => setStatusFilter(st)}
+                className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                  statusFilter === st
+                    ? "bg-blue-600 text-white"
+                    : "border border-slate-200 bg-white text-slate-600"
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+
+          {/* Grid máy */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {filtered.map((m) => (
+              <button
+                key={m.id}
+                onClick={() => onSelectMachine(m)}
+                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm active:scale-[0.98]"
+              >
+                <div className="flex items-start justify-between gap-1">
+                  <div>
+                    <div className="text-sm font-extrabold text-slate-900">{m.tenMay}</div>
+                    <div className="text-[11px] font-semibold text-slate-500">{m.cum}</div>
+                  </div>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(
+                      m.status
+                    )}`}
+                  >
+                    {m.status}
+                  </span>
+                </div>
+
+                {m.activeRuns.length > 0 ? (
+                  <div className="mt-2 rounded-lg bg-slate-50 p-1.5 text-[11px]">
+                    {m.activeRuns.map((r) => (
+                      <div key={r.id} className="truncate font-semibold text-slate-800">
+                        {r.tenFile}
+                      </div>
+                    ))}
+                    <div className="truncate text-[10px] text-slate-500">
+                      {m.activeRuns[0].duAn}
+                    </div>
+                  </div>
+                ) : m.openError ? (
+                  <div className="mt-2 flex items-center gap-2 rounded-lg bg-red-50 p-1.5 text-[11px] font-medium text-red-700">
+                    {(m.openError.anhLoi || m.openError.anhMau || m.openError.anhBienBan) && (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={m.openError.anhLoi || m.openError.anhMau || m.openError.anhBienBan}
+                        alt={m.openError.moTaLoi}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="h-9 w-9 shrink-0 rounded-md border border-red-200 object-cover"
+                      />
+                    )}
+                    <span className="line-clamp-2">{m.openError.moTaLoi}</span>
+                  </div>
+                ) : (
+                  <div className="mt-2 text-[11px] text-slate-400">
+                    Bấm để chọn file in
+                  </div>
+                )}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function MachineActionDrawer({
+  selectedMachine,
+  printOptionsByCluster,
+  canFix,
+  canManage,
+  currentUserMaNv,
+  onClose,
+  onRefresh,
+}: {
+  selectedMachine: MachineInfo | null;
+  printOptionsByCluster?: Record<ClusterTab, PrintOptionsTree>;
+  canFix?: boolean;
+  canManage?: boolean;
+  currentUserMaNv?: string;
+  onClose: () => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const onSelectMachine = (m: MachineInfo | null) => {
+    if (!m) onClose();
+  };
+  const statusBadgeClass = (s: MachineInfo["status"]) => {
+    switch (s) {
+      case "Đang in":
+        return "bg-blue-100 text-blue-700 border-blue-200";
+      case "Rảnh":
+        return "bg-emerald-100 text-emerald-700 border-emerald-200";
+      case "Bảo trì":
+        return "bg-amber-100 text-amber-800 border-amber-200";
+      case "Đang sửa":
+      case "Lỗi":
+        return "bg-red-100 text-red-700 border-red-200";
+    }
+  };
   // Print form state inside drawer
   const [mode, setMode] = useState<"main" | "finish" | "error" | "maint">("main");
   const [activeRunId, setActiveRunId] = useState("");
@@ -173,41 +449,6 @@ export function MachinesTab({
       }
     }
   }, [selectedMachine, printOptionsByCluster]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return machines.filter((m) => {
-      if (cumFilter !== "Tất cả" && m.cum !== cumFilter) return false;
-      if (statusFilter !== "Tất cả") {
-        if (statusFilter === "Lỗi" && m.status !== "Lỗi" && m.status !== "Đang sửa") {
-          return false;
-        } else if (statusFilter !== "Lỗi" && m.status !== statusFilter) {
-          return false;
-        }
-      }
-      if (q) {
-        const hay = `${m.tenMay} ${m.qrCode} ${m.activeRuns
-          .map((r) => `${r.duAn} ${r.cumChiTiet} ${r.tenFile}`)
-          .join(" ")}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [machines, cumFilter, statusFilter, query]);
-
-  const statusBadgeClass = (s: MachineInfo["status"]) => {
-    switch (s) {
-      case "Đang in":
-        return "bg-blue-100 text-blue-700 border-blue-200";
-      case "Rảnh":
-        return "bg-emerald-100 text-emerald-700 border-emerald-200";
-      case "Bảo trì":
-        return "bg-amber-100 text-amber-800 border-amber-200";
-      case "Đang sửa":
-      case "Lỗi":
-        return "bg-red-100 text-red-700 border-red-200";
-    }
-  };
 
   const handleStartPrint = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -408,126 +649,11 @@ export function MachinesTab({
     : [];
   const filesList = duAn && cumChiTiet ? optionsTree[duAn]?.[cumChiTiet] || [] : [];
   const presets = ERROR_PRESETS[nhomLoi] || ERROR_PRESETS.Khác;
+  if (!selectedMachine) return null;
 
   return (
-    <div className="space-y-3 p-3 pb-24">
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm máy (A01, D12...), dự án, file..."
-            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none"
-          />
-        </div>
-        <button
-          onClick={onOpenQr}
-          className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm"
-        >
-          <QrCode className="h-4 w-4 text-sky-400" />
-          Quét QR
-        </button>
-      </div>
-
-      {/* Bộ lọc Cụm */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {CLUSTER_FILTER.map((c) => (
-          <button
-            key={c}
-            onClick={() => setCumFilter(c)}
-            className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
-              cumFilter === c
-                ? "bg-slate-900 text-white"
-                : "border border-slate-200 bg-white text-slate-700"
-            }`}
-          >
-            {c}
-          </button>
-        ))}
-      </div>
-
-      {/* Bộ lọc Trạng thái */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {["Tất cả", "Đang in", "Rảnh", "Lỗi", "Bảo trì"].map((st) => (
-          <button
-            key={st}
-            onClick={() => setStatusFilter(st)}
-            className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
-              statusFilter === st
-                ? "bg-blue-600 text-white"
-                : "border border-slate-200 bg-white text-slate-600"
-            }`}
-          >
-            {st}
-          </button>
-        ))}
-        <span className="ml-auto self-center text-xs font-semibold text-slate-500">
-          {filtered.length} máy
-        </span>
-      </div>
-
-      {/* Grid máy */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {filtered.map((m) => (
-          <button
-            key={m.id}
-            onClick={() => onSelectMachine(m)}
-            className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm active:scale-[0.98]"
-          >
-            <div className="flex items-start justify-between gap-1">
-              <div>
-                <div className="text-sm font-extrabold text-slate-900">{m.tenMay}</div>
-                <div className="text-[11px] font-semibold text-slate-500">{m.cum}</div>
-              </div>
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(
-                  m.status
-                )}`}
-              >
-                {m.status}
-              </span>
-            </div>
-
-            {m.activeRuns.length > 0 ? (
-              <div className="mt-2 rounded-lg bg-slate-50 p-1.5 text-[11px]">
-                {m.activeRuns.map((r) => (
-                  <div key={r.id} className="truncate font-semibold text-slate-800">
-                    {r.tenFile}
-                  </div>
-                ))}
-                <div className="truncate text-[10px] text-slate-500">
-                  {m.activeRuns[0].duAn}
-                </div>
-              </div>
-            ) : m.openError ? (
-              <div className="mt-2 flex items-center gap-2 rounded-lg bg-red-50 p-1.5 text-[11px] font-medium text-red-700">
-                {(m.openError.anhLoi || m.openError.anhMau || m.openError.anhBienBan) && (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={m.openError.anhLoi || m.openError.anhMau || m.openError.anhBienBan}
-                    alt={m.openError.moTaLoi}
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    className="h-9 w-9 shrink-0 rounded-md object-cover border border-red-200"
-                  />
-                )}
-                <span className="line-clamp-2">{m.openError.moTaLoi}</span>
-              </div>
-            ) : (
-              <div className="mt-2 text-[11px] text-slate-400">
-                Bấm để chọn file in
-              </div>
-            )}
-          </button>
-        ))}
-      </div>
-
-      {/* Machine Action Drawer */}
-      {selectedMachine && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
-          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -1177,7 +1303,5 @@ export function MachinesTab({
             )}
           </div>
         </div>
-      )}
-    </div>
   );
 }

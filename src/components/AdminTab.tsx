@@ -20,15 +20,19 @@ import {
 } from "lucide-react";
 import type { AuthUser } from "./AuthGate";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
-import type { AllocationRow, MachineErrorRow } from "@/lib/factory";
+import type { AllocationRow, MachineErrorRow, ProjectRow } from "@/lib/factory";
 import { DeckThumb, PhotoCaptureInput, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
 export type AdminSubTab =
   | "errors"
   | "inventory"
+  | "stock"
+  | "inventory_tx"
   | "allocations"
+  | "unallocated"
   | "accounts"
-  | "audit";
+  | "audit"
+  | "settings";
 
 export interface MaterialItem {
   maVt: string;
@@ -87,6 +91,7 @@ interface AuditLogItem {
 interface AdminTabProps {
   user: AuthUser;
   subTab: AdminSubTab;
+  standalone?: boolean;
   onChangeSubTab: (sub: AdminSubTab) => void;
   errorItems: MachineErrorRow[];
   canFix: boolean;
@@ -99,6 +104,7 @@ interface AdminTabProps {
   canManage: boolean;
   roles: string[];
   allocations: AllocationRow[];
+  projectFiles?: ProjectRow[];
   onLoggedOut: () => void;
   onAfterMutate: () => Promise<void>;
 }
@@ -119,6 +125,7 @@ const INVENTORY_TYPES = [
 export function AdminTab({
   user,
   subTab,
+  standalone = false,
   onChangeSubTab,
   errorItems,
   canFix,
@@ -131,6 +138,7 @@ export function AdminTab({
   canManage,
   roles,
   allocations,
+  projectFiles = [],
   onLoggedOut,
   onAfterMutate,
 }: AdminTabProps) {
@@ -340,68 +348,91 @@ export function AdminTab({
   const displayedErrors = showAllErrors ? errorItems : openErrors;
   const pendingAccountsCount = accounts.filter((a) => a.trangThai === "Chờ duyệt").length;
 
+  const allocKeySet = new Set(
+    allocations.map((a) => `${a.duAn} | ${a.cumChiTiet}`)
+  );
+  const unallocatedList: Array<{ duAn: string; cumChiTiet: string; filesCount: number }> = [];
+  const seenUnalloc = new Set<string>();
+  for (const pf of projectFiles) {
+    if (!pf.duAn || !pf.cumChiTiet) continue;
+    const k = `${pf.duAn} | ${pf.cumChiTiet}`;
+    if (allocKeySet.has(k) || seenUnalloc.has(k)) continue;
+    seenUnalloc.add(k);
+    unallocatedList.push({
+      duAn: pf.duAn,
+      cumChiTiet: pf.cumChiTiet,
+      filesCount: projectFiles.filter(
+        (x) => x.duAn === pf.duAn && x.cumChiTiet === pf.cumChiTiet
+      ).length,
+    });
+  }
+
   return (
     <div className="space-y-3 p-3 pb-24">
-      {/* User Identity Card */}
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-        <div className="min-w-0">
-          <div className="text-[11px] font-semibold text-slate-500">
-            Đang đăng nhập cá nhân
-          </div>
-          <div className="truncate text-sm font-extrabold text-slate-900">
-            {user.tenNv} <span className="text-blue-700">({user.maNv})</span>
-          </div>
-          <div className="text-xs font-bold text-emerald-700">{user.vaiTro}</div>
-        </div>
-        <button
-          type="button"
-          onClick={() => void handleLogout()}
-          disabled={busyKey === "logout"}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 active:bg-red-100"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          Đăng xuất
-        </button>
-      </div>
-
-      {/* 5 Subtabs */}
-      <div className="grid grid-cols-5 gap-1 rounded-2xl bg-slate-200 p-1">
-        {[
-          { key: "errors" as AdminSubTab, label: "Máy lỗi", icon: Wrench, badge: openErrors.length },
-          { key: "inventory" as AdminSubTab, label: "Kho", icon: Package, badge: 0 },
-          { key: "allocations" as AdminSubTab, label: "Phân bổ", icon: Layers, badge: 0 },
-          {
-            key: "accounts" as AdminSubTab,
-            label: "Tài khoản",
-            icon: Users,
-            badge: pendingAccountsCount,
-          },
-          { key: "audit" as AdminSubTab, label: "Sổ cái", icon: ClipboardList, badge: 0 },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = subTab === item.key;
-          return (
+      {!standalone && (
+        <>
+          {/* User Identity Card */}
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-slate-500">
+                Đang đăng nhập cá nhân
+              </div>
+              <div className="truncate text-sm font-extrabold text-slate-900">
+                {user.tenNv} <span className="text-blue-700">({user.maNv})</span>
+              </div>
+              <div className="text-xs font-bold text-emerald-700">{user.vaiTro}</div>
+            </div>
             <button
-              key={item.key}
               type="button"
-              onClick={() => onChangeSubTab(item.key)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[10px] font-bold transition ${
-                active
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600"
-              }`}
+              onClick={() => void handleLogout()}
+              disabled={busyKey === "logout"}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 active:bg-red-100"
             >
-              <Icon className="h-4 w-4" />
-              <span>{item.label}</span>
-              {item.badge > 0 && (
-                <span className="absolute right-1 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
-                  {item.badge}
-                </span>
-              )}
+              <LogOut className="h-3.5 w-3.5" />
+              Đăng xuất
             </button>
-          );
-        })}
-      </div>
+          </div>
+
+          {/* 5 Subtabs */}
+          <div className="grid grid-cols-5 gap-1 rounded-2xl bg-slate-200 p-1">
+            {[
+              { key: "errors" as AdminSubTab, label: "Máy lỗi", icon: Wrench, badge: openErrors.length },
+              { key: "inventory" as AdminSubTab, label: "Kho", icon: Package, badge: 0 },
+              { key: "allocations" as AdminSubTab, label: "Phân bổ", icon: Layers, badge: 0 },
+              {
+                key: "accounts" as AdminSubTab,
+                label: "Tài khoản",
+                icon: Users,
+                badge: pendingAccountsCount,
+              },
+              { key: "audit" as AdminSubTab, label: "Sổ cái", icon: ClipboardList, badge: 0 },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = subTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onChangeSubTab(item.key)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[10px] font-bold transition ${
+                    active
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{item.label}</span>
+                  {item.badge > 0 && (
+                    <span className="absolute right-1 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {banner && (
         <div
@@ -532,9 +563,10 @@ export function AdminTab({
         </div>
       )}
 
-      {/* SUBTAB 2: INVENTORY */}
-      {subTab === "inventory" && (
+      {/* SUBTAB 2: INVENTORY / STOCK / INVENTORY_TX */}
+      {(subTab === "inventory" || subTab === "stock" || subTab === "inventory_tx") && (
         <div className="space-y-4">
+          {(subTab === "inventory" || subTab === "inventory_tx") && (
           <form
             onSubmit={handleInventorySubmit}
             className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-3"
@@ -619,7 +651,9 @@ export function AdminTab({
               {busyKey === "inv-submit" ? "Đang ghi vào Sheet..." : "Lưu phiếu biến động kho"}
             </button>
           </form>
+          )}
 
+          {(subTab === "inventory" || subTab === "stock") && (
           <div className="space-y-2">
             <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
               Tồn kho hiện tại ({materials.length} mã)
@@ -656,8 +690,9 @@ export function AdminTab({
               </div>
             ))}
           </div>
+          )}
 
-          {transactions.length > 0 && (
+          {(subTab === "inventory" || subTab === "inventory_tx") && transactions.length > 0 && (
             <div className="space-y-2">
               <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
                 Biến động gần đây
@@ -835,6 +870,113 @@ export function AdminTab({
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 3B: UNALLOCATED (Cụm chờ gán máy) */}
+      {subTab === "unallocated" && (
+        <div className="space-y-2.5">
+          {unallocatedList.length === 0 ? (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center text-xs font-bold text-emerald-800">
+              Tất cả cụm tượng hiện tại đều đã được gán máy trong Phân bổ Cụm máy.
+            </div>
+          ) : (
+            unallocatedList.map((u) => {
+              const key = `${u.duAn} | ${u.cumChiTiet}`;
+              const currentClusters = allocDrafts[key] || [...CLUSTER_TABS];
+              return (
+                <div
+                  key={key}
+                  className="rounded-2xl border border-amber-200 bg-white p-3.5 shadow-sm space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold text-blue-700">
+                        {u.duAn}
+                      </div>
+                      <div className="text-sm font-bold text-slate-900">
+                        {u.cumChiTiet}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                      {u.filesCount} file
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CLUSTER_TABS.map((c) => {
+                      const on = currentClusters.includes(c);
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          disabled={!canManage}
+                          onClick={() =>
+                            setAllocDrafts((prev) => ({
+                              ...prev,
+                              [key]: on
+                                ? currentClusters.filter((x) => x !== c)
+                                : [...currentClusters, c],
+                            }))
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                            on
+                              ? "border-emerald-600 bg-emerald-600 text-white"
+                              : "border-slate-200 bg-slate-50 text-slate-500"
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={busyKey === `unalloc-${key}`}
+                      onClick={() =>
+                        void handleSaveAllocation(
+                          u.duAn,
+                          u.cumChiTiet,
+                          currentClusters,
+                          `unalloc-${key}`
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Gán Cụm máy in
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* SUBTAB 6: SETTINGS */}
+      {subTab === "settings" && (
+        <div className="space-y-3">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2">
+            <div className="text-xs font-bold uppercase tracking-wide text-slate-400">
+              Tài khoản đang sử dụng
+            </div>
+            <div className="text-base font-extrabold text-slate-900">
+              {user.tenNv} ({user.maNv})
+            </div>
+            <div className="text-sm font-bold text-blue-700">{user.vaiTro}</div>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                disabled={busyKey === "logout"}
+                className="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700"
+              >
+                <LogOut className="h-4 w-4" />
+                Đăng xuất khỏi thiết bị này
+              </button>
+            </div>
           </div>
         </div>
       )}

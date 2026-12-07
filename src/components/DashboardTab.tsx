@@ -79,12 +79,17 @@ export interface DashboardStats {
 
 export function DashboardTab({
   stats,
+  sectionMode = "all",
   onOpenQr,
   onNavigate,
 }: {
   stats: DashboardStats | null;
+  sectionMode?: "all" | "projects" | "errors";
   onOpenQr: () => void;
-  onNavigate: (tab: "machines" | "handover" | "search" | "admin", sub?: string) => void;
+  onNavigate: (
+    tab: "machines" | "handover" | "search" | "admin",
+    sub?: string
+  ) => void;
 }) {
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
 
@@ -101,6 +106,8 @@ export function DashboardTab({
 
   return (
     <div className="space-y-4 p-3 pb-24">
+      {sectionMode === "all" && (
+        <>
       {/* Nút Quét QR 1 chạm */}
       <button
         onClick={onOpenQr}
@@ -195,8 +202,11 @@ export function DashboardTab({
           <div className="text-[11px] font-bold text-slate-700">In bù Sau BG</div>
         </button>
       </div>
+        </>
+      )}
 
-      {/* 2. Thẻ tiến độ từng Dự án (3 thanh + Chi tiết Cụm dự án) */}
+      {(sectionMode === "all" || sectionMode === "projects") && (
+      /* 2. Thẻ tiến độ từng Dự án (3 thanh + Chi tiết Cụm dự án) */
       <section className="space-y-3">
         <h2 className="px-0.5 text-sm font-extrabold text-slate-900">
           2. Tiến độ &amp; Nhựa theo Dự án
@@ -371,8 +381,10 @@ export function DashboardTab({
           );
         })}
       </section>
+      )}
 
-      {/* 3. Tổng xưởng */}
+      {sectionMode === "all" && (
+      /* 3. Tổng xưởng */
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
         <h2 className="mb-2 text-sm font-extrabold text-slate-900">
           3. Tổng khối lượng &amp; Trạng thái xưởng
@@ -410,7 +422,10 @@ export function DashboardTab({
           </button>
         </div>
       </section>
+      )}
 
+      {(sectionMode === "all" || sectionMode === "errors") && (
+        <>
       {/* 4. Tổng quan 5 Cụm máy (AppSheet Tổng quan Cụm parity) */}
       {stats.clusterOverview && stats.clusterOverview.length > 0 && (
         <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
@@ -480,6 +495,8 @@ export function DashboardTab({
             ))}
           </div>
         </section>
+      )}
+        </>
       )}
     </div>
   );

@@ -1,0 +1,850 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Copy,
+  Edit3,
+  FolderKanban,
+  Layers,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { ProjectRow } from "@/lib/factory";
+import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
+
+interface ProjectsManagerViewProps {
+  projectFiles: ProjectRow[];
+  projectNames: string[];
+  canEdit: boolean;
+  canManage: boolean;
+  onTriggerReprint: (prefill: {
+    duAn: string;
+    cumChiTiet: string;
+    tenFile: string;
+  }) => void;
+  onAfterMutate: () => Promise<void>;
+}
+
+const EDITABLE_STATUSES = [
+  "Chờ in",
+  "Đang in",
+  "Chờ bàn giao",
+  "Hoàn thành",
+  "Chờ in lại (Bỏ)",
+  "Chờ cắt",
+  "Đã cắt",
+  "Đã in xong (chờ mảnh khác)",
+];
+
+function badgeClass(status: string) {
+  const s = status.trim();
+  if (s === "Hoàn thành") return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (s === "Đang in") return "bg-blue-50 text-blue-700 border-blue-200";
+  if (s === "Chờ bàn giao") return "bg-orange-50 text-orange-700 border-orange-200";
+  if (s === "Chờ in lại (Bỏ)") return "bg-red-50 text-red-700 border-red-200";
+  if (s === "Chờ cắt" || s === "Đã cắt")
+    return "bg-purple-50 text-purple-700 border-purple-200";
+  return "bg-sky-50 text-sky-700 border-sky-200";
+}
+
+export function ProjectsManagerView({
+  projectFiles,
+  projectNames,
+  canEdit,
+  canManage,
+  onTriggerReprint,
+  onAfterMutate,
+}: ProjectsManagerViewProps) {
+  const [selectedProject, setSelectedProject] = useState<string | null>(null);
+  const [selectedCum, setSelectedCum] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+
+  // Floating + sheet & modals
+  const [showFabMenu, setShowFabMenu] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showCloneModal, setShowCloneModal] = useState(false);
+  const [editTarget, setEditTarget] = useState<ProjectRow | null>(null);
+
+  // Batch add state
+  const [addDuAn, setAddDuAn] = useState(projectNames[0] || "");
+  const [addCum, setAddCum] = useState("");
+  const [addFilesText, setAddFilesText] = useState("");
+  const [addNgayGiao, setAddNgayGiao] = useState("");
+  const [addCopies, setAddCopies] = useState("1");
+  const [addGhiChu, setAddGhiChu] = useState("");
+
+  // Clone cluster state
+  const [cloneDuAn, setCloneDuAn] = useState(projectNames[0] || "");
+  const [cloneSourceCum, setCloneSourceCum] = useState("");
+  const [cloneTargetCum, setCloneTargetCum] = useState("");
+  const [cloneNgayGiao, setCloneNgayGiao] = useState("");
+  const [cloneGhiChu, setCloneGhiChu] = useState("");
+
+  // Edit single file state
+  const [editStatus, setEditStatus] = useState("Chờ in");
+  const [editNgayGiao, setEditNgayGiao] = useState("");
+  const [editGhiChu, setEditGhiChu] = useState("");
+
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Level 1: Dự án
+  const projectsList = useMemo(() => {
+    const names = Array.from(
+      new Set(projectFiles.map((p) => p.duAn).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+    return names.map((duAn) => {
+      const files = projectFiles.filter((p) => p.duAn === duAn);
+      const cums = new Set(files.map((f) => f.cumChiTiet).filter(Boolean));
+      const ht = files.filter((f) => f.trangThai === "Hoàn thành").length;
+      return {
+        duAn,
+        total: files.length,
+        cumCount: cums.size,
+        ht,
+        pct: files.length > 0 ? Math.round((ht * 100) / files.length) : 0,
+      };
+    });
+  }, [projectFiles]);
+
+  // Level 2: Cụm chi tiết trong Dự án
+  const cumsInProject = useMemo(() => {
+    if (!selectedProject) return [];
+    const files = projectFiles.filter((p) => p.duAn === selectedProject);
+    const names = Array.from(
+      new Set(files.map((f) => f.cumChiTiet || "(Chung)"))
+    ).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
+    return names.map((cum) => {
+      const cFiles = files.filter((f) => (f.cumChiTiet || "(Chung)") === cum);
+      const ht = cFiles.filter((f) => f.trangThai === "Hoàn thành").length;
+      const dl = cFiles.find((f) => f.ngayGiaoHang)?.ngayGiaoHang || "";
+      return {
+        cum,
+        total: cFiles.length,
+        ht,
+        pct: cFiles.length > 0 ? Math.round((ht * 100) / cFiles.length) : 0,
+        ngayGiaoHang: dl,
+      };
+    });
+  }, [projectFiles, selectedProject]);
+
+  // Available source clusters for Clone modal
+  const cloneSourceCums = useMemo(() => {
+    if (!cloneDuAn) return [];
+    return Array.from(
+      new Set(
+        projectFiles
+          .filter((p) => p.duAn === cloneDuAn && p.cumChiTiet)
+          .map((p) => p.cumChiTiet)
+      )
+    ).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
+  }, [projectFiles, cloneDuAn]);
+
+  // Level 3 or search results
+  const visibleFiles = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let list = projectFiles;
+    if (selectedProject) {
+      list = list.filter((p) => p.duAn === selectedProject);
+      if (selectedCum) {
+        list = list.filter((p) => (p.cumChiTiet || "(Chung)") === selectedCum);
+      }
+    }
+    if (q) {
+      list = list.filter((p) =>
+        `${p.duAn} ${p.cumChiTiet} ${p.tenFile} ${p.mayIn} ${p.trangThai}`
+          .toLowerCase()
+          .includes(q)
+      );
+    }
+    return list;
+  }, [projectFiles, selectedProject, selectedCum, query]);
+
+  async function handleBatchCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          duAn: addDuAn,
+          cumChiTiet: addCum,
+          filesText: addFilesText,
+          ngayGiaoHang: addNgayGiao,
+          soBanNhanBan: Number(addCopies || 1),
+          ghiChu: addGhiChu,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Không tạo được file");
+      setShowAddModal(false);
+      setAddFilesText("");
+      setAddGhiChu("");
+      setMsg({ type: "ok", text: json.message || "Đã thêm vào Dự án" });
+      await onAfterMutate();
+    } catch (err) {
+      setMsg({ type: "err", text: err instanceof Error ? err.message : "Lỗi" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCloneCluster(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/projects/clone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          duAn: cloneDuAn,
+          sourceCum: cloneSourceCum,
+          targetCum: cloneTargetCum,
+          ngayGiaoHang: cloneNgayGiao,
+          ghiChu: cloneGhiChu,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Không nhân bản được");
+      setShowCloneModal(false);
+      setCloneTargetCum("");
+      setCloneGhiChu("");
+      setMsg({ type: "ok", text: json.message || "Đã nhân bản cụm tượng" });
+      await onAfterMutate();
+    } catch (err) {
+      setMsg({ type: "err", text: err instanceof Error ? err.message : "Lỗi" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editTarget) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rowNum: editTarget.rowNum,
+          trangThai: editStatus,
+          ngayGiaoHang: editNgayGiao,
+          ghiChu: editGhiChu,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Không sửa được");
+      setEditTarget(null);
+      setMsg({ type: "ok", text: `Đã cập nhật ${editTarget.tenFile}` });
+      await onAfterMutate();
+    } catch (err) {
+      setMsg({ type: "err", text: err instanceof Error ? err.message : "Lỗi" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteFile(item: ProjectRow) {
+    if (!window.confirm(`Xóa file "${item.tenFile}" khỏi ${item.duAn} / ${item.cumChiTiet}?`)) {
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rowNum: item.rowNum }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Không xóa được");
+      setMsg({ type: "ok", text: json.message || "Đã xóa file" });
+      await onAfterMutate();
+    } catch (err) {
+      setMsg({ type: "err", text: err instanceof Error ? err.message : "Lỗi" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const showFiles = Boolean(query.trim() || (selectedProject && selectedCum));
+
+  return (
+    <div className="space-y-3 p-3 pb-28">
+      {/* Header + Search */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            {selectedProject ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedCum) setSelectedCum(null);
+                  else setSelectedProject(null);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-700"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                {selectedCum ? `Quay lại ${selectedProject}` : "Tất cả Dự án"}
+              </button>
+            ) : (
+              <div className="text-sm font-extrabold text-slate-900">
+                Quản lý Dự án ({projectsList.length} dự án • {projectFiles.length} file)
+              </div>
+            )}
+            <div className="truncate text-[11px] text-slate-500">
+              {selectedProject
+                ? selectedCum
+                  ? `${selectedProject} → ${selectedCum}`
+                  : `${selectedProject} • Chọn Cụm tượng`
+                : "Chọn Dự án → Cụm tượng hoặc bấm + để tạo Dự án / Nhân bản"}
+            </div>
+          </div>
+        </div>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Tìm file, cụm tượng, dự án..."
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
+          />
+        </div>
+      </div>
+
+      {msg && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+            msg.type === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-red-200 bg-red-50 text-red-700"
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+
+      {/* Level 1: Projects */}
+      {!selectedProject && !query.trim() && (
+        <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          {projectsList.map((p) => (
+            <button
+              key={p.duAn}
+              type="button"
+              onClick={() => {
+                setSelectedProject(p.duAn);
+                setSelectedCum(null);
+              }}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2">
+                  <FolderKanban className="h-4 w-4 shrink-0 text-blue-600" />
+                  <span className="truncate text-sm font-extrabold text-slate-900">
+                    {p.duAn}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-500">
+                  {p.total} file • {p.cumCount} cụm • HT: {p.ht} ({p.pct}%)
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Level 2: Cụm chi tiết inside Dự án */}
+      {selectedProject && !selectedCum && !query.trim() && (
+        <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          {cumsInProject.map((c) => (
+            <button
+              key={c.cum}
+              type="button"
+              onClick={() => setSelectedCum(c.cum)}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-4 w-4 shrink-0 text-indigo-600" />
+                  <span className="truncate text-sm font-extrabold text-slate-900">
+                    {c.cum}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-500">
+                  HT {c.ht}/{c.total} ({c.pct}%)
+                  {c.ngayGiaoHang ? ` • Giao: ${c.ngayGiaoHang}` : ""}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-extrabold text-slate-700">
+                  {c.total}
+                </span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Level 3: File list */}
+      {showFiles && (
+        <div className="space-y-2">
+          <div className="px-1 text-xs text-slate-500">
+            Hiển thị <b className="text-slate-900">{Math.min(120, visibleFiles.length)}</b> /{" "}
+            <b className="text-slate-900">{visibleFiles.length}</b> file
+          </div>
+          {visibleFiles.slice(0, 120).map((item) => {
+            const filePhotos: PhotoItem[] =
+              item.photos && item.photos.length > 0
+                ? item.photos
+                : [
+                    { url: item.anhMau || "", label: "Ảnh mẫu", stage: "done" },
+                    { url: item.anhBienBan || "", label: "Biên bản", stage: "done" },
+                    { url: item.anhFileCat || "", label: "Ảnh cắt", stage: "cut" },
+                  ];
+            const validCount = filePhotos.filter((p) => p.url).length;
+            const isCompleted = item.trangThai === "Hoàn thành";
+            return (
+              <div
+                key={`${item.rowNum}-${item.tenFile}`}
+                className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-bold text-blue-700">
+                        {item.duAn} • {item.cumChiTiet}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeClass(
+                          item.trangThai
+                        )}`}
+                      >
+                        {item.trangThai}
+                      </span>
+                    </div>
+                    <div className="break-words text-sm font-extrabold text-slate-900">
+                      {item.tenFile}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Máy: {item.mayIn || "—"} • Giao: {item.ngayGiaoHang || "—"}
+                    </div>
+                  </div>
+                  {validCount > 0 && <DeckThumb items={filePhotos} />}
+                </div>
+                {item.ghiChu && (
+                  <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">
+                    {item.ghiChu}
+                  </div>
+                )}
+                {validCount > 1 && <PhotoStrip size="sm" items={filePhotos} />}
+
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  {isCompleted && canManage && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onTriggerReprint({
+                          duAn: item.duAn,
+                          cumChiTiet: item.cumChiTiet,
+                          tenFile: item.tenFile,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-800"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      In bù
+                    </button>
+                  )}
+                  {canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditTarget(item);
+                          setEditStatus(item.trangThai);
+                          setEditNgayGiao(item.ngayGiaoHang);
+                          setEditGhiChu(item.ghiChu);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Sửa
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDeleteFile(item)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Xóa
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* AppSheet-style Floating + Button */}
+      {canEdit && (
+        <button
+          type="button"
+          onClick={() => setShowFabMenu(true)}
+          className="fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-xl active:scale-95"
+          title="Thêm Dự án / Nhân bản Cụm"
+        >
+          <Plus className="h-7 w-7" />
+        </button>
+      )}
+
+      {/* FAB Action Sheet */}
+      {showFabMenu && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center"
+          onClick={() => setShowFabMenu(false)}
+        >
+          <div
+            className="w-full max-w-md space-y-2 rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-sm font-extrabold text-slate-900">
+                Thao tác Dự án (như AppSheet)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowFabMenu(false)}
+                className="rounded-lg bg-slate-100 p-1.5 text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowFabMenu(false);
+                setAddDuAn(selectedProject || projectNames[0] || "");
+                setAddCum(selectedCum || "");
+                setShowAddModal(true);
+              }}
+              className="flex w-full items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-left"
+            >
+              <Plus className="h-5 w-5 text-blue-700" />
+              <div>
+                <div className="text-sm font-extrabold text-blue-900">
+                  Thêm Dự án mới / Nhập nhiều File
+                </div>
+                <div className="text-xs text-blue-700">
+                  Gõ tên Dự án mới hoặc chọn dự án cũ, dán nhiều tên file
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowFabMenu(false);
+                const da = selectedProject || projectNames[0] || "";
+                setCloneDuAn(da);
+                const firstCum =
+                  projectFiles.find((p) => p.duAn === da && p.cumChiTiet)?.cumChiTiet ||
+                  "";
+                setCloneSourceCum(selectedCum || firstCum);
+                setShowCloneModal(true);
+              }}
+              className="flex w-full items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-left"
+            >
+              <Copy className="h-5 w-5 text-indigo-700" />
+              <div>
+                <div className="text-sm font-extrabold text-indigo-900">
+                  Nhân bản Cụm tượng
+                </div>
+                <div className="text-xs text-indigo-700">
+                  Sao chép toàn bộ file gốc của 1 Cụm sang Cụm mới (Chờ in)
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Add Batch */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h3 className="text-base font-extrabold text-slate-900">
+                Thêm Dự án / Nhập nhiều File
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="rounded-xl bg-slate-100 p-2 text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleBatchCreate} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Tên Dự án (chọn hoặc gõ mới) *
+                </label>
+                <input
+                  list="pm-proj-names"
+                  required
+                  value={addDuAn}
+                  onChange={(e) => setAddDuAn(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900"
+                />
+                <datalist id="pm-proj-names">
+                  {projectNames.map((p) => (
+                    <option key={p} value={p} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Cụm chi tiết *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={addCum}
+                  onChange={(e) => setAddCum(e.target.value)}
+                  placeholder="VD: CG.QT.DN.12"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Danh sách File (nhập nhiều, mỗi dòng 1 file) *
+                </label>
+                <textarea
+                  rows={5}
+                  required
+                  value={addFilesText}
+                  onChange={(e) => setAddFilesText(e.target.value)}
+                  placeholder={"FILE_001\nFILE_002"}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={addNgayGiao}
+                  onChange={(e) => setAddNgayGiao(e.target.value)}
+                  placeholder="Ngày giao (VD: 20/12/2026)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                />
+                <input
+                  type="number"
+                  min="1"
+                  max="20"
+                  value={addCopies}
+                  onChange={(e) => setAddCopies(e.target.value)}
+                  placeholder="Số bản nhân bản"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900"
+                />
+              </div>
+              <input
+                type="text"
+                value={addGhiChu}
+                onChange={(e) => setAddGhiChu(e.target.value)}
+                placeholder="Ghi chú (tuỳ chọn)"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white"
+              >
+                {busy ? "Đang lưu..." : "Lưu lên Google Sheet"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Clone Cluster */}
+      {showCloneModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h3 className="text-base font-extrabold text-slate-900">
+                Nhân bản Cụm tượng (AppSheet DuAn_NhanBan)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowCloneModal(false)}
+                className="rounded-xl bg-slate-100 p-2 text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleCloneCluster} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Dự án *
+                </label>
+                <select
+                  value={cloneDuAn}
+                  onChange={(e) => {
+                    const da = e.target.value;
+                    setCloneDuAn(da);
+                    const first =
+                      projectFiles.find((p) => p.duAn === da && p.cumChiTiet)
+                        ?.cumChiTiet || "";
+                    setCloneSourceCum(first);
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
+                >
+                  {projectNames.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Cụm tượng nguồn *
+                </label>
+                <select
+                  value={cloneSourceCum}
+                  onChange={(e) => setCloneSourceCum(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
+                >
+                  {cloneSourceCums.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Tên Cụm tượng mới *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={cloneTargetCum}
+                  onChange={(e) => setCloneTargetCum(e.target.value)}
+                  placeholder="VD: Quả bóng Tấm 2 (Lần 6)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900"
+                />
+              </div>
+              <input
+                type="text"
+                value={cloneNgayGiao}
+                onChange={(e) => setCloneNgayGiao(e.target.value)}
+                placeholder="Ngày giao hàng mới (để trống giữ theo cụm cũ)"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+              />
+              <input
+                type="text"
+                value={cloneGhiChu}
+                onChange={(e) => setCloneGhiChu(e.target.value)}
+                placeholder="Ghi chú (tuỳ chọn)"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white"
+              >
+                {busy ? "Đang nhân bản..." : "Xác nhận Nhân bản Cụm"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Edit File */}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
+          <form
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl"
+          >
+            <h3 className="text-base font-extrabold text-slate-900">
+              Sửa File: {editTarget.tenFile}
+            </h3>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Trạng thái
+              </label>
+              <select
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
+              >
+                {EDITABLE_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Ngày giao hàng
+              </label>
+              <input
+                type="text"
+                value={editNgayGiao}
+                onChange={(e) => setEditNgayGiao(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Ghi chú
+              </label>
+              <input
+                type="text"
+                value={editGhiChu}
+                onChange={(e) => setEditGhiChu(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 rounded-xl bg-blue-600 py-2 text-sm font-bold text-white"
+              >
+                {busy ? "Đang lưu..." : "Lưu thay đổi"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

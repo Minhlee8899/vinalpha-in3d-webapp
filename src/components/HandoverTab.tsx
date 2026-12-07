@@ -72,6 +72,7 @@ export interface SliceItem {
 
 export function HandoverTab({
   subTab,
+  standaloneMode = false,
   onChangeSubTab,
   bgItems,
   reprintItems,
@@ -84,6 +85,7 @@ export function HandoverTab({
   onAfterMutate,
 }: {
   subTab: "bg" | "reprint" | "slice";
+  standaloneMode?: boolean;
   onChangeSubTab: (s: "bg" | "reprint" | "slice") => void;
   bgItems: HandoverItem[];
   reprintItems: ReprintItem[];
@@ -100,6 +102,8 @@ export function HandoverTab({
     duAn: string;
     cumChiTiet: string;
   } | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<Record<string, boolean>>({});
   const [rejectTarget, setRejectTarget] = useState<HandoverItem | null>(null);
   const [rejectPa, setRejectPa] = useState<"Bỏ" | "Cắt">("Bỏ");
   const [rejectCao, setRejectCao] = useState("");
@@ -213,6 +217,41 @@ export function HandoverTab({
       `${x.duAn} ${x.cumChiTiet} ${x.tenFile} ${x.fileBiLoiGoc}`.toLowerCase().includes(q)
     );
   }, [sliceItems, query]);
+
+  const selectedList = useMemo(
+    () => filteredBg.filter((x) => selectedKeys[`${x.tab}||${x.id}`]),
+    [filteredBg, selectedKeys]
+  );
+
+  const handleBatchAccept = async () => {
+    if (selectedList.length === 0) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/handover/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: selectedList.map((x) => ({ tab: x.tab, runId: x.id })),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) setMsg({ type: "err", text: json.error || "Lỗi duyệt hàng loạt" });
+      else {
+        setSelectMode(false);
+        setSelectedKeys({});
+        setMsg({
+          type: "ok",
+          text: json.message || `Đã duyệt ${selectedList.length} mẫu`,
+        });
+        await onAfterMutate();
+      }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleAcceptBg = async (item: HandoverItem) => {
     setBusy(true);
@@ -378,38 +417,40 @@ export function HandoverTab({
     .sort();
 
   return (
-    <div className="space-y-3 p-3 pb-24">
-      {/* Sub-tabs */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-200 p-1">
-        <button
-          onClick={() => onChangeSubTab("bg")}
-          className={`rounded-xl py-2 text-xs font-bold ${
-            subTab === "bg" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-          }`}
-        >
-          Chờ bàn giao ({bgItems.length})
-        </button>
-        <button
-          onClick={() => onChangeSubTab("reprint")}
-          className={`rounded-xl py-2 text-xs font-bold ${
-            subTab === "reprint"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-600"
-          }`}
-        >
-          In bù Sau BG ({reprintItems.length})
-        </button>
-        <button
-          onClick={() => onChangeSubTab("slice")}
-          className={`rounded-xl py-2 text-xs font-bold ${
-            subTab === "slice"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-600"
-          }`}
-        >
-          Cần cắt ({sliceItems.length})
-        </button>
-      </div>
+    <div className="space-y-3 p-3 pb-28">
+      {/* Sub-tabs (hidden when opened directly as standalone View from AppSheet nav/menu) */}
+      {!standaloneMode && (
+        <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-200 p-1">
+          <button
+            onClick={() => onChangeSubTab("bg")}
+            className={`rounded-xl py-2 text-xs font-bold ${
+              subTab === "bg" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+            }`}
+          >
+            Chờ bàn giao ({bgItems.length})
+          </button>
+          <button
+            onClick={() => onChangeSubTab("reprint")}
+            className={`rounded-xl py-2 text-xs font-bold ${
+              subTab === "reprint"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-600"
+            }`}
+          >
+            In bù Sau BG ({reprintItems.length})
+          </button>
+          <button
+            onClick={() => onChangeSubTab("slice")}
+            className={`rounded-xl py-2 text-xs font-bold ${
+              subTab === "slice"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-600"
+            }`}
+          >
+            Cần cắt ({sliceItems.length})
+          </button>
+        </div>
+      )}
 
       {subTab !== "reprint" && (
         <div className="relative">
@@ -515,7 +556,11 @@ export function HandoverTab({
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm">
                   <button
                     type="button"
-                    onClick={() => setSelectedBgGroup(null)}
+                    onClick={() => {
+                      setSelectedBgGroup(null);
+                      setSelectMode(false);
+                      setSelectedKeys({});
+                    }}
                     className="inline-flex min-w-0 items-center gap-1.5 text-xs font-extrabold text-blue-700"
                   >
                     <ArrowLeft className="h-4 w-4 shrink-0" />
@@ -527,9 +572,58 @@ export function HandoverTab({
                       </span>
                     </span>
                   </button>
-                  <span className="shrink-0 rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-extrabold text-orange-800">
-                    {filteredBg.length} mẫu
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectMode((v) => !v);
+                        setSelectedKeys({});
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                        selectMode
+                          ? "bg-slate-900 text-white"
+                          : "border border-blue-200 bg-blue-50 text-blue-700"
+                      }`}
+                    >
+                      {selectMode ? "Xong" : "Chọn nhiều mẫu"}
+                    </button>
+                    <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-extrabold text-orange-800">
+                      {filteredBg.length}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {selectMode && filteredBg.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allChecked = filteredBg.every(
+                        (x) => selectedKeys[`${x.tab}||${x.id}`]
+                      );
+                      if (allChecked) {
+                        setSelectedKeys({});
+                      } else {
+                        const next: Record<string, boolean> = {};
+                        for (const x of filteredBg) next[`${x.tab}||${x.id}`] = true;
+                        setSelectedKeys(next);
+                      }
+                    }}
+                    className="text-xs font-extrabold text-emerald-900"
+                  >
+                    {filteredBg.every((x) => selectedKeys[`${x.tab}||${x.id}`])
+                      ? "Bỏ chọn tất cả"
+                      : `Chọn tất cả (${filteredBg.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || selectedList.length === 0}
+                    onClick={() => void handleBatchAccept()}
+                    className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    Duyệt nhận ({selectedList.length})
+                  </button>
                 </div>
               )}
 
@@ -540,6 +634,8 @@ export function HandoverTab({
               ) : (
                 <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                   {filteredBg.map((item) => {
+                    const itemKey = `${item.tab}||${item.id}`;
+                    const isChecked = Boolean(selectedKeys[itemKey]);
                     const photos: PhotoItem[] = [
                       { url: item.anhMau || "", label: "Bàn giao", stage: "handover" },
                       {
@@ -552,6 +648,19 @@ export function HandoverTab({
                     return (
                       <div key={`${item.tab}-${item.id}`} className="p-3.5">
                         <div className="flex items-start gap-3">
+                          {selectMode && (
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) =>
+                                setSelectedKeys((prev) => ({
+                                  ...prev,
+                                  [itemKey]: e.target.checked,
+                                }))
+                              }
+                              className="mt-2 h-5 w-5 shrink-0 accent-emerald-600"
+                            />
+                          )}
                           {validCount > 0 && <DeckThumb items={photos} />}
 
                           <div className="min-w-0 flex-1 space-y-1">
@@ -575,24 +684,26 @@ export function HandoverTab({
 
                         {validCount > 1 && <PhotoStrip size="sm" items={photos} />}
 
-                        <div className="mt-3 flex gap-2">
-                          <button
-                            onClick={() => void handleAcceptBg(item)}
-                            disabled={busy}
-                            className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white active:bg-emerald-700 disabled:opacity-60"
-                          >
-                            <CheckCircle2 className="h-4 w-4" />
-                            Nhận (Hoàn thành)
-                          </button>
-                          <button
-                            onClick={() => setRejectTarget(item)}
-                            disabled={busy}
-                            className="flex items-center justify-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 disabled:opacity-60"
-                          >
-                            <XCircle className="h-4 w-4" />
-                            Trả về
-                          </button>
-                        </div>
+                        {!selectMode && (
+                          <div className="mt-3 flex gap-2">
+                            <button
+                              onClick={() => void handleAcceptBg(item)}
+                              disabled={busy}
+                              className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white active:bg-emerald-700 disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                              Nhận (Hoàn thành)
+                            </button>
+                            <button
+                              onClick={() => setRejectTarget(item)}
+                              disabled={busy}
+                              className="flex items-center justify-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 disabled:opacity-60"
+                            >
+                              <XCircle className="h-4 w-4" />
+                              Trả về
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
