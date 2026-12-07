@@ -52,6 +52,14 @@ export interface PrintRun {
   anhBienBan: string;
 }
 
+export type PhotoStage = "done" | "handover" | "error" | "cut" | "doc";
+
+export interface StagePhoto {
+  url: string;
+  label: string;
+  stage: PhotoStage;
+}
+
 export interface ProjectRow {
   rowNum: number;
   duAn: string;
@@ -74,6 +82,7 @@ export interface ProjectRow {
   ngayGiaoHang: string;
   anhMau?: string;
   anhBienBan?: string;
+  photos?: StagePhoto[];
 }
 
 export interface MachineErrorRow {
@@ -757,19 +766,68 @@ export async function buildFactoryBootstrap(
   const stats = computeDashboardStats(snapshot);
   const printOptionsByCluster = buildPrintOptionsByCluster(snapshot);
 
-  const latestRunImgByKey = new Map<
-    string,
-    { anhMau: string; anhBienBan: string }
-  >();
-  for (const r of snapshot.runs) {
+  const photosByFull = new Map<string, StagePhoto[]>();
+  const photosByFile = new Map<string, StagePhoto[]>();
+  const pushStagePhoto = (
+    map: Map<string, StagePhoto[]>,
+    key: string,
+    photo: StagePhoto
+  ) => {
+    if (!photo.url) return;
+    const arr = map.get(key) || [];
+    if (!arr.some((x) => x.url === photo.url)) {
+      arr.push(photo);
+      map.set(key, arr);
+    }
+  };
+
+  for (let i = snapshot.runs.length - 1; i >= 0; i--) {
+    const r = snapshot.runs[i];
     if (!r.duAn || !r.tenFile) continue;
     if (!r.anhMau && !r.anhBienBan) continue;
-    const key = `${r.duAn} | ${r.cumChiTiet} | ${r.tenFile}`;
-    const prev = latestRunImgByKey.get(key);
-    latestRunImgByKey.set(key, {
-      anhMau: r.anhMau || prev?.anhMau || "",
-      anhBienBan: r.anhBienBan || prev?.anhBienBan || "",
-    });
+
+    let stage: PhotoStage = "done";
+    let lblMau = "In xong";
+    let lblBb = "Biên bản";
+    if (r.trangThai === "Chờ bàn giao") {
+      stage = "handover";
+      lblMau = "Bàn giao";
+      lblBb = "Biên bản BG";
+    } else if (r.trangThai === "Lỗi" || r.trangThai === "Không đạt") {
+      stage = "error";
+      lblMau = "Ảnh lỗi";
+      lblBb = "BB lỗi";
+    }
+
+    const fullKey = `${r.duAn} | ${r.cumChiTiet} | ${r.tenFile}`;
+    const fileKey = `${r.duAn} | ${r.tenFile}`;
+    if (r.anhMau) {
+      if (r.cumChiTiet) pushStagePhoto(photosByFull, fullKey, { url: r.anhMau, label: lblMau, stage });
+      pushStagePhoto(photosByFile, fileKey, { url: r.anhMau, label: lblMau, stage });
+    }
+    if (r.anhBienBan) {
+      if (r.cumChiTiet) pushStagePhoto(photosByFull, fullKey, { url: r.anhBienBan, label: lblBb, stage });
+      pushStagePhoto(photosByFile, fileKey, { url: r.anhBienBan, label: lblBb, stage });
+    }
+  }
+
+  for (let i = snapshot.errorRows.length - 1; i >= 0; i--) {
+    const e = snapshot.errorRows[i];
+    if (!e.duAn || !e.tenFile) continue;
+    const fullKey = `${e.duAn} | ${e.cumChiTiet} | ${e.tenFile}`;
+    const fileKey = `${e.duAn} | ${e.tenFile}`;
+    if (e.anhLoi) {
+      if (e.cumChiTiet) pushStagePhoto(photosByFull, fullKey, { url: e.anhLoi, label: "Ảnh lỗi", stage: "error" });
+      pushStagePhoto(photosByFile, fileKey, { url: e.anhLoi, label: "Ảnh lỗi", stage: "error" });
+    }
+    if (e.anhMau) {
+      if (e.cumChiTiet) pushStagePhoto(photosByFull, fullKey, { url: e.anhMau, label: "Mẫu lỗi", stage: "error" });
+      pushStagePhoto(photosByFile, fileKey, { url: e.anhMau, label: "Mẫu lỗi", stage: "error" });
+    }
+    if (e.anhBienBan) {
+      if (e.cumChiTiet) pushStagePhoto(photosByFull, fullKey, { url: e.anhBienBan, label: "BB lỗi", stage: "error" });
+      pushStagePhoto(photosByFile, fileKey, { url: e.anhBienBan, label: "BB lỗi", stage: "error" });
+    }
   }
 
   const handoverItems = snapshot.runs
@@ -848,8 +906,11 @@ export async function buildFactoryBootstrap(
   const slicingItems = snapshot.projectRows
     .filter((p) => p.trangThai === "Chờ cắt")
     .map((p) => {
-      const errSrcKey = `${p.duAn} | ${p.cumChiTiet} | ${p.fileBiLoiGoc || p.tenFile}`;
-      const runImg = latestRunImgByKey.get(errSrcKey);
+      const targetName = p.fileBiLoiGoc || p.tenFile;
+      const errPhotos =
+        photosByFull.get(`${p.duAn} | ${p.cumChiTiet} | ${targetName}`) ||
+        photosByFile.get(`${p.duAn} | ${targetName}`) ||
+        [];
       return {
         rowNum: p.rowNum,
         duAn: p.duAn,
@@ -861,7 +922,7 @@ export async function buildFactoryBootstrap(
         loiLuc: p.loiLuc,
         ghiChu: p.ghiChu,
         anhFileCat: p.anhFileCat,
-        anhLoi: runImg?.anhMau || runImg?.anhBienBan || "",
+        anhLoi: errPhotos[0]?.url || "",
       };
     });
 
@@ -951,11 +1012,25 @@ export async function buildFactoryBootstrap(
       (p) => p.tenFile && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in"
     )
     .map((p) => {
-      const img = latestRunImgByKey.get(`${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`);
+      const exact = photosByFull.get(`${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`) || [];
+      const fallback = photosByFile.get(`${p.duAn} | ${p.tenFile}`) || [];
+      const combined: StagePhoto[] = [];
+      const seenUrl = new Set<string>();
+      for (const ph of [...exact, ...fallback]) {
+        if (!seenUrl.has(ph.url)) {
+          seenUrl.add(ph.url);
+          combined.push(ph);
+        }
+      }
+      if (p.anhFileCat && !seenUrl.has(p.anhFileCat)) {
+        seenUrl.add(p.anhFileCat);
+        combined.push({ url: p.anhFileCat, label: "Ảnh cắt", stage: "cut" });
+      }
       return {
         ...p,
-        anhMau: img?.anhMau || "",
-        anhBienBan: img?.anhBienBan || "",
+        anhMau: combined[0]?.url || "",
+        anhBienBan: combined[1]?.url || "",
+        photos: combined,
       };
     });
   const projectNames = Array.from(

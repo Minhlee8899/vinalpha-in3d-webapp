@@ -70,7 +70,7 @@ interface FactoryBootstrap {
   fetchedAt: string;
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v3";
+const CACHE_KEY = "vinalpha_factory_cache_v4";
 
 export default function HomePage() {
   const [authChecked, setAuthChecked] = useState(false);

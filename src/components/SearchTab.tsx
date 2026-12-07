@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import type { ProjectRow } from "@/lib/factory";
-import { PhotoStrip } from "./ImageWidgets";
+import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
 interface SearchTabProps {
   projectFiles: ProjectRow[];
@@ -94,7 +94,7 @@ export function SearchTab({
       const ht = files.filter((p) => p.trangThai === "Hoàn thành").length;
       const pctHt = files.length > 0 ? Math.round((ht * 100) / files.length) : 0;
       const photosCount = files.filter(
-        (p) => p.anhMau || p.anhBienBan || p.anhFileCat
+        (p) => (p.photos && p.photos.length > 0) || p.anhMau || p.anhBienBan || p.anhFileCat
       ).length;
       return {
         duAn,
@@ -133,10 +133,17 @@ export function SearchTab({
   // Level 2: Status groups inside selectedProject
   const statusGroups = useMemo(() => {
     if (!selectedProject) return [];
-    const counts = new Map<string, number>();
+    const counts = new Map<string, { count: number; photoCount: number }>();
     for (const f of projectScopedFiles) {
       const st = f.trangThai || "Chưa rõ";
-      counts.set(st, (counts.get(st) || 0) + 1);
+      const cur = counts.get(st) || { count: 0, photoCount: 0 };
+      const hasPhoto = Boolean(
+        (f.photos && f.photos.length > 0) || f.anhMau || f.anhBienBan || f.anhFileCat
+      );
+      counts.set(st, {
+        count: cur.count + 1,
+        photoCount: cur.photoCount + (hasPhoto ? 1 : 0),
+      });
     }
     const keys = Array.from(counts.keys()).sort((a, b) => {
       const ia = STATUS_ORDER.indexOf(a);
@@ -148,7 +155,8 @@ export function SearchTab({
     });
     return keys.map((status) => ({
       status,
-      count: counts.get(status) || 0,
+      count: counts.get(status)?.count || 0,
+      photoCount: counts.get(status)?.photoCount || 0,
     }));
   }, [selectedProject, projectScopedFiles]);
 
@@ -383,7 +391,9 @@ export function SearchTab({
                   <div className="text-sm font-extrabold text-slate-900">
                     {g.status}
                   </div>
-                  <div className="text-xs text-slate-500">{g.count} file</div>
+                  <div className="text-xs text-slate-500">
+                    {g.count} file{g.photoCount > 0 ? ` • ${g.photoCount} có ảnh` : ""}
+                  </div>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -414,54 +424,70 @@ export function SearchTab({
           <div className="space-y-2">
             {displayedFiles.map((item) => {
               const isCompleted = item.trangThai.trim() === "Hoàn thành";
+              const filePhotos: PhotoItem[] =
+                item.photos && item.photos.length > 0
+                  ? item.photos
+                  : [
+                      { url: item.anhMau || "", label: "Ảnh mẫu", stage: "done" },
+                      { url: item.anhBienBan || "", label: "Biên bản", stage: "done" },
+                      { url: item.anhFileCat || "", label: "Ảnh cắt", stage: "cut" },
+                    ];
+              const validPhotos = filePhotos.filter((x) => x.url);
               return (
                 <div
                   key={`${item.rowNum}-${item.tenFile}`}
                   className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-bold text-blue-700">
-                        {item.duAn || "Chưa rõ dự án"} • {item.cumChiTiet || "Chung"}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="truncate text-xs font-bold text-blue-700">
+                          {item.duAn || "Chưa rõ dự án"} • {item.cumChiTiet || "Chung"}
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeClass(
+                            item.trangThai
+                          )}`}
+                        >
+                          {item.trangThai || "Chưa rõ"}
+                        </span>
                       </div>
                       <div className="break-words text-sm font-extrabold text-slate-900">
                         {item.tenFile || "(Không tên file)"}
                       </div>
+                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                        <div className="truncate">
+                          Máy:{" "}
+                          <span className="font-semibold text-slate-800">
+                            {item.mayIn || "—"}
+                          </span>
+                        </div>
+                        <div className="truncate">
+                          Cắt:{" "}
+                          <span className="font-semibold text-slate-800">
+                            {item.nvCat || "—"}
+                          </span>
+                        </div>
+                        {item.ngayGiaoHang && (
+                          <div className="truncate">
+                            Giao:{" "}
+                            <span className="font-semibold text-slate-800">
+                              {item.ngayGiaoHang}
+                            </span>
+                          </div>
+                        )}
+                        {item.chieuCaoCat && (
+                          <div className="truncate">
+                            Cao:{" "}
+                            <span className="font-semibold text-slate-800">
+                              {item.chieuCaoCat}mm
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeClass(
-                        item.trangThai
-                      )}`}
-                    >
-                      {item.trangThai || "Chưa rõ"}
-                    </span>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-500">
-                    <div>
-                      Máy in:{" "}
-                      <span className="font-semibold text-slate-800">
-                        {item.mayIn || "—"}
-                      </span>
-                    </div>
-                    <div>
-                      NV cắt:{" "}
-                      <span className="font-semibold text-slate-800">
-                        {item.nvCat || "—"}
-                      </span>
-                    </div>
-                    <div>
-                      Giao hàng:{" "}
-                      <span className="font-semibold text-slate-800">
-                        {item.ngayGiaoHang || "—"}
-                      </span>
-                    </div>
-                    <div>
-                      Cao cắt:{" "}
-                      <span className="font-semibold text-slate-800">
-                        {item.chieuCaoCat || "—"}
-                      </span>
-                    </div>
+                    {validPhotos.length > 0 && <DeckThumb items={validPhotos} />}
                   </div>
 
                   {item.ghiChu && (
@@ -470,13 +496,7 @@ export function SearchTab({
                     </div>
                   )}
 
-                  <PhotoStrip
-                    items={[
-                      { url: item.anhMau || "", label: "Ảnh mẫu" },
-                      { url: item.anhBienBan || "", label: "Biên bản" },
-                      { url: item.anhFileCat || "", label: "Ảnh cắt" },
-                    ]}
-                  />
+                  {validPhotos.length > 1 && <PhotoStrip items={validPhotos} />}
 
                   {isCompleted && canManage && (
                     <div className="flex justify-end pt-1">

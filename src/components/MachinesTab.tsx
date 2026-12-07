@@ -15,7 +15,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import type { ClusterTab, MachineInfo, PrintOptionsTree } from "@/lib/factory";
-import { PhotoCaptureInput, PhotoStrip } from "./ImageWidgets";
+import { PhotoCaptureInput, PhotoStrip, type PhotoStage } from "./ImageWidgets";
 
 const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
   "Tất cả",
@@ -502,8 +502,18 @@ export function MachinesTab({
                 </div>
               </div>
             ) : m.openError ? (
-              <div className="mt-2 truncate rounded-lg bg-red-50 p-1.5 text-[11px] font-medium text-red-700">
-                {m.openError.moTaLoi}
+              <div className="mt-2 flex items-center gap-2 rounded-lg bg-red-50 p-1.5 text-[11px] font-medium text-red-700">
+                {(m.openError.anhLoi || m.openError.anhMau || m.openError.anhBienBan) && (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={m.openError.anhLoi || m.openError.anhMau || m.openError.anhBienBan}
+                    alt={m.openError.moTaLoi}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="h-9 w-9 shrink-0 rounded-md object-cover border border-red-200"
+                  />
+                )}
+                <span className="line-clamp-2">{m.openError.moTaLoi}</span>
               </div>
             ) : (
               <div className="mt-2 text-[11px] text-slate-400">
@@ -1054,9 +1064,9 @@ export function MachinesTab({
                     <div className="mt-2">
                       <PhotoStrip
                         items={[
-                          { url: selectedMachine.openError.anhLoi, label: "Ảnh lỗi" },
-                          { url: selectedMachine.openError.anhMau, label: "Ảnh mẫu" },
-                          { url: selectedMachine.openError.anhBienBan, label: "Biên bản" },
+                          { url: selectedMachine.openError.anhLoi, label: "Ảnh lỗi", stage: "error" },
+                          { url: selectedMachine.openError.anhMau, label: "Ảnh mẫu", stage: "error" },
+                          { url: selectedMachine.openError.anhBienBan, label: "Biên bản", stage: "error" },
                         ]}
                       />
                     </div>
@@ -1121,31 +1131,46 @@ export function MachinesTab({
                 </button>
                 {showHistory && (
                   <div className="mt-2 space-y-1.5">
-                    {selectedMachine.recentRuns.map((r) => (
-                      <div
-                        key={r.id}
-                        className="rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-2 text-[11px]"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-bold text-slate-900">
-                            {r.tenFile || r.duAn}
-                          </span>
-                          <span className="shrink-0 font-semibold text-blue-700">
-                            {r.trangThai}
-                          </span>
+                    {selectedMachine.recentRuns.map((r) => {
+                      const st: PhotoStage =
+                        r.trangThai === "Chờ bàn giao"
+                          ? "handover"
+                          : r.trangThai === "Lỗi" || r.trangThai === "Không đạt"
+                          ? "error"
+                          : "done";
+                      const lblMau =
+                        st === "handover"
+                          ? "Bàn giao"
+                          : st === "error"
+                          ? "Ảnh lỗi"
+                          : "In xong";
+                      return (
+                        <div
+                          key={r.id}
+                          className="rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-2 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-bold text-slate-900">
+                              {r.tenFile || r.duAn}
+                            </span>
+                            <span className="shrink-0 font-semibold text-blue-700">
+                              {r.trangThai}
+                            </span>
+                          </div>
+                          <div className="text-slate-500">
+                            {r.ngay} {r.gio} • {r.tenNv}
+                            {r.klTongGram > 0 ? ` • ${r.klTongGram}g` : ""}
+                          </div>
+                          <PhotoStrip
+                            size="sm"
+                            items={[
+                              { url: r.anhMau, label: lblMau, stage: st },
+                              { url: r.anhBienBan, label: "Biên bản", stage: st },
+                            ]}
+                          />
                         </div>
-                        <div className="text-slate-500">
-                          {r.ngay} {r.gio} • {r.tenNv}
-                          {r.klTongGram > 0 ? ` • ${r.klTongGram}g` : ""}
-                        </div>
-                        <PhotoStrip
-                          items={[
-                            { url: r.anhMau, label: "Mẫu" },
-                            { url: r.anhBienBan, label: "Biên bản" },
-                          ]}
-                        />
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

@@ -1,21 +1,68 @@
 "use client";
 
 import { useState } from "react";
-import { Camera, ExternalLink, Loader2, Trash2, X, ZoomIn } from "lucide-react";
+import {
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Loader2,
+  Trash2,
+  X,
+  ZoomIn,
+} from "lucide-react";
+
+export type PhotoStage = "done" | "handover" | "error" | "cut" | "doc";
 
 export interface PhotoItem {
   url: string;
   label: string;
+  stage?: PhotoStage;
+}
+
+function stageBadgeColor(stage?: PhotoStage) {
+  switch (stage) {
+    case "done":
+      return "bg-emerald-600/90 text-white";
+    case "handover":
+      return "bg-orange-600/90 text-white";
+    case "error":
+      return "bg-red-600/90 text-white";
+    case "cut":
+      return "bg-purple-600/90 text-white";
+    case "doc":
+      return "bg-blue-600/90 text-white";
+    default:
+      return "bg-slate-950/75 text-white";
+  }
+}
+
+function dedupPhotos(items: PhotoItem[]): PhotoItem[] {
+  const seen = new Set<string>();
+  const out: PhotoItem[] = [];
+  for (const x of items) {
+    const url = String(x.url || "").trim();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ ...x, url });
+  }
+  return out;
 }
 
 export function ImageLightbox({
-  photo,
+  photos,
+  initialIndex,
   onClose,
 }: {
-  photo: PhotoItem | null;
+  photos: PhotoItem[] | null;
+  initialIndex?: number;
   onClose: () => void;
 }) {
-  if (!photo) return null;
+  const [idx, setIdx] = useState(initialIndex || 0);
+  if (!photos || photos.length === 0) return null;
+  const safeIdx = Math.max(0, Math.min(idx, photos.length - 1));
+  const photo = photos[safeIdx];
+
   return (
     <div
       className="fixed inset-0 z-[70] flex flex-col bg-slate-950/95 text-white"
@@ -25,7 +72,20 @@ export function ImageLightbox({
         className="flex items-center justify-between border-b border-slate-800 px-4 py-3"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="truncate text-sm font-bold">{photo.label}</div>
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold ${stageBadgeColor(
+              photo.stage
+            )}`}
+          >
+            {photo.label}
+          </span>
+          {photos.length > 1 && (
+            <span className="text-xs font-semibold text-slate-400">
+              {safeIdx + 1} / {photos.length}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2">
           <a
             href={photo.url}
@@ -34,7 +94,7 @@ export function ImageLightbox({
             className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Mở gốc
+            Mở ảnh gốc
           </a>
           <button
             type="button"
@@ -46,7 +106,22 @@ export function ImageLightbox({
           </button>
         </div>
       </div>
-      <div className="flex flex-1 items-center justify-center overflow-auto p-3">
+
+      <div className="relative flex flex-1 items-center justify-center overflow-auto p-3">
+        {photos.length > 1 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIdx((prev) => (prev - 1 + photos.length) % photos.length);
+            }}
+            className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-slate-900/80 p-2 text-white shadow-lg"
+            title="Ảnh trước"
+          >
+            <ChevronLeft className="h-6 w-6" />
+          </button>
+        )}
+
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={photo.url}
@@ -55,26 +130,50 @@ export function ImageLightbox({
           className="max-h-full max-w-full rounded-xl object-contain"
           onClick={(e) => e.stopPropagation()}
         />
+
+        {photos.length > 1 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIdx((prev) => (prev + 1) % photos.length);
+            }}
+            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-slate-900/80 p-2 text-white shadow-lg"
+            title="Ảnh tiếp"
+          >
+            <ChevronRight className="h-6 w-6" />
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
-export function PhotoStrip({ items }: { items: PhotoItem[] }) {
-  const [active, setActive] = useState<PhotoItem | null>(null);
-  const valid = items.filter((x) => x.url && x.url.trim().length > 0);
+export function PhotoStrip({
+  items,
+  size = "md",
+}: {
+  items: PhotoItem[];
+  size?: "sm" | "md" | "lg";
+}) {
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({});
+  const valid = dedupPhotos(items).filter((x) => !brokenUrls[x.url]);
   if (valid.length === 0) return null;
+
+  const dimClass =
+    size === "sm" ? "h-16 w-16" : size === "lg" ? "h-24 w-24" : "h-20 w-20";
 
   return (
     <>
-      <div className="flex flex-wrap gap-2 pt-1">
+      <div className="flex flex-wrap gap-2 pt-1.5">
         {valid.map((item, idx) => (
           <button
-            key={`${item.label}-${idx}`}
+            key={`${item.url}-${idx}`}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setActive(item);
+              setOpenIdx(idx);
             }}
             className="group relative overflow-hidden rounded-xl border border-slate-200 bg-slate-100 text-left shadow-sm"
           >
@@ -84,16 +183,81 @@ export function PhotoStrip({ items }: { items: PhotoItem[] }) {
               alt={item.label}
               loading="lazy"
               referrerPolicy="no-referrer"
-              className="h-16 w-16 object-cover transition group-hover:scale-105"
+              onError={() =>
+                setBrokenUrls((prev) => ({ ...prev, [item.url]: true }))
+              }
+              className={`${dimClass} object-cover transition group-hover:scale-105`}
             />
-            <span className="absolute bottom-0 left-0 right-0 flex items-center justify-between bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-bold text-white">
+            <span
+              className={`absolute bottom-0 left-0 right-0 flex items-center justify-between px-1.5 py-0.5 text-[9px] font-bold ${stageBadgeColor(
+                item.stage
+              )}`}
+            >
               <span className="truncate">{item.label}</span>
               <ZoomIn className="h-2.5 w-2.5 shrink-0" />
             </span>
           </button>
         ))}
       </div>
-      <ImageLightbox photo={active} onClose={() => setActive(null)} />
+      {openIdx !== null && (
+        <ImageLightbox
+          photos={valid}
+          initialIndex={openIdx}
+          onClose={() => setOpenIdx(null)}
+        />
+      )}
+    </>
+  );
+}
+
+export function DeckThumb({ items }: { items: PhotoItem[] }) {
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({});
+  const valid = dedupPhotos(items).filter((x) => !brokenUrls[x.url]);
+  if (valid.length === 0) return null;
+
+  const cover = valid[0];
+  return (
+    <>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpenIdx(0);
+        }}
+        className="relative h-[84px] w-[84px] shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-sm active:scale-95"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={cover.url}
+          alt={cover.label}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() =>
+            setBrokenUrls((prev) => ({ ...prev, [cover.url]: true }))
+          }
+          className="h-full w-full object-cover"
+        />
+        {valid.length > 1 && (
+          <span className="absolute right-1 top-1 rounded-full bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+            +{valid.length - 1}
+          </span>
+        )}
+        <span
+          className={`absolute bottom-0 left-0 right-0 truncate px-1.5 py-0.5 text-center text-[9px] font-extrabold ${stageBadgeColor(
+            cover.stage
+          )}`}
+        >
+          {cover.label}
+        </span>
+      </button>
+      {openIdx !== null && (
+        <ImageLightbox
+          photos={valid}
+          initialIndex={openIdx}
+          onClose={() => setOpenIdx(null)}
+        />
+      )}
     </>
   );
 }
@@ -124,7 +288,6 @@ async function compressImageToDataUrl(file: File): Promise<string> {
     if (dataUrl.length <= 46000) return dataUrl;
   }
 
-  // Fallback downscale to 600px if photo is unusually busy
   const w2 = Math.max(1, Math.round(w * 0.65));
   const h2 = Math.max(1, Math.round(h * 0.65));
   const c2 = document.createElement("canvas");
@@ -200,7 +363,7 @@ export function PhotoCaptureInput({
           <img
             src={value}
             alt={label}
-            className="h-14 w-14 rounded-lg object-cover border border-slate-200"
+            className="h-14 w-14 rounded-lg border border-slate-200 object-cover"
           />
           <div className="text-xs font-semibold text-emerald-800">
             Đã tải ảnh lên — sẵn sàng lưu
