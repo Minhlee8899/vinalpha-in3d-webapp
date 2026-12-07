@@ -102,3 +102,73 @@ export function resolveImageUrl(
     APPSHEET_APP_NAME
   )}&tableName=${encodeURIComponent(tableName)}&fileName=${encodeURIComponent(s)}`;
 }
+
+export function matchMachineByQrCode<
+  T extends { id: string; tenMay: string; qrCode: string },
+>(raw: string, machines: T[]): T | undefined {
+  if (!machines || machines.length === 0) return undefined;
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return undefined;
+
+  let extracted = trimmed;
+  if (/^https?:\/\//i.test(extracted) || /[?&#](qr|machine|row)=/i.test(extracted)) {
+    try {
+      const urlObj = /^https?:\/\//i.test(extracted)
+        ? new URL(extracted)
+        : new URL(extracted, "https://vinalpha.local");
+      const param =
+        urlObj.searchParams.get("qr") ||
+        urlObj.searchParams.get("machine") ||
+        urlObj.searchParams.get("row");
+      if (param && param.trim()) {
+        extracted = param.trim();
+      }
+    } catch {
+      const m = /[?&#](?:qr|machine|row)=([^&#]+)/i.exec(extracted);
+      if (m?.[1]) extracted = m[1].trim();
+    }
+  }
+
+  try {
+    extracted = decodeURIComponent(extracted);
+  } catch {
+    // Keep original if malformed URI sequence
+  }
+
+  const origUpper = extracted.trim().toUpperCase();
+  const stripped = extracted
+    .replace(/^(?:MÃ\s*MÁY|MA\s*MAY)\s*[:：-]?\s*/i, "")
+    .replace(/^(?:MÁY|MAY)\s+/i, "")
+    .trim()
+    .toUpperCase();
+
+  const candidates = new Set<string>();
+  if (origUpper) candidates.add(origUpper);
+  if (stripped) candidates.add(stripped);
+
+  const singleDigit = /^([A-D])(\d)$/.exec(stripped);
+  if (singleDigit) {
+    candidates.add(`${singleDigit[1]}0${singleDigit[2]}`);
+  }
+
+  const embeddedRe = /(FAST-JET-\d+-\d+|YM-NT-\d+-\d+|[A-D]\d{2})/gi;
+  for (const source of [origUpper, stripped]) {
+    let match: RegExpExecArray | null;
+    embeddedRe.lastIndex = 0;
+    while ((match = embeddedRe.exec(source)) !== null) {
+      candidates.add(match[1].toUpperCase());
+    }
+  }
+
+  for (const token of candidates) {
+    const hit = machines.find(
+      (m) =>
+        m.qrCode.toUpperCase() === token ||
+        m.tenMay.toUpperCase() === token ||
+        m.id.toUpperCase() === token
+    );
+    if (hit) return hit;
+  }
+
+  return undefined;
+}

@@ -13,6 +13,7 @@ import {
   Search,
 } from "lucide-react";
 import { AuthGate, type AuthUser } from "@/components/AuthGate";
+import { matchMachineByQrCode } from "@/lib/constants";
 import { AppDrawerMenu, type AppViewRoute } from "@/components/AppDrawerMenu";
 import { QrScannerModal } from "@/components/QrScannerModal";
 import { DashboardTab, type DashboardStats } from "@/components/DashboardTab";
@@ -188,6 +189,27 @@ export default function HomePage() {
     }, 45000);
     return () => clearInterval(timer);
   }, [user, syncFactory]);
+
+  // URL deep-link (?qr=A01 or ?machine=A01)
+  useEffect(() => {
+    if (!factory?.machines || factory.machines.length === 0) return;
+    if (typeof window === "undefined" || !window.location.search) return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("qr") || params.get("machine");
+    if (!code) return;
+    const hit = matchMachineByQrCode(code, factory.machines);
+    if (hit) {
+      setSelectedMachine(hit);
+    }
+    params.delete("qr");
+    params.delete("machine");
+    const nextSearch = params.toString();
+    const nextUrl =
+      window.location.pathname +
+      (nextSearch ? `?${nextSearch}` : "") +
+      window.location.hash;
+    window.history.replaceState({}, "", nextUrl);
+  }, [factory?.machines]);
 
   const unallocatedCount = useMemo(() => {
     if (!factory) return 0;
@@ -459,6 +481,7 @@ export default function HomePage() {
             }
             machines={factory?.machines || []}
             onSelectMachine={setSelectedMachine}
+            onOpenQr={() => setQrOpen(true)}
           />
         )}
 
@@ -580,6 +603,7 @@ export default function HomePage() {
           if (r === "clusters") setInitialMachineFilterStatus("");
           setActiveRoute(r);
         }}
+        onOpenQr={() => setQrOpen(true)}
         onLogout={() => void handleLogout()}
       />
 

@@ -9,6 +9,7 @@ interface FloorMapViewProps {
   mode: "map" | "running" | "qr_list";
   machines: MachineInfo[];
   onSelectMachine: (m: MachineInfo) => void;
+  onOpenQr?: () => void;
 }
 
 function tileColor(status: MachineInfo["status"]) {
@@ -29,6 +30,7 @@ export function FloorMapView({
   mode,
   machines,
   onSelectMachine,
+  onOpenQr,
 }: FloorMapViewProps) {
   const [query, setQuery] = useState("");
 
@@ -103,9 +105,21 @@ export function FloorMapView({
     return (
       <div className="space-y-3 p-3 pb-24">
         <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm space-y-2">
-          <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
-            <QrCode className="h-4 w-4 text-blue-600" />
-            Tem QR {machines.length} Máy
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+              <QrCode className="h-4 w-4 text-blue-600" />
+              Tem QR {machines.length} Máy
+            </div>
+            {onOpenQr && (
+              <button
+                type="button"
+                onClick={onOpenQr}
+                className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm active:bg-blue-700"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                Quét QR
+              </button>
+            )}
           </div>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />

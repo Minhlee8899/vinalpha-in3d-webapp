@@ -64,6 +64,7 @@ interface AppDrawerMenuProps {
   };
   onClose: () => void;
   onSelectRoute: (route: AppViewRoute) => void;
+  onOpenQr?: () => void;
   onLogout: () => void;
 }
 
@@ -74,6 +75,7 @@ export function AppDrawerMenu({
   counts,
   onClose,
   onSelectRoute,
+  onOpenQr,
   onLogout,
 }: AppDrawerMenuProps) {
   if (!open) return null;
@@ -218,6 +220,21 @@ export function AppDrawerMenu({
 
         {/* Scrollable Menu List */}
         <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-4">
+          {onOpenQr && (
+            <div className="px-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenQr();
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-xs font-extrabold text-white shadow-sm active:bg-blue-700"
+              >
+                <QrCode className="h-4 w-4" />
+                Quét QR Máy
+              </button>
+            </div>
+          )}
           {sections.map((sec) => (
             <div key={sec.title}>
               <div className="mb-1 px-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">

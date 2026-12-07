@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { matchMachineByQrCode } from "@/lib/constants";
 import { loadFactorySnapshot } from "@/lib/factory";
 import { appendRow, getVnNowParts, shortUid } from "@/lib/sheets";
 
@@ -26,14 +27,8 @@ export async function POST(req: NextRequest) {
     if (!rawCode) {
       return NextResponse.json({ error: "Mã QR trống" }, { status: 400 });
     }
-    const clean = rawCode.replace(/^Máy\s+/i, "").trim().toUpperCase();
     const snapshot = await loadFactorySnapshot(false);
-    const machine = snapshot.machines.find(
-      (m) =>
-        m.qrCode === clean ||
-        m.tenMay.toUpperCase() === rawCode.toUpperCase() ||
-        m.id.toUpperCase() === rawCode.toUpperCase()
-    );
+    const machine = matchMachineByQrCode(rawCode, snapshot.machines);
     if (!machine) {
       return NextResponse.json(
         { error: `Không tìm thấy máy khớp mã QR "${rawCode}" trong 134 máy.` },
