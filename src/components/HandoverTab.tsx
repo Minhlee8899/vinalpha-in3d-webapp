@@ -10,6 +10,7 @@ import {
   Undo2,
   Search,
 } from "lucide-react";
+import { PhotoCaptureInput, PhotoStrip } from "./ImageWidgets";
 
 export interface HandoverItem {
   tab: string;
@@ -21,6 +22,8 @@ export interface HandoverItem {
   klTongGram: number;
   nvCapNhat: string;
   capNhatLuc: string;
+  anhMau?: string;
+  anhBienBan?: string;
 }
 
 export interface ReprintItem {
@@ -36,6 +39,7 @@ export interface ReprintItem {
   phuongAn: string;
   thuHoiMau: string;
   nguoiHauKy: string;
+  anhMinhChung?: string;
   ghiChu: string;
   nguoiDuyet: string;
   trangThaiLive: string;
@@ -58,6 +62,8 @@ export interface SliceItem {
   nvCat: string;
   loiLuc: string;
   ghiChu: string;
+  anhFileCat?: string;
+  anhLoi?: string;
 }
 
 export function HandoverTab({
@@ -99,7 +105,9 @@ export function HandoverTab({
   const [rpPhuongAn, setRpPhuongAn] = useState("In bù ngay (File cũ OK)");
   const [rpThuHoi, setRpThuHoi] = useState("Không có mẫu (Làm mất)");
   const [rpNguoiHK, setRpNguoiHK] = useState("");
+  const [rpAnhMinhChung, setRpAnhMinhChung] = useState("");
   const [rpGhiChu, setRpGhiChu] = useState("");
+  const [slicePhotoMap, setSlicePhotoMap] = useState<Record<number, string>>({});
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
@@ -211,6 +219,7 @@ export function HandoverTab({
           phuongAn: rpPhuongAn,
           thuHoiMau: rpThuHoi,
           nguoiHauKy: rpNguoiHK,
+          anhMinhChung: rpAnhMinhChung,
           ghiChu: rpGhiChu,
         }),
       });
@@ -219,6 +228,7 @@ export function HandoverTab({
       else {
         setShowReprintForm(false);
         setRpGhiChu("");
+        setRpAnhMinhChung("");
         setMsg({
           type: "ok",
           text: `Đã lập lệnh In bù [${json.tenFileInBu}] sang Dự án!`,
@@ -261,7 +271,11 @@ export function HandoverTab({
       const res = await fetch("/api/slicing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rowNum, action }),
+        body: JSON.stringify({
+          rowNum,
+          action,
+          anhFileCat: action === "done" ? slicePhotoMap[rowNum] || "" : "",
+        }),
       });
       const json = await res.json();
       if (!res.ok) setMsg({ type: "err", text: json.error || "Lỗi cập nhật cắt" });
@@ -379,6 +393,12 @@ export function HandoverTab({
                 <div className="mt-1.5 text-[11px] text-slate-500">
                   {item.tenMay} ({item.tab}) • NV: {item.nvCapNhat} • {item.capNhatLuc}
                 </div>
+                <PhotoStrip
+                  items={[
+                    { url: item.anhMau || "", label: "Ảnh mẫu" },
+                    { url: item.anhBienBan || "", label: "Biên bản" },
+                  ]}
+                />
                 <div className="mt-3 flex gap-2">
                   <button
                     onClick={() => void handleAcceptBg(item)}
@@ -586,6 +606,12 @@ export function HandoverTab({
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
               </div>
+              <PhotoCaptureInput
+                label="Ảnh minh chứng / mẫu trả"
+                source={`In bù - ${rpFile || "File"}`}
+                value={rpAnhMinhChung}
+                onChange={setRpAnhMinhChung}
+              />
               <button
                 type="submit"
                 disabled={busy}
@@ -628,6 +654,9 @@ export function HandoverTab({
                   </span>
                   {rp.klKg > 0 && <span className="font-bold">{rp.klKg} Kg</span>}
                 </div>
+                <PhotoStrip
+                  items={[{ url: rp.anhMinhChung || "", label: "Minh chứng" }]}
+                />
                 {canManageReprint && rp.thuHoiMau.startsWith("Chưa thu hồi") && (
                   <button
                     type="button"
@@ -675,9 +704,24 @@ export function HandoverTab({
                   Gốc lỗi: {s.fileBiLoiGoc || "—"} • Lúc: {s.loiLuc || "—"}
                 </div>
                 {s.ghiChu && <div className="text-xs text-slate-500">{s.ghiChu}</div>}
+                <PhotoStrip
+                  items={[
+                    { url: s.anhFileCat || "", label: "File cắt" },
+                    { url: s.anhLoi || "", label: "Ảnh lỗi gốc" },
+                  ]}
+                />
 
                 {canSlice && (
-                  <div className="flex gap-2 pt-1">
+                  <div className="space-y-2 pt-1">
+                    <PhotoCaptureInput
+                      label="Ảnh file cắt (nếu cần)"
+                      source={`Cắt file - ${s.tenFile}`}
+                      value={slicePhotoMap[s.rowNum] || ""}
+                      onChange={(url) =>
+                        setSlicePhotoMap((prev) => ({ ...prev, [s.rowNum]: url }))
+                      }
+                    />
+                    <div className="flex gap-2">
                     <button
                       type="button"
                       disabled={busy}
@@ -696,6 +740,7 @@ export function HandoverTab({
                       <Undo2 className="h-3.5 w-3.5" />
                       In lại từ đầu
                     </button>
+                    </div>
                   </div>
                 )}
               </div>

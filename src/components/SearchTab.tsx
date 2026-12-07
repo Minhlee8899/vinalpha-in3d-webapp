@@ -1,8 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Plus, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  FolderKanban,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { ProjectRow } from "@/lib/factory";
+import { PhotoStrip } from "./ImageWidgets";
 
 interface SearchTabProps {
   projectFiles: ProjectRow[];
@@ -17,15 +27,15 @@ interface SearchTabProps {
   onAfterMutate: () => Promise<void>;
 }
 
-const STATUS_FILTERS = [
-  { key: "ALL", label: "Tất cả" },
-  { key: "Chờ in", label: "Chờ in" },
-  { key: "Đang in", label: "Đang in" },
-  { key: "Chờ bàn giao", label: "Chờ bàn giao" },
-  { key: "Hoàn thành", label: "Hoàn thành" },
-  { key: "Chờ in lại (Bỏ)", label: "Chờ in lại" },
-  { key: "Chờ cắt", label: "Chờ cắt" },
-  { key: "Đã cắt", label: "Đã cắt" },
+const STATUS_ORDER = [
+  "Đang in",
+  "Chờ bàn giao",
+  "Hoàn thành",
+  "Chờ in",
+  "Chờ in lại (Bỏ)",
+  "Chờ cắt",
+  "Đã cắt",
+  "Đã in xong (chờ mảnh khác)",
 ];
 
 function badgeClass(status: string) {
@@ -39,6 +49,16 @@ function badgeClass(status: string) {
   return "bg-sky-50 text-sky-700 border-sky-200";
 }
 
+function statusDotClass(status: string) {
+  const s = status.trim();
+  if (s === "Hoàn thành") return "bg-emerald-500";
+  if (s === "Đang in") return "bg-blue-500";
+  if (s === "Chờ bàn giao") return "bg-orange-500";
+  if (s === "Chờ in lại (Bỏ)") return "bg-red-500";
+  if (s === "Chờ cắt" || s === "Đã cắt") return "bg-purple-500";
+  return "bg-sky-500";
+}
+
 export function SearchTab({
   projectFiles,
   projectNames,
@@ -47,9 +67,10 @@ export function SearchTab({
   onTriggerReprint,
   onAfterMutate,
 }: SearchTabProps) {
+  const [selectedProject, setSelectedProject] = useState<string | null>(null);
+  const [selectedStatus, setSelectedStatus] = useState<string | null>(null);
+  const [cumFilter, setCumFilter] = useState<string>("ALL");
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [projectFilter, setProjectFilter] = useState("ALL");
 
   // Batch add files modal
   const [showAdd, setShowAdd] = useState(false);
@@ -62,20 +83,91 @@ export function SearchTab({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return projectFiles.filter((p) => {
-      if (projectFilter !== "ALL" && p.duAn !== projectFilter) return false;
-      if (statusFilter !== "ALL" && p.trangThai !== statusFilter) return false;
-      if (q) {
-        const hay = `${p.duAn} ${p.cumChiTiet} ${p.tenFile} ${p.mayIn}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+  // Level 1: Summaries grouped by Dự án
+  const projectSummaries = useMemo(() => {
+    const names = Array.from(
+      new Set(projectFiles.map((p) => p.duAn).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+    return names.map((duAn) => {
+      const files = projectFiles.filter((p) => p.duAn === duAn);
+      const cums = new Set(files.map((p) => p.cumChiTiet).filter(Boolean));
+      const ht = files.filter((p) => p.trangThai === "Hoàn thành").length;
+      const pctHt = files.length > 0 ? Math.round((ht * 100) / files.length) : 0;
+      const photosCount = files.filter(
+        (p) => p.anhMau || p.anhBienBan || p.anhFileCat
+      ).length;
+      return {
+        duAn,
+        total: files.length,
+        clusterCount: cums.size,
+        ht,
+        pctHt,
+        photosCount,
+      };
     });
-  }, [projectFiles, projectFilter, statusFilter, query]);
+  }, [projectFiles]);
 
-  const displayed = filtered.slice(0, 120);
+  // Clusters inside selectedProject
+  const projectCums = useMemo(() => {
+    if (!selectedProject) return [];
+    return Array.from(
+      new Set(
+        projectFiles
+          .filter((p) => p.duAn === selectedProject)
+          .map((p) => p.cumChiTiet)
+          .filter(Boolean)
+      )
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+  }, [projectFiles, selectedProject]);
+
+  // Files inside selectedProject (+ optional cumFilter)
+  const projectScopedFiles = useMemo(() => {
+    if (!selectedProject) return [];
+    return projectFiles.filter(
+      (p) =>
+        p.duAn === selectedProject &&
+        (cumFilter === "ALL" || p.cumChiTiet === cumFilter)
+    );
+  }, [projectFiles, selectedProject, cumFilter]);
+
+  // Level 2: Status groups inside selectedProject
+  const statusGroups = useMemo(() => {
+    if (!selectedProject) return [];
+    const counts = new Map<string, number>();
+    for (const f of projectScopedFiles) {
+      const st = f.trangThai || "Chưa rõ";
+      counts.set(st, (counts.get(st) || 0) + 1);
+    }
+    const keys = Array.from(counts.keys()).sort((a, b) => {
+      const ia = STATUS_ORDER.indexOf(a);
+      const ib = STATUS_ORDER.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.localeCompare(b, "vi");
+    });
+    return keys.map((status) => ({
+      status,
+      count: counts.get(status) || 0,
+    }));
+  }, [selectedProject, projectScopedFiles]);
+
+  // Level 3 or global search file list
+  const matchingFiles = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let base = selectedProject ? projectScopedFiles : projectFiles;
+    if (selectedProject && selectedStatus && selectedStatus !== "ALL") {
+      base = base.filter((p) => (p.trangThai || "Chưa rõ") === selectedStatus);
+    }
+    if (q) {
+      base = base.filter((p) =>
+        `${p.duAn} ${p.cumChiTiet} ${p.tenFile} ${p.mayIn}`
+          .toLowerCase()
+          .includes(q)
+      );
+    }
+    return base;
+  }, [projectFiles, projectScopedFiles, selectedProject, selectedStatus, query]);
 
   async function handleBatchCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -111,23 +203,56 @@ export function SearchTab({
     }
   }
 
+  const showFileList = Boolean(
+    query.trim() || (selectedProject && selectedStatus !== null)
+  );
+  const displayedFiles = matchingFiles.slice(0, 120);
+
   return (
     <div className="space-y-3 p-3 pb-24">
-      <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-3">
+      {/* Header + Breadcrumb + Search */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-extrabold text-slate-900">
-              Tra cứu File &amp; Dự án ({projectFiles.length})
-            </h2>
-            <p className="text-[11px] text-slate-500">
-              Tìm tức thì không độ trễ • Tạo phiếu In bù Sau BG 1 chạm
+          <div className="min-w-0">
+            {selectedProject ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedStatus !== null) {
+                    setSelectedStatus(null);
+                  } else {
+                    setSelectedProject(null);
+                    setCumFilter("ALL");
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-700"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                {selectedStatus !== null
+                  ? `Quay lại ${selectedProject}`
+                  : "Tất cả Dự án"}
+              </button>
+            ) : (
+              <h2 className="text-sm font-extrabold text-slate-900">
+                Tra cứu theo Dự án ({projectSummaries.length} dự án)
+              </h2>
+            )}
+            <p className="truncate text-[11px] text-slate-500">
+              {selectedProject
+                ? selectedStatus
+                  ? `${selectedProject} → ${
+                      selectedStatus === "ALL" ? "Tất cả trạng thái" : selectedStatus
+                    }`
+                  : `${selectedProject} • Chọn Trạng thái để xem chi tiết file & ảnh`
+                : "Chọn Dự án bên dưới hoặc nhập tên file để tìm nhanh"}
             </p>
           </div>
+
           {canSlice && (
             <button
               type="button"
               onClick={() => {
-                if (!addDuAn && projectNames[0]) setAddDuAn(projectNames[0]);
+                setAddDuAn(selectedProject || projectNames[0] || "");
                 setShowAdd(true);
               }}
               className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:bg-blue-700"
@@ -145,42 +270,28 @@ export function SearchTab({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Nhập tên dự án, cụm, file hoặc máy in..."
+              placeholder={
+                selectedProject
+                  ? `Tìm file trong ${selectedProject}...`
+                  : "Tìm nhanh tên file, cụm hoặc máy in..."
+              }
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
             />
           </div>
-          <select
-            value={projectFilter}
-            onChange={(e) => setProjectFilter(e.target.value)}
-            className="max-w-[130px] rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
-          >
-            <option value="ALL">Mọi Dự án</option>
-            {projectNames.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-          {STATUS_FILTERS.map((chip) => {
-            const active = statusFilter === chip.key;
-            return (
-              <button
-                key={chip.key}
-                type="button"
-                onClick={() => setStatusFilter(chip.key)}
-                className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition ${
-                  active
-                    ? "border-blue-600 bg-blue-600 text-white"
-                    : "border-slate-200 bg-white text-slate-600"
-                }`}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
+          {selectedProject && projectCums.length > 1 && (
+            <select
+              value={cumFilter}
+              onChange={(e) => setCumFilter(e.target.value)}
+              className="max-w-[130px] rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-700"
+            >
+              <option value="ALL">Mọi Cụm</option>
+              {projectCums.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
@@ -196,95 +307,208 @@ export function SearchTab({
         </div>
       )}
 
-      <div className="flex items-center justify-between px-1 text-xs text-slate-500">
-        <span>
-          Hiển thị <strong className="text-slate-900">{displayed.length}</strong> /{" "}
-          <strong className="text-slate-900">{filtered.length}</strong> file khớp
-        </span>
-      </div>
-
-      <div className="space-y-2">
-        {displayed.map((item) => {
-          const isCompleted = item.trangThai.trim() === "Hoàn thành";
-          return (
-            <div
-              key={`${item.rowNum}-${item.tenFile}`}
-              className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
+      {/* LEVEL 1: Danh sách Dự án */}
+      {!selectedProject && !query.trim() && (
+        <div className="space-y-2.5">
+          {projectSummaries.map((proj) => (
+            <button
+              key={proj.duAn}
+              type="button"
+              onClick={() => {
+                setSelectedProject(proj.duAn);
+                setSelectedStatus(null);
+                setCumFilter("ALL");
+              }}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-sm active:scale-[0.99]"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-bold text-blue-700">
-                    {item.duAn || "Chưa rõ dự án"} • {item.cumChiTiet || "Chung"}
-                  </div>
-                  <div className="break-words text-sm font-extrabold text-slate-900">
-                    {item.tenFile || "(Không tên file)"}
-                  </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <FolderKanban className="h-4 w-4 shrink-0 text-blue-600" />
+                  <span className="truncate text-sm font-extrabold text-slate-900">
+                    {proj.duAn}
+                  </span>
                 </div>
+                <div className="text-xs text-slate-500">
+                  <b className="text-slate-800">{proj.total}</b> file •{" "}
+                  <b className="text-slate-800">{proj.clusterCount}</b> cụm • HT:{" "}
+                  <b className="text-emerald-700">
+                    {proj.ht} ({proj.pctHt}%)
+                  </b>
+                  {proj.photosCount > 0 ? ` • ${proj.photosCount} file có ảnh` : ""}
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    style={{ width: `${proj.pctHt}%` }}
+                    className="h-full bg-emerald-500"
+                  />
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* LEVEL 2: Nhóm Trạng thái trong Dự án đã chọn */}
+      {selectedProject && selectedStatus === null && !query.trim() && (
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setSelectedStatus("ALL")}
+            className="flex w-full items-center justify-between rounded-2xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-left shadow-sm active:bg-blue-100"
+          >
+            <div>
+              <div className="text-sm font-extrabold text-blue-900">
+                Tất cả file của dự án
+              </div>
+              <div className="text-xs text-blue-700">
+                {projectScopedFiles.length} file
+              </div>
+            </div>
+            <ChevronRight className="h-5 w-5 text-blue-600" />
+          </button>
+
+          {statusGroups.map((g) => (
+            <button
+              key={g.status}
+              type="button"
+              onClick={() => setSelectedStatus(g.status)}
+              className="flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-left shadow-sm active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-3">
                 <span
-                  className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeClass(
-                    item.trangThai
+                  className={`h-3 w-3 rounded-full ${statusDotClass(g.status)}`}
+                />
+                <div>
+                  <div className="text-sm font-extrabold text-slate-900">
+                    {g.status}
+                  </div>
+                  <div className="text-xs text-slate-500">{g.count} file</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${badgeClass(
+                    g.status
                   )}`}
                 >
-                  {item.trangThai || "Chưa rõ"}
+                  {g.count}
                 </span>
+                <ChevronRight className="h-5 w-5 text-slate-400" />
               </div>
+            </button>
+          ))}
+        </div>
+      )}
 
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-500">
-                <div>
-                  Máy in: <span className="font-semibold text-slate-800">{item.mayIn || "—"}</span>
-                </div>
-                <div>
-                  NV cắt: <span className="font-semibold text-slate-800">{item.nvCat || "—"}</span>
-                </div>
-                <div>
-                  Giao hàng:{" "}
-                  <span className="font-semibold text-slate-800">
-                    {item.ngayGiaoHang || "—"}
-                  </span>
-                </div>
-                <div>
-                  Cao cắt:{" "}
-                  <span className="font-semibold text-slate-800">
-                    {item.chieuCaoCat || "—"}
-                  </span>
-                </div>
-              </div>
-
-              {item.ghiChu && (
-                <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">
-                  Ghi chú: {item.ghiChu}
-                </div>
-              )}
-
-              {isCompleted && canManage && (
-                <div className="flex justify-end pt-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onTriggerReprint({
-                        duAn: item.duAn,
-                        cumChiTiet: item.cumChiTiet,
-                        tenFile: item.tenFile,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 active:bg-sky-100"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    In bù (Sau BG)
-                  </button>
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {displayed.length === 0 && (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
-            <Sparkles className="mx-auto mb-2 h-6 w-6 text-slate-400" />
-            Không tìm thấy file nào khớp điều kiện lọc.
+      {/* LEVEL 3: Danh sách File + Ảnh */}
+      {showFileList && (
+        <>
+          <div className="flex items-center justify-between px-1 text-xs text-slate-500">
+            <span>
+              Hiển thị <strong className="text-slate-900">{displayedFiles.length}</strong>{" "}
+              / <strong className="text-slate-900">{matchingFiles.length}</strong> file
+            </span>
           </div>
-        )}
-      </div>
+
+          <div className="space-y-2">
+            {displayedFiles.map((item) => {
+              const isCompleted = item.trangThai.trim() === "Hoàn thành";
+              return (
+                <div
+                  key={`${item.rowNum}-${item.tenFile}`}
+                  className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-blue-700">
+                        {item.duAn || "Chưa rõ dự án"} • {item.cumChiTiet || "Chung"}
+                      </div>
+                      <div className="break-words text-sm font-extrabold text-slate-900">
+                        {item.tenFile || "(Không tên file)"}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeClass(
+                        item.trangThai
+                      )}`}
+                    >
+                      {item.trangThai || "Chưa rõ"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-500">
+                    <div>
+                      Máy in:{" "}
+                      <span className="font-semibold text-slate-800">
+                        {item.mayIn || "—"}
+                      </span>
+                    </div>
+                    <div>
+                      NV cắt:{" "}
+                      <span className="font-semibold text-slate-800">
+                        {item.nvCat || "—"}
+                      </span>
+                    </div>
+                    <div>
+                      Giao hàng:{" "}
+                      <span className="font-semibold text-slate-800">
+                        {item.ngayGiaoHang || "—"}
+                      </span>
+                    </div>
+                    <div>
+                      Cao cắt:{" "}
+                      <span className="font-semibold text-slate-800">
+                        {item.chieuCaoCat || "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {item.ghiChu && (
+                    <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">
+                      Ghi chú: {item.ghiChu}
+                    </div>
+                  )}
+
+                  <PhotoStrip
+                    items={[
+                      { url: item.anhMau || "", label: "Ảnh mẫu" },
+                      { url: item.anhBienBan || "", label: "Biên bản" },
+                      { url: item.anhFileCat || "", label: "Ảnh cắt" },
+                    ]}
+                  />
+
+                  {isCompleted && canManage && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onTriggerReprint({
+                            duAn: item.duAn,
+                            cumChiTiet: item.cumChiTiet,
+                            tenFile: item.tenFile,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 active:bg-sky-100"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        In bù (Sau BG)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {displayedFiles.length === 0 && (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
+                <Sparkles className="mx-auto mb-2 h-6 w-6 text-slate-400" />
+                Không tìm thấy file nào khớp điều kiện lọc.
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Modal thêm file hàng loạt */}
       {showAdd && (
@@ -347,7 +571,7 @@ export function SearchTab({
                   value={addFilesText}
                   onChange={(e) => setAddFilesText(e.target.value)}
                   placeholder={"FILE_001\nFILE_002\nFILE_003"}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
                 />
               </div>
 

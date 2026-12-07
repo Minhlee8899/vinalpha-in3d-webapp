@@ -104,6 +104,7 @@ export async function POST(req: NextRequest) {
       phuongAn?: string;
       thuHoiMau?: string;
       nguoiHauKy?: string;
+      anhMinhChung?: string;
       ghiChu?: string;
     };
     const duAn = String(body.duAn || "").trim();
@@ -119,6 +120,7 @@ export async function POST(req: NextRequest) {
         ? "Không có mẫu (Làm mất)"
         : String(body.thuHoiMau || "Đã thu hồi mẫu hỏng").trim();
     const nguoiHauKy = String(body.nguoiHauKy || "").trim();
+    const anhMinhChung = String(body.anhMinhChung || "").trim();
     const ghiChu = String(body.ghiChu || "").trim();
 
     if (!duAn || !cumChiTiet || !tenFileGoc || !nguoiHauKy) {
@@ -162,7 +164,7 @@ export async function POST(req: NextRequest) {
       phuongAn,
       thuHoiMau,
       nguoiHauKy,
-      "",
+      anhMinhChung,
       ghiChu,
       user.tenNv,
     ]);

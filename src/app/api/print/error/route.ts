@@ -17,6 +17,8 @@ export async function POST(req: NextRequest) {
       phuongAn?: "Bỏ" | "Cắt";
       chieuCaoCat?: number;
       klLoiGram?: number;
+      anhMau?: string;
+      anhBienBan?: string;
     };
     const tab = body.tab as ClusterTab;
     const runId = String(body.runId || "").trim();
@@ -26,6 +28,8 @@ export async function POST(req: NextRequest) {
     const phuongAn = body.phuongAn === "Cắt" ? "Cắt" : "Bỏ";
     const chieuCaoCat = Number(body.chieuCaoCat || 0);
     const klLoiGram = Math.max(0, Number(body.klLoiGram || 0));
+    const anhMau = String(body.anhMau || "").trim();
+    const anhBienBan = String(body.anhBienBan || "").trim();
 
     if (!CLUSTER_TABS.includes(tab) || !runId) {
       return NextResponse.json({ error: "Thiếu thông tin phiếu lỗi" }, { status: 400 });
@@ -70,6 +74,14 @@ export async function POST(req: NextRequest) {
         values: [[user.tenNv, vn.dateTimeStr, user.maNv, 0, 0]],
       },
     ];
+    if (anhMau || anhBienBan) {
+      const mVal = anhMau || run.anhMau || "";
+      const bVal = anhBienBan || run.anhBienBan || "";
+      updates.push({
+        range: `'${tab}'!J${run.rowNum}:M${run.rowNum}`,
+        values: [[mVal, bVal, mVal, bVal]],
+      });
+    }
 
     const projMatch = snapshot.projectRows.find(
       (p) =>
@@ -142,6 +154,9 @@ export async function POST(req: NextRequest) {
       mlRow[8] = run.tenFile;
       mlRow[9] = phuongAn;
       mlRow[10] = tinhTrangLoi || chiTietKhac || "Lỗi máy khi in";
+      mlRow[11] = anhMau || anhBienBan;
+      mlRow[12] = anhMau;
+      mlRow[13] = anhBienBan;
       mlRow[14] = run.cumChiTiet;
       mlRow[15] = "Chờ sửa";
       await appendRow("Máy lỗi", mlRow);

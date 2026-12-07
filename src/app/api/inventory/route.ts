@@ -93,12 +93,14 @@ export async function POST(req: NextRequest) {
       maVt?: string;
       soLuong?: number;
       doiTuong?: string;
+      anhChungTu?: string;
       ghiChu?: string;
     };
     const loaiPhieu = String(body.loaiPhieu || "").trim();
     const maVt = String(body.maVt || "").trim();
     const soLuong = Number(body.soLuong || 0);
     const doiTuong = String(body.doiTuong || "").trim();
+    const anhChungTu = String(body.anhChungTu || "").trim();
     const ghiChu = String(body.ghiChu || "").trim();
 
     if (!loaiPhieu || !maVt || soLuong <= 0) {
@@ -124,7 +126,7 @@ export async function POST(req: NextRequest) {
       "",
       "",
       user.tenNv,
-      "",
+      anhChungTu,
       ghiChu,
     ]);
 

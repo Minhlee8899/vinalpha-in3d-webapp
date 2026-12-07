@@ -4,6 +4,7 @@ import {
   INFLOW_TYPES,
   OUTFLOW_TYPES,
   RESOLVED_ERROR_STATES,
+  resolveImageUrl,
 } from "./constants";
 import {
   isManagerRole,
@@ -47,6 +48,8 @@ export interface PrintRun {
   klSupportGram: number;
   chayDau2: boolean;
   cumDau2: string;
+  anhMau: string;
+  anhBienBan: string;
 }
 
 export interface ProjectRow {
@@ -65,9 +68,12 @@ export interface ProjectRow {
   hoanThanhLuc: string;
   fileBiLoiGoc: string;
   nvCat: string;
+  anhFileCat: string;
   catLuc: string;
   nguoiTao: string;
   ngayGiaoHang: string;
+  anhMau?: string;
+  anhBienBan?: string;
 }
 
 export interface MachineErrorRow {
@@ -83,6 +89,9 @@ export interface MachineErrorRow {
   tenFile: string;
   phuongAn: string;
   moTaLoi: string;
+  anhLoi: string;
+  anhMau: string;
+  anhBienBan: string;
   cumChiTiet: string;
   trangThaiXuLy: string;
   ktvKhacPhuc: string;
@@ -204,6 +213,8 @@ export function parseClusterRuns(tab: ClusterTab, rows: string[][]): PrintRun[] 
       klSupportGram: parseViNumber(r[25]),
       chayDau2: String(r[26] || "").toUpperCase() === "TRUE",
       cumDau2: (r[27] || "").trim(),
+      anhMau: resolveImageUrl((r[11] || r[9] || "").trim(), tab),
+      anhBienBan: resolveImageUrl((r[12] || r[10] || "").trim(), tab),
     });
   }
   return out;
@@ -239,6 +250,7 @@ export function parseProjectRows(rows: string[][]): ProjectRow[] {
       hoanThanhLuc: (r[11] || "").trim(),
       fileBiLoiGoc: (r[12] || "").trim(),
       nvCat: (r[13] || "").trim(),
+      anhFileCat: resolveImageUrl((r[14] || "").trim(), "Dự án"),
       catLuc: (r[15] || "").trim(),
       nguoiTao: (r[16] || "").trim(),
       ngayGiaoHang: (r[19] || "").trim(),
@@ -265,6 +277,9 @@ export function parseMachineErrors(rows: string[][]): MachineErrorRow[] {
       tenFile: (r[8] || "").trim(),
       phuongAn: (r[9] || "").trim(),
       moTaLoi: (r[10] || "").trim(),
+      anhLoi: resolveImageUrl((r[11] || "").trim(), "Máy lỗi"),
+      anhMau: resolveImageUrl((r[12] || "").trim(), "Máy lỗi"),
+      anhBienBan: resolveImageUrl((r[13] || "").trim(), "Máy lỗi"),
       cumChiTiet: (r[14] || "").trim(),
       trangThaiXuLy: (r[15] || "").trim(),
       ktvKhacPhuc: (r[16] || "").trim(),
@@ -742,6 +757,21 @@ export async function buildFactoryBootstrap(
   const stats = computeDashboardStats(snapshot);
   const printOptionsByCluster = buildPrintOptionsByCluster(snapshot);
 
+  const latestRunImgByKey = new Map<
+    string,
+    { anhMau: string; anhBienBan: string }
+  >();
+  for (const r of snapshot.runs) {
+    if (!r.duAn || !r.tenFile) continue;
+    if (!r.anhMau && !r.anhBienBan) continue;
+    const key = `${r.duAn} | ${r.cumChiTiet} | ${r.tenFile}`;
+    const prev = latestRunImgByKey.get(key);
+    latestRunImgByKey.set(key, {
+      anhMau: r.anhMau || prev?.anhMau || "",
+      anhBienBan: r.anhBienBan || prev?.anhBienBan || "",
+    });
+  }
+
   const handoverItems = snapshot.runs
     .filter((r) => r.trangThai === "Chờ bàn giao")
     .map((r) => ({
@@ -755,6 +785,8 @@ export async function buildFactoryBootstrap(
       klTongGram: r.klTongGram,
       nvCapNhat: r.nvCapNhat || r.tenNv,
       capNhatLuc: r.capNhatLuc || `${r.ngay} ${r.gio}`,
+      anhMau: r.anhMau,
+      anhBienBan: r.anhBienBan,
     }))
     .sort((a, b) => a.duAn.localeCompare(b.duAn, "vi"));
 
@@ -793,6 +825,7 @@ export async function buildFactoryBootstrap(
       phuongAn: (r[9] || "").trim(),
       thuHoiMau: (r[10] || "").trim(),
       nguoiHauKy: (r[11] || "").trim(),
+      anhMinhChung: resolveImageUrl((r[12] || "").trim(), "Yêu cầu In bù"),
       ghiChu: (r[13] || "").trim(),
       nguoiDuyet: (r[14] || "").trim(),
       trangThaiLive: projMatch?.trangThai || "Chưa tạo",
@@ -814,17 +847,23 @@ export async function buildFactoryBootstrap(
 
   const slicingItems = snapshot.projectRows
     .filter((p) => p.trangThai === "Chờ cắt")
-    .map((p) => ({
-      rowNum: p.rowNum,
-      duAn: p.duAn,
-      cumChiTiet: p.cumChiTiet,
-      tenFile: p.tenFile,
-      chieuCaoCat: p.chieuCaoCat,
-      fileBiLoiGoc: p.fileBiLoiGoc,
-      nvCat: p.nvCat,
-      loiLuc: p.loiLuc,
-      ghiChu: p.ghiChu,
-    }));
+    .map((p) => {
+      const errSrcKey = `${p.duAn} | ${p.cumChiTiet} | ${p.fileBiLoiGoc || p.tenFile}`;
+      const runImg = latestRunImgByKey.get(errSrcKey);
+      return {
+        rowNum: p.rowNum,
+        duAn: p.duAn,
+        cumChiTiet: p.cumChiTiet,
+        tenFile: p.tenFile,
+        chieuCaoCat: p.chieuCaoCat,
+        fileBiLoiGoc: p.fileBiLoiGoc,
+        nvCat: p.nvCat,
+        loiLuc: p.loiLuc,
+        ghiChu: p.ghiChu,
+        anhFileCat: p.anhFileCat,
+        anhLoi: runImg?.anhMau || runImg?.anhBienBan || "",
+      };
+    });
 
   // Inventory
   const kvtRows = snapshot.data["Kho vật tư"] || [];
@@ -853,6 +892,7 @@ export async function buildFactoryBootstrap(
       soLuong: sl,
       doiTuong: (r[8] || "").trim(),
       nguoiLap: (r[11] || "").trim(),
+      anhChungTu: resolveImageUrl((r[12] || "").trim(), "Biến động Kho"),
       ghiChu: (r[13] || "").trim(),
     });
   }
@@ -906,9 +946,18 @@ export async function buildFactoryBootstrap(
     });
   }
 
-  const projectFiles = snapshot.projectRows.filter(
-    (p) => p.tenFile && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in"
-  );
+  const projectFiles = snapshot.projectRows
+    .filter(
+      (p) => p.tenFile && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in"
+    )
+    .map((p) => {
+      const img = latestRunImgByKey.get(`${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`);
+      return {
+        ...p,
+        anhMau: img?.anhMau || "",
+        anhBienBan: img?.anhBienBan || "",
+      };
+    });
   const projectNames = Array.from(
     new Set(snapshot.projectRows.map((p) => p.duAn).filter(Boolean))
   ).sort((a, b) => a.localeCompare(b, "vi"));

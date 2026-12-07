@@ -21,6 +21,7 @@ import {
 import type { AuthUser } from "./AuthGate";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import type { AllocationRow, MachineErrorRow } from "@/lib/factory";
+import { PhotoCaptureInput, PhotoStrip } from "./ImageWidgets";
 
 export type AdminSubTab =
   | "errors"
@@ -48,6 +49,7 @@ export interface InventoryTx {
   soLuong: number;
   doiTuong: string;
   nguoiLap: string;
+  anhChungTu?: string;
   ghiChu: string;
 }
 
@@ -144,6 +146,7 @@ export function AdminTab({
   const [maVt, setMaVt] = useState(materials[0]?.maVt || "");
   const [soLuong, setSoLuong] = useState("");
   const [doiTuong, setDoiTuong] = useState("");
+  const [anhChungTu, setAnhChungTu] = useState("");
   const [ghiChu, setGhiChu] = useState("");
 
   useEffect(() => {
@@ -248,6 +251,7 @@ export function AdminTab({
           maVt,
           soLuong: qty,
           doiTuong,
+          anhChungTu,
           ghiChu,
         }),
       });
@@ -256,6 +260,7 @@ export function AdminTab({
       setBanner({ type: "ok", text: `Đã lưu phiếu ${data.id || ""} vào Google Sheet` });
       setSoLuong("");
       setDoiTuong("");
+      setAnhChungTu("");
       setGhiChu("");
       await onAfterMutate();
     } catch (err) {
@@ -467,6 +472,14 @@ export function AdminTab({
                   </div>
                 )}
 
+                <PhotoStrip
+                  items={[
+                    { url: err.anhLoi, label: "Ảnh lỗi" },
+                    { url: err.anhMau, label: "Ảnh mẫu" },
+                    { url: err.anhBienBan, label: "Biên bản" },
+                  ]}
+                />
+
                 {err.bienPhapSua && (
                   <div className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800">
                     KTV ({err.ktvKhacPhuc}): {err.bienPhapSua}
@@ -589,6 +602,13 @@ export function AdminTab({
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
             />
 
+            <PhotoCaptureInput
+              label="Ảnh chứng từ kho"
+              source={`Kho - ${loaiPhieu}`}
+              value={anhChungTu}
+              onChange={setAnhChungTu}
+            />
+
             <button
               type="submit"
               disabled={busyKey === "inv-submit"}
@@ -656,6 +676,9 @@ export function AdminTab({
                   <div className="text-[11px] text-slate-500">
                     {tx.doiTuong || "—"} • {tx.nguoiLap} {tx.ghiChu ? `• ${tx.ghiChu}` : ""}
                   </div>
+                  <PhotoStrip
+                    items={[{ url: tx.anhChungTu || "", label: "Chứng từ" }]}
+                  />
                 </div>
               ))}
             </div>

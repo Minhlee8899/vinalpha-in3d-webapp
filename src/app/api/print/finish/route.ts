@@ -13,6 +13,8 @@ export async function POST(req: NextRequest) {
       runId?: string;
       klMauGram?: number;
       klSupportGram?: number;
+      anhMau?: string;
+      anhBienBan?: string;
       ghiChu?: string;
     };
     const tab = body.tab as ClusterTab;
@@ -20,6 +22,8 @@ export async function POST(req: NextRequest) {
     const klMau = Math.max(0, Number(body.klMauGram || 0));
     const klSup = Math.max(0, Number(body.klSupportGram || 0));
     const klTong = klMau + klSup;
+    const anhMau = String(body.anhMau || "").trim();
+    const anhBienBan = String(body.anhBienBan || "").trim();
 
     if (!CLUSTER_TABS.includes(tab) || !runId || klTong <= 0) {
       return NextResponse.json(
@@ -49,6 +53,14 @@ export async function POST(req: NextRequest) {
         values: [[user.tenNv, vn.dateTimeStr, user.maNv, klMau, klSup]],
       },
     ];
+    if (anhMau || anhBienBan) {
+      const mVal = anhMau || run.anhMau || "";
+      const bVal = anhBienBan || run.anhBienBan || "";
+      updates.push({
+        range: `'${tab}'!J${run.rowNum}:M${run.rowNum}`,
+        values: [[mVal, bVal, mVal, bVal]],
+      });
+    }
 
     const projMatch = snapshot.projectRows.find(
       (p) =>

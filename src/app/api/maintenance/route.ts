@@ -38,8 +38,10 @@ export async function POST(req: NextRequest) {
       bienPhapSua?: string;
       machineId?: string;
       moTa?: string;
+      anhLoi?: string;
     };
     const action = body.action;
+    const anhLoi = String(body.anhLoi || "").trim();
     const vn = getVnNowParts();
     const snapshot = await loadFactorySnapshot(true);
 
@@ -59,6 +61,10 @@ export async function POST(req: NextRequest) {
       row[6] = "Bảo trì / Sửa chữa";
       row[7] = body.moTa || "Bảo trì máy";
       row[8] = "Bảo trì";
+      if (anhLoi) {
+        row[9] = anhLoi;
+        row[11] = anhLoi;
+      }
       row[14] = user.maNv;
       await appendRow(m.cum, row);
 
@@ -74,6 +80,7 @@ export async function POST(req: NextRequest) {
       mlRow[8] = "Bảo trì";
       mlRow[9] = "Bảo trì";
       mlRow[10] = body.moTa || "Bảo trì định kỳ / kiểm tra";
+      if (anhLoi) mlRow[11] = anhLoi;
       mlRow[15] = "Chờ sửa";
       await appendRow("Máy lỗi", mlRow);
 

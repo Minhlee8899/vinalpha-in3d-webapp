@@ -15,6 +15,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import type { ClusterTab, MachineInfo, PrintOptionsTree } from "@/lib/factory";
+import { PhotoCaptureInput, PhotoStrip } from "./ImageWidgets";
 
 const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
   "Tất cả",
@@ -95,6 +96,8 @@ export function MachinesTab({
   // Finish state
   const [klMau, setKlMau] = useState("");
   const [klSup, setKlSup] = useState("0");
+  const [finAnhMau, setFinAnhMau] = useState("");
+  const [finAnhBb, setFinAnhBb] = useState("");
 
   // Error state
   const [nhomLoi, setNhomLoi] = useState("Lỗi do máy");
@@ -103,9 +106,12 @@ export function MachinesTab({
   const [phuongAn, setPhuongAn] = useState<"Bỏ" | "Cắt">("Bỏ");
   const [chieuCaoCat, setChieuCaoCat] = useState("");
   const [klLoi, setKlLoi] = useState("0");
+  const [errAnhMau, setErrAnhMau] = useState("");
+  const [errAnhBb, setErrAnhBb] = useState("");
 
   // Maintenance & Repair state
   const [maintDesc, setMaintDesc] = useState("");
+  const [maintAnh, setMaintAnh] = useState("");
   const [fixNote, setFixNote] = useState("");
   const [showHistory, setShowHistory] = useState(false);
 
@@ -118,13 +124,18 @@ export function MachinesTab({
     setMsg(null);
     setKlMau("");
     setKlSup("0");
+    setFinAnhMau("");
+    setFinAnhBb("");
     setNhomLoi("Lỗi do máy");
     setTinhTrangLoi("");
     setChiTietKhac("");
     setPhuongAn("Bỏ");
     setChieuCaoCat("");
     setKlLoi("0");
+    setErrAnhMau("");
+    setErrAnhBb("");
     setMaintDesc("");
+    setMaintAnh("");
     setFixNote("");
     setShowHistory(false);
     setChayDau2(false);
@@ -244,6 +255,8 @@ export function MachinesTab({
           runId: activeRunId,
           klMauGram: Number(klMau),
           klSupportGram: Number(klSup || 0),
+          anhMau: finAnhMau,
+          anhBienBan: finAnhBb,
         }),
       });
       const json = await res.json();
@@ -278,6 +291,8 @@ export function MachinesTab({
           phuongAn,
           chieuCaoCat: phuongAn === "Cắt" ? Number(chieuCaoCat) : 0,
           klLoiGram: Number(klLoi || 0),
+          anhMau: errAnhMau,
+          anhBienBan: errAnhBb,
         }),
       });
       const json = await res.json();
@@ -337,6 +352,7 @@ export function MachinesTab({
           action: "report_maintenance",
           machineId: selectedMachine.id,
           moTa: maintDesc,
+          anhLoi: maintAnh,
         }),
       });
       const json = await res.json();
@@ -653,6 +669,20 @@ export function MachinesTab({
                         className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold text-slate-900"
                       />
                     </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <PhotoCaptureInput
+                        label="Ảnh mẫu"
+                        source={`${selectedMachine.tenMay} - Hoàn thành`}
+                        value={finAnhMau}
+                        onChange={setFinAnhMau}
+                      />
+                      <PhotoCaptureInput
+                        label="Ảnh biên bản"
+                        source={`${selectedMachine.tenMay} - Biên bản`}
+                        value={finAnhBb}
+                        onChange={setFinAnhBb}
+                      />
+                    </div>
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -789,6 +819,21 @@ export function MachinesTab({
                         />
                       </div>
                     )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <PhotoCaptureInput
+                        label="Ảnh lỗi / mẫu"
+                        source={`${selectedMachine.tenMay} - Lỗi`}
+                        value={errAnhMau}
+                        onChange={setErrAnhMau}
+                      />
+                      <PhotoCaptureInput
+                        label="Ảnh biên bản"
+                        source={`${selectedMachine.tenMay} - Biên bản lỗi`}
+                        value={errAnhBb}
+                        onChange={setErrAnhBb}
+                      />
+                    </div>
 
                     <div className="flex gap-2">
                       <button
@@ -963,6 +1008,12 @@ export function MachinesTab({
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                       />
                     </div>
+                    <PhotoCaptureInput
+                      label="Ảnh tình trạng máy"
+                      source={`${selectedMachine.tenMay} - Bảo trì`}
+                      value={maintAnh}
+                      onChange={setMaintAnh}
+                    />
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -999,6 +1050,17 @@ export function MachinesTab({
                     Người báo: {selectedMachine.openError?.nhanVien || "—"} • KTV:{" "}
                     {selectedMachine.openError?.ktvKhacPhuc || "Chưa nhận"}
                   </div>
+                  {selectedMachine.openError && (
+                    <div className="mt-2">
+                      <PhotoStrip
+                        items={[
+                          { url: selectedMachine.openError.anhLoi, label: "Ảnh lỗi" },
+                          { url: selectedMachine.openError.anhMau, label: "Ảnh mẫu" },
+                          { url: selectedMachine.openError.anhBienBan, label: "Biên bản" },
+                        ]}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {canFix && selectedMachine.openError ? (
@@ -1076,6 +1138,12 @@ export function MachinesTab({
                           {r.ngay} {r.gio} • {r.tenNv}
                           {r.klTongGram > 0 ? ` • ${r.klTongGram}g` : ""}
                         </div>
+                        <PhotoStrip
+                          items={[
+                            { url: r.anhMau, label: "Mẫu" },
+                            { url: r.anhBienBan, label: "Biên bản" },
+                          ]}
+                        />
                       </div>
                     ))}
                   </div>

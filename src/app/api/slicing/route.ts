@@ -45,10 +45,12 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       rowNum?: number;
       action?: "done" | "reprint";
+      anhFileCat?: string;
       ghiChu?: string;
     };
     const rowNum = Number(body.rowNum || 0);
     const action = body.action || "done";
+    const anhFileCat = String(body.anhFileCat || "").trim();
     if (!rowNum) {
       return NextResponse.json({ error: "Thiếu rowNum" }, { status: 400 });
     }
@@ -74,6 +76,12 @@ export async function POST(req: NextRequest) {
         range: `'Dự án'!P${rowNum}`,
         values: [[vn.dateTimeStr]],
       });
+      if (anhFileCat) {
+        updates.push({
+          range: `'Dự án'!O${rowNum}`,
+          values: [[anhFileCat]],
+        });
+      }
       await batchUpdateCells(updates, ["Dự án"]);
       await appendAuditLog({
         nghiepVu: "Kỹ sư đã cắt file",
