@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, isSlicerRole } from "@/lib/auth";
 import { loadFactorySnapshot } from "@/lib/factory";
 import { appendAuditLog, batchUpdateCells, getVnNowParts } from "@/lib/sheets";
+import { notifySlicingResult } from "@/lib/telegram";
 
 export async function GET() {
   const user = getCurrentUser();
@@ -93,6 +94,16 @@ export async function POST(req: NextRequest) {
         nguoiThucHien: user.tenNv,
         ghiChu: body.ghiChu || "",
       });
+      await notifySlicingResult({
+        action: "done",
+        duAn: row.duAn,
+        cumChiTiet: row.cumChiTiet,
+        tenFile: row.tenFile,
+        chieuCaoCat: row.chieuCaoCat,
+        ksSlicing: user.tenNv,
+        ghiChu: body.ghiChu || "",
+        anhUrl: anhFileCat || row.anhFileCat,
+      });
     } else {
       updates.push({
         range: `'Dự án'!D${rowNum}`,
@@ -111,6 +122,14 @@ export async function POST(req: NextRequest) {
         chiTiet: row.tenFile,
         trangThaiMoi: "Chờ in lại (Bỏ)",
         nguoiThucHien: user.tenNv,
+        ghiChu: body.ghiChu || "In lại từ đầu",
+      });
+      await notifySlicingResult({
+        action: "reprint",
+        duAn: row.duAn,
+        cumChiTiet: row.cumChiTiet,
+        tenFile: row.tenFile,
+        ksSlicing: user.tenNv,
         ghiChu: body.ghiChu || "In lại từ đầu",
       });
     }

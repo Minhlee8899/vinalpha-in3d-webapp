@@ -265,6 +265,103 @@ export async function appendRow(
   return appendRows(tab, [row]);
 }
 
+export async function ensureTabExists(
+  tabName: string,
+  headers: string[]
+): Promise<void> {
+  const token = await getAccessToken();
+  const metaRes = await fetchWithRetry(
+    `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}?fields=sheets.properties.title`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const metaJson = (await metaRes.json()) as {
+    sheets?: Array<{ properties?: { title?: string } }>;
+    error?: unknown;
+  };
+  if (!metaRes.ok || metaJson.error) {
+    throw new Error(
+      `Sheets metadata error: ${JSON.stringify(metaJson.error || metaJson)}`
+    );
+  }
+  const exists = (metaJson.sheets || []).some(
+    (s) => s.properties?.title === tabName
+  );
+  if (exists) return;
+
+  const createRes = await fetchWithRetry(
+    `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}:batchUpdate`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        requests: [{ addSheet: { properties: { title: tabName } } }],
+      }),
+    }
+  );
+  const createJson = (await createRes.json()) as { error?: unknown };
+  if (!createRes.ok || createJson.error) {
+    throw new Error(
+      `Sheets addSheet error (${tabName}): ${JSON.stringify(createJson.error || createJson)}`
+    );
+  }
+
+  if (headers.length > 0) {
+    const hdrRange = encodeURIComponent(`'${tabName}'!A1`);
+    await fetchWithRetry(
+      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${hdrRange}?valueInputOption=USER_ENTERED`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ values: [headers] }),
+      }
+    );
+  }
+  invalidateCache([tabName]);
+}
+
+export async function overwriteTabRows(
+  tabName: string,
+  rows: CellValue[][]
+): Promise<void> {
+  const token = await getAccessToken();
+  const clearRange = encodeURIComponent(`'${tabName}'!A:Z`);
+  await fetchWithRetry(
+    `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${clearRange}:clear`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+
+  if (rows.length > 0) {
+    const putRange = encodeURIComponent(`'${tabName}'!A1`);
+    const putRes = await fetchWithRetry(
+      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${putRange}?valueInputOption=USER_ENTERED`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ values: rows }),
+      }
+    );
+    const putJson = (await putRes.json()) as { error?: unknown };
+    if (!putRes.ok || putJson.error) {
+      throw new Error(
+        `Sheets overwrite error (${tabName}): ${JSON.stringify(putJson.error || putJson)}`
+      );
+    }
+  }
+  invalidateCache([tabName]);
+}
+
 export async function batchUpdateCells(
   updates: Array<{ range: string; values: CellValue[][] }>,
   tabsToInvalidate: string[]

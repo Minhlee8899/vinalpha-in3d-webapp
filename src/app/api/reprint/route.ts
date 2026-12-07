@@ -8,6 +8,7 @@ import {
   getVnNowParts,
   shortUid,
 } from "@/lib/sheets";
+import { notifyReprintApproved } from "@/lib/telegram";
 
 export async function GET() {
   const user = getCurrentUser();
@@ -200,6 +201,17 @@ export async function POST(req: NextRequest) {
       trangThaiMoi: newStatus,
       nguoiThucHien: user.tenNv,
       ghiChu: `${nguyenNhan} | ${thuHoiMau} | HK: ${nguoiHauKy}${ghiChu ? ` | ${ghiChu}` : ""}`,
+    });
+
+    await notifyReprintApproved({
+      duAn,
+      cumChiTiet,
+      tenFileInBu,
+      nguyenNhan,
+      phuongAn,
+      nguoiHauKy,
+      nguoiDuyet: user.tenNv,
+      anhUrl: anhMinhChung,
     });
 
     return NextResponse.json({ ok: true, id, tenFileInBu });

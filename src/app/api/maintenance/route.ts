@@ -8,6 +8,11 @@ import {
   getVnNowParts,
   shortUid,
 } from "@/lib/sheets";
+import {
+  notifyMaintenanceClaimed,
+  notifyMaintenanceCreated,
+  notifyMaintenanceResolved,
+} from "@/lib/telegram";
 
 export async function GET() {
   const user = getCurrentUser();
@@ -92,6 +97,13 @@ export async function POST(req: NextRequest) {
         nguoiThucHien: user.tenNv,
         ghiChu: body.moTa || "",
       });
+      await notifyMaintenanceCreated({
+        tenMay: m.tenMay,
+        cum: m.cum,
+        moTa: body.moTa || "Bảo trì định kỳ / kiểm tra",
+        nvBao: user.tenNv,
+        anhUrl: anhLoi,
+      });
       return NextResponse.json({ ok: true });
     }
 
@@ -128,6 +140,12 @@ export async function POST(req: NextRequest) {
         trangThaiMoi: "Đang sửa",
         nguoiThucHien: user.tenNv,
         ghiChu: errRow.moTaLoi,
+      });
+      await notifyMaintenanceClaimed({
+        tenMay: errRow.tenMay,
+        cum: errRow.cum,
+        moTa: errRow.moTaLoi,
+        ktv: user.tenNv,
       });
     } else if (action === "resolve") {
       const bienPhap = String(body.bienPhapSua || "").trim();
@@ -189,6 +207,13 @@ export async function POST(req: NextRequest) {
         trangThaiMoi: "Rảnh",
         nguoiThucHien: user.tenNv,
         ghiChu: `Phiếu ${errRow.id}`,
+      });
+      await notifyMaintenanceResolved({
+        tenMay: errRow.tenMay,
+        cum: tab,
+        moTa: errRow.moTaLoi,
+        bienPhapSua: bienPhap,
+        ktv: user.tenNv,
       });
     }
 

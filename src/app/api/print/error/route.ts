@@ -3,6 +3,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { ERROR_GROUPS, validateErrorDescription } from "@/lib/constants";
 import { ClusterTab, CLUSTER_TABS, loadFactorySnapshot } from "@/lib/factory";
 import { appendAuditLog, appendRow, batchUpdateCells, getVnNowParts } from "@/lib/sheets";
+import {
+  notifyFileErrorDrop,
+  notifyFileNeedCut,
+  notifyMachineError,
+} from "@/lib/telegram";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
@@ -262,6 +267,57 @@ export async function POST(req: NextRequest) {
       nguoiThucHien: user.tenNv,
       ghiChu: `${nhomLoi} • ${tinhTrangLoi}${storedChiTietKhac ? ` — ${storedChiTietKhac}` : ""}`,
     });
+
+    const tgTasks: Promise<unknown>[] = [];
+    const descForTg =
+      storedChiTietKhac && storedChiTietKhac !== tinhTrangLoi
+        ? `${tinhTrangLoi} — ${storedChiTietKhac}`
+        : tinhTrangLoi;
+    if (nhomLoi === "Lỗi do máy") {
+      tgTasks.push(
+        notifyMachineError({
+          tenMay: run.tenMay,
+          cum: tab,
+          duAn: run.duAn,
+          cumChiTiet: run.cumChiTiet,
+          tenFile: run.tenFile,
+          moTaLoi: descForTg,
+          nvBao: user.tenNv,
+          anhUrl: storedBienBan || anhMau,
+        })
+      );
+    }
+    if (phuongAn === "Cắt") {
+      tgTasks.push(
+        notifyFileNeedCut({
+          duAn: run.duAn,
+          cumChiTiet: run.cumChiTiet,
+          partA: `${run.tenFile} A`,
+          partB: `${run.tenFile} B`,
+          chieuCaoCat,
+          tenMay: run.tenMay,
+          nguoiBao: user.tenNv,
+          nvCat: projMatch?.nvCat,
+          anhUrl: anhMau,
+        })
+      );
+    } else if (nhomLoi === "Lỗi do file") {
+      tgTasks.push(
+        notifyFileErrorDrop({
+          duAn: run.duAn,
+          cumChiTiet: run.cumChiTiet,
+          tenFile: run.tenFile,
+          tenMay: run.tenMay,
+          nguyenNhan: descForTg,
+          nguoiBao: user.tenNv,
+          nvCat: projMatch?.nvCat,
+          anhUrl: storedBienBan || anhMau,
+        })
+      );
+    }
+    if (tgTasks.length > 0) {
+      await Promise.allSettled(tgTasks);
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err) {

@@ -8,6 +8,7 @@ import {
   parseViNumber,
   shortUid,
 } from "@/lib/sheets";
+import { notifyLowStock } from "@/lib/telegram";
 
 export async function GET() {
   const user = getCurrentUser();
@@ -141,6 +142,40 @@ export async function POST(req: NextRequest) {
       nguoiThucHien: user.tenNv,
       ghiChu: `Phiếu ${id}${ghiChu ? ` | ${ghiChu}` : ""}`,
     });
+
+    if (OUTFLOW_TYPES.has(loaiPhieu)) {
+      try {
+        const snapshot = await loadFactorySnapshot(true);
+        const kvtRows = snapshot.data["Kho vật tư"] || [];
+        const bdRows = snapshot.data["Biến động Kho"] || [];
+        const matRow = kvtRows.find((r, i) => i > 0 && (r[0] || "").trim() === maVt);
+        if (matRow) {
+          const dinhMuc = parseViNumber(matRow[4]);
+          if (dinhMuc > 0) {
+            let delta = 0;
+            for (let i = 1; i < bdRows.length; i++) {
+              const r = bdRows[i];
+              if ((r?.[4] || "").trim() !== maVt) continue;
+              const lp = (r?.[3] || "").trim();
+              const q = parseViNumber(r?.[5]);
+              if (INFLOW_TYPES.has(lp)) delta += q;
+              else if (OUTFLOW_TYPES.has(lp)) delta -= q;
+            }
+            const newStock = Number((parseViNumber(matRow[5]) + delta).toFixed(2));
+            if (newStock <= dinhMuc) {
+              await notifyLowStock({
+                maVt,
+                tenVt: (matRow[1] || "").trim(),
+                donVi: (matRow[3] || "").trim(),
+                tonMoi: newStock,
+                dinhMuc,
+                nguoiLap: user.tenNv,
+              });
+            }
+          }
+        }
+      } catch {}
+    }
 
     return NextResponse.json({ ok: true, id });
   } catch (err) {

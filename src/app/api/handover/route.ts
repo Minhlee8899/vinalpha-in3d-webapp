@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { ClusterTab, CLUSTER_TABS, loadFactorySnapshot } from "@/lib/factory";
 import { appendAuditLog, appendRow, batchUpdateCells, getVnNowParts } from "@/lib/sheets";
+import { notifyFileNeedCut } from "@/lib/telegram";
 
 export async function GET() {
   const user = getCurrentUser();
@@ -204,6 +205,20 @@ export async function POST(req: NextRequest) {
         nguoiThucHien: user.tenNv,
         ghiChu: `${pa}: ${body.lyDo || "Không nhận mẫu"}`,
       });
+      if (pa === "Cắt") {
+        await notifyFileNeedCut({
+          duAn: run.duAn,
+          cumChiTiet: run.cumChiTiet,
+          partA: `${run.tenFile} A`,
+          partB: `${run.tenFile} B`,
+          chieuCaoCat: cao,
+          tenMay: run.tenMay,
+          nguoiBao: user.tenNv,
+          nvCat: projMatch?.nvCat,
+          source: "Hậu kỳ trả về",
+          anhUrl: run.anhMau,
+        });
+      }
     }
 
     return NextResponse.json({ ok: true });

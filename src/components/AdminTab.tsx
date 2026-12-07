@@ -22,6 +22,7 @@ import type { AuthUser } from "./AuthGate";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import type { AllocationRow, MachineErrorRow, ProjectRow } from "@/lib/factory";
 import { DeckThumb, PhotoCaptureInput, PhotoStrip, type PhotoItem } from "./ImageWidgets";
+import { TelegramSettingsPanel } from "./TelegramSettingsPanel";
 
 export type AdminSubTab =
   | "errors"
@@ -978,6 +979,8 @@ export function AdminTab({
               </button>
             </div>
           </div>
+
+          {canManage && <TelegramSettingsPanel />}
         </div>
       )}
 
