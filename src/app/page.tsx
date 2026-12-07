@@ -125,14 +125,20 @@ export default function HomePage() {
 
   const [qrOpen, setQrOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [liveClock, setLiveClock] = useState("");
   const syncingRef = useRef(false);
   const lastSyncMsRef = useRef(0);
+  const lastFingerprintRef = useRef("");
+  const failStreakRef = useRef(0);
+  const bcRef = useRef<BroadcastChannel | null>(null);
 
-  const syncFactory = useCallback(async (fresh = false) => {
+  const syncFactory = useCallback(async (fresh = false, silent = false) => {
     if (syncingRef.current && !fresh) return;
     syncingRef.current = true;
-    setSyncing(true);
-    setSyncError(null);
+    if (!silent) {
+      setSyncing(true);
+      setSyncError(null);
+    }
     try {
       const res = await fetch(`/api/factory${fresh ? "?fresh=1" : ""}`, {
         cache: "no-store",
@@ -150,19 +156,34 @@ export default function HomePage() {
         throw new Error(data.error || "Không thể đồng bộ Google Sheets");
       }
       const typed = data as FactoryBootstrap;
+      failStreakRef.current = 0;
       lastSyncMsRef.current = Date.now();
-      setFactory(typed);
-      setSelectedMachine((prev) =>
-        prev ? typed.machines.find((item) => item.id === prev.id) || null : null
-      );
-      try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify(typed));
-      } catch {}
+      setSyncError(null);
+
+      const fingerprint = JSON.stringify({ ...typed, fetchedAt: "" });
+      if (fresh || fingerprint !== lastFingerprintRef.current) {
+        lastFingerprintRef.current = fingerprint;
+        setFactory(typed);
+        setSelectedMachine((prev) =>
+          prev ? typed.machines.find((item) => item.id === prev.id) || null : null
+        );
+        try {
+          localStorage.setItem(CACHE_KEY, JSON.stringify(typed));
+        } catch {}
+      }
+      if (fresh && bcRef.current) {
+        try {
+          bcRef.current.postMessage({ type: "mutated", at: Date.now() });
+        } catch {}
+      }
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : "Mất kết nối máy chủ");
+      failStreakRef.current += 1;
+      if (!silent || failStreakRef.current >= 3) {
+        setSyncError(err instanceof Error ? err.message : "Mất kết nối máy chủ");
+      }
     } finally {
       syncingRef.current = false;
-      setSyncing(false);
+      if (!silent) setSyncing(false);
     }
   }, []);
 
@@ -196,31 +217,76 @@ export default function HomePage() {
     };
   }, []);
 
+  // Continuous 1-second Vietnam live clock
+  useEffect(() => {
+    const fmt = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    const tick = () => setLiveClock(fmt.format(new Date()));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
+
   useEffect(() => {
     if (!user) return;
-    void syncFactory(false);
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
 
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void syncFactory(false);
-      }
-    }, 10000);
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const delay =
+        failStreakRef.current === 0
+          ? 2000
+          : failStreakRef.current === 1
+          ? 5000
+          : 10000;
+      timerId = setTimeout(async () => {
+        if (cancelled) return;
+        if (document.visibilityState === "visible") {
+          await syncFactory(false, true);
+        }
+        scheduleNext();
+      }, delay);
+    };
+
+    void syncFactory(false, false).finally(() => {
+      scheduleNext();
+    });
 
     const handleWakeup = () => {
       if (
         document.visibilityState === "visible" &&
-        Date.now() - lastSyncMsRef.current > 3000
+        Date.now() - lastSyncMsRef.current > 1500
       ) {
-        void syncFactory(false);
+        void syncFactory(false, true);
       }
     };
     window.addEventListener("focus", handleWakeup);
     document.addEventListener("visibilitychange", handleWakeup);
 
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      bc = new BroadcastChannel("vinalpha_live_sync");
+      bcRef.current = bc;
+      bc.onmessage = () => {
+        void syncFactory(true, true);
+      };
+    }
+
     return () => {
-      clearInterval(timer);
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
       window.removeEventListener("focus", handleWakeup);
       document.removeEventListener("visibilitychange", handleWakeup);
+      if (bc) {
+        bc.close();
+        if (bcRef.current === bc) bcRef.current = null;
+      }
     };
   }, [user, syncFactory]);
 
@@ -388,14 +454,14 @@ export default function HomePage() {
                   {ROUTE_TITLES[activeRoute]}
                 </h1>
                 <span
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700"
-                  title="Tự động đồng bộ mỗi 10 giây"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
+                  title="Đồng hồ chạy từng giây • Tự đồng bộ nền mỗi 2 giây"
                 >
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                  Live
-                  {factory?.fetchedAt && (
-                    <span className="hidden text-slate-500 sm:inline">
-                      • {factory.fetchedAt.split(" ")[1] || factory.fetchedAt}
+                  <span>Live</span>
+                  {liveClock && (
+                    <span className="font-mono tabular-nums text-slate-700">
+                      {liveClock}
                     </span>
                   )}
                 </span>

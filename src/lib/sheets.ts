@@ -17,7 +17,7 @@ let inflightToken: Promise<string> | null = null;
 
 const sheetCache = new Map<string, { data: string[][]; expiresAt: number }>();
 const inflightBatch = new Map<string, Promise<Record<string, string[][]>>>();
-const CACHE_TTL_MS = 6000;
+const CACHE_TTL_MS = 2000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -179,33 +179,49 @@ export async function batchGetTabs(
     let pending = inflightBatch.get(batchKey);
     if (!pending) {
       pending = (async () => {
-        const token = await getAccessToken();
-        const ranges = missing
-          .map((t) => encodeURIComponent(`'${t}'`))
-          .join("&ranges=");
-        const res = await fetchWithRetry(
-          `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchGet?ranges=${ranges}`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
-        const json = (await res.json()) as {
-          valueRanges?: Array<{ values?: string[][] }>;
-          error?: unknown;
-        };
-        if (!res.ok || json.error) {
-          throw new Error(
-            `Sheets batchGet error: ${JSON.stringify(json.error || json)}`
+        try {
+          const token = await getAccessToken();
+          const ranges = missing
+            .map((t) => encodeURIComponent(`'${t}'`))
+            .join("&ranges=");
+          const res = await fetchWithRetry(
+            `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchGet?ranges=${ranges}`,
+            { headers: { Authorization: `Bearer ${token}` } }
           );
+          const json = (await res.json()) as {
+            valueRanges?: Array<{ values?: string[][] }>;
+            error?: unknown;
+          };
+          if (!res.ok || json.error) {
+            throw new Error(
+              `Sheets batchGet error: ${JSON.stringify(json.error || json)}`
+            );
+          }
+          const expiresAt = Date.now() + CACHE_TTL_MS;
+          const fetched: Record<string, string[][]> = {};
+          for (let i = 0; i < missing.length; i++) {
+            const rows = (json.valueRanges?.[i]?.values || []).map((r) =>
+              r.map((c) => String(c ?? ""))
+            );
+            fetched[missing[i]] = rows;
+            sheetCache.set(missing[i], { data: rows, expiresAt });
+          }
+          return fetched;
+        } catch (err) {
+          // Stale-if-error resilience so transient 429s never crash live polling
+          const allHaveStale = missing.every((t) => sheetCache.has(t));
+          if (allHaveStale) {
+            const recoveryExpiry = Date.now() + 4000;
+            const staleOut: Record<string, string[][]> = {};
+            for (const t of missing) {
+              const cached = sheetCache.get(t)!;
+              sheetCache.set(t, { data: cached.data, expiresAt: recoveryExpiry });
+              staleOut[t] = cached.data;
+            }
+            return staleOut;
+          }
+          throw err;
         }
-        const expiresAt = Date.now() + CACHE_TTL_MS;
-        const fetched: Record<string, string[][]> = {};
-        for (let i = 0; i < missing.length; i++) {
-          const rows = (json.valueRanges?.[i]?.values || []).map((r) =>
-            r.map((c) => String(c ?? ""))
-          );
-          fetched[missing[i]] = rows;
-          sheetCache.set(missing[i], { data: rows, expiresAt });
-        }
-        return fetched;
       })().finally(() => {
         inflightBatch.delete(batchKey);
       });
