@@ -106,6 +106,10 @@ export function isTopBossRole(vaiTro: string): boolean {
   ].includes(vaiTro.trim());
 }
 
+export function isPostProcessLeadRole(vaiTro: string): boolean {
+  return vaiTro.trim() === "Trưởng ca Hậu kỳ";
+}
+
 export function isSlicerRole(vaiTro: string): boolean {
   return vaiTro.trim() === "Kỹ sư slicing" || isManagerRole(vaiTro);
 }
@@ -121,6 +125,7 @@ export function isTechRole(vaiTro: string): boolean {
 export const ROLE_OPTIONS = [
   "Nhân viên vận hành",
   "Trưởng ca",
+  "Trưởng ca Hậu kỳ",
   "Kỹ sư slicing",
   "Chuyên viên bảo trì và bảo dưỡng",
   "Trưởng Bộ phận In 3D",

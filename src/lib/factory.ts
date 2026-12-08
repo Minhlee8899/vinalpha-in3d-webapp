@@ -9,6 +9,7 @@ import {
 } from "./constants";
 import {
   isManagerRole,
+  isPostProcessLeadRole,
   isSlicerRole,
   isTechRole,
   isTopBossRole,
@@ -126,6 +127,7 @@ export interface MachineErrorRow {
   ktvKhacPhuc: string;
   bienPhapSua: string;
   hoanTatLuc: string;
+  anhSuaXong?: string;
 }
 
 export interface MachineInfo {
@@ -249,7 +251,10 @@ function summarizeReportBucket(label: string, bucket: PrintRun[]): ReportMetrics
   for (const r of bucket) {
     const g = r.klTongGram || 0;
     const isHt = r.trangThai === "Hoàn thành" || r.trangThai === "Đạt";
-    const isBg = r.trangThai === "Chờ bàn giao";
+    const isBg =
+      r.trangThai === "Chờ bàn giao" ||
+      r.trangThai === "Chờ Hậu kỳ nhận" ||
+      r.trangThai === "Chờ Slicing duyệt trả về";
     const isErr = r.trangThai === "Lỗi" || r.trangThai === "Không đạt";
     if (isHt) {
       ht++;
@@ -546,6 +551,7 @@ export function parseMachineErrors(rows: string[][]): MachineErrorRow[] {
       ktvKhacPhuc: (r[16] || "").trim(),
       bienPhapSua: (r[17] || "").trim(),
       hoanTatLuc: (r[18] || "").trim(),
+      anhSuaXong: resolveImageUrl((r[24] || "").trim(), "Máy lỗi"),
     });
   }
   return out;
@@ -818,13 +824,19 @@ export function computeDashboardStats(
       const files = validProjectFiles.filter((p) => p.duAn === duAn);
       const totalFiles = files.length;
       const htFiles = files.filter((p) => p.trangThai === "Hoàn thành").length;
-      const bgFiles = files.filter((p) => p.trangThai === "Chờ bàn giao").length;
+      const bgFiles = files.filter((p) =>
+        ["Chờ bàn giao", "Chờ Hậu kỳ nhận"].includes(p.trangThai)
+      ).length;
       const ingFiles = files.filter((p) => p.trangThai === "Đang in").length;
       const waitFiles = Math.max(0, totalFiles - htFiles - bgFiles - ingFiles);
 
       const pRuns = runs.filter((r) => r.duAn === duAn);
       const mauDat = pRuns.filter((r) => ["Đạt", "Hoàn thành"].includes(r.trangThai)).length;
-      const mauChoBG = pRuns.filter((r) => r.trangThai === "Chờ bàn giao").length;
+      const mauChoBG = pRuns.filter((r) =>
+        ["Chờ bàn giao", "Chờ Hậu kỳ nhận", "Chờ Slicing duyệt trả về"].includes(
+          r.trangThai
+        )
+      ).length;
       const mauLoi = pRuns.filter((r) => ["Không đạt", "Lỗi"].includes(r.trangThai)).length;
 
       const klDatKg =
@@ -833,7 +845,11 @@ export function computeDashboardStats(
           .reduce((s, r) => s + r.klTongGram, 0) / 1000;
       const klChoBgKg =
         pRuns
-          .filter((r) => r.trangThai === "Chờ bàn giao")
+          .filter((r) =>
+            ["Chờ bàn giao", "Chờ Hậu kỳ nhận", "Chờ Slicing duyệt trả về"].includes(
+              r.trangThai
+            )
+          )
           .reduce((s, r) => s + r.klTongGram, 0) / 1000;
       const klLoiKg =
         pRuns
@@ -896,11 +912,21 @@ export function computeDashboardStats(
             (!p.tenFile || p.trangThai === "Chờ nhập file")
         );
         const cHt = cFiles.filter((f) => f.trangThai === "Hoàn thành").length;
-        const cBg = cFiles.filter((f) => f.trangThai === "Chờ bàn giao").length;
+        const cBg = cFiles.filter((f) =>
+          ["Chờ bàn giao", "Chờ Hậu kỳ nhận"].includes(f.trangThai)
+        ).length;
         const cIng = cFiles.filter((f) => f.trangThai === "Đang in").length;
         const cWait = Math.max(0, cFiles.length - cHt - cBg - cIng);
         const cTotalRuns = cRuns.filter((r) =>
-          ["Đạt", "Hoàn thành", "Chờ bàn giao", "Không đạt", "Lỗi"].includes(r.trangThai)
+          [
+            "Đạt",
+            "Hoàn thành",
+            "Chờ bàn giao",
+            "Chờ Hậu kỳ nhận",
+            "Chờ Slicing duyệt trả về",
+            "Không đạt",
+            "Lỗi",
+          ].includes(r.trangThai)
         ).length;
         const cErrRuns = cRuns.filter((r) =>
           ["Không đạt", "Lỗi"].includes(r.trangThai)
@@ -926,7 +952,11 @@ export function computeDashboardStats(
         const klChoBgKg = Number(
           (
             cRuns
-              .filter((r) => r.trangThai === "Chờ bàn giao")
+              .filter((r) =>
+                ["Chờ bàn giao", "Chờ Hậu kỳ nhận", "Chờ Slicing duyệt trả về"].includes(
+                  r.trangThai
+                )
+              )
               .reduce((s, r) => s + r.klTongGram, 0) / 1000
           ).toFixed(2)
         );
@@ -1001,7 +1031,11 @@ export function computeDashboardStats(
   const factoryFileTotals = {
     hoanThanh: validProjectFiles.filter((p) => p.trangThai === "Hoàn thành").length,
     dangIn: validProjectFiles.filter((p) => p.trangThai === "Đang in").length,
-    choBanGiao: validProjectFiles.filter((p) => p.trangThai === "Chờ bàn giao").length,
+    choBanGiao: validProjectFiles.filter((p) =>
+      ["Chờ bàn giao", "Chờ Hậu kỳ nhận", "Chờ Slicing duyệt trả về"].includes(
+        p.trangThai
+      )
+    ).length,
     chuaIn: validProjectFiles.filter((p) =>
       ["Chờ in", "Chờ in lại (Bỏ)", "Chờ cắt", "Đã cắt", "Chưa hoàn thành"].includes(
         p.trangThai
@@ -1100,7 +1134,16 @@ export function buildPrintOptionsByCluster(
 
   const blockedKeys = new Set<string>();
   for (const r of runs) {
-    if (["Đang in", "Chờ bàn giao", "Hoàn thành", "Đạt"].includes(r.trangThai)) {
+    if (
+      [
+        "Đang in",
+        "Chờ bàn giao",
+        "Chờ Hậu kỳ nhận",
+        "Chờ Slicing duyệt trả về",
+        "Hoàn thành",
+        "Đạt",
+      ].includes(r.trangThai)
+    ) {
       blockedKeys.add(`${r.duAn} | ${r.cumChiTiet} | ${r.tenFile}`);
     }
   }
@@ -1247,8 +1290,13 @@ export async function buildFactoryBootstrap(
     }
   }
 
+  const handoverStatuses = new Set([
+    "Chờ bàn giao",
+    "Chờ Hậu kỳ nhận",
+    "Chờ Slicing duyệt trả về",
+  ]);
   const handoverItems = snapshot.runs
-    .filter((r) => r.trangThai === "Chờ bàn giao")
+    .filter((r) => handoverStatuses.has(r.trangThai))
     .map((r) => ({
       tab: r.tab,
       rowNum: r.rowNum,
@@ -1262,6 +1310,11 @@ export async function buildFactoryBootstrap(
       capNhatLuc: r.capNhatLuc || `${r.ngay} ${r.gio}`,
       anhMau: r.anhMau,
       anhBienBan: r.anhBienBan,
+      trangThai: r.trangThai,
+      phuongAn: r.phuongAn,
+      chieuCaoCat: r.chieuCaoCat,
+      tinhTrangLoi: r.tinhTrangLoi,
+      nguoiTraVe: r.nhomLoi === "Hậu kỳ trả về" ? r.nvCapNhat : "",
     }))
     .sort((a, b) => a.duAn.localeCompare(b.duAn, "vi"));
 
@@ -1706,6 +1759,8 @@ export async function buildFactoryBootstrap(
       isBoss: teamContext.isBoss,
       canCreateOrEditProject: teamContext.canCreateOrEditProject,
       canFillProjectFiles: teamContext.canFillProjectFiles,
+      canConfirmHauKy:
+        teamContext.isBoss || isPostProcessLeadRole(teamContext.vaiTro),
     },
     teams,
     teamContext,

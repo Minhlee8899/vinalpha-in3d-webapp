@@ -204,7 +204,9 @@ export async function POST(req: NextRequest) {
       "",
       "",
       user.tenNv,
-      loaiPhieu === "Chia nhựa cho Cụm" ? "" : anhChungTu,
+      loaiPhieu === "Chia nhựa cho Cụm" || loaiPhieu === "Lấy nhựa lắp máy"
+        ? ""
+        : anhChungTu,
       storedGhiChu,
     ]);
 

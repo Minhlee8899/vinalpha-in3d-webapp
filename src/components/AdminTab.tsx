@@ -177,6 +177,7 @@ export function AdminTab({
   // Maintenance state
   const [showAllErrors, setShowAllErrors] = useState(false);
   const [fixNotes, setFixNotes] = useState<Record<string, string>>({});
+  const [fixPhotos, setFixPhotos] = useState<Record<string, string>>({});
 
   // Inventory form state (default Lấy nhựa lắp máy like AppSheet)
   const [loaiPhieu, setLoaiPhieu] = useState("Lấy nhựa lắp máy");
@@ -280,6 +281,14 @@ export function AdminTab({
   }
 
   async function handleMaintenanceAction(errorId: string, action: "claim" | "resolve") {
+    const anhSuaXong = (fixPhotos[errorId] || "").trim();
+    if (action === "resolve" && !anhSuaXong) {
+      setBanner({
+        type: "err",
+        text: "Vui lòng chụp ảnh xác nhận sau khi sửa xong máy",
+      });
+      return;
+    }
     setBusyKey(`${action}-${errorId}`);
     setBanner(null);
     try {
@@ -290,10 +299,18 @@ export function AdminTab({
           action,
           errorId,
           bienPhapSua: fixNotes[errorId] || "",
+          anhSuaXong: action === "resolve" ? anhSuaXong : "",
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Thao tác bảo trì thất bại");
+      if (action === "resolve") {
+        setFixPhotos((prev) => {
+          const next = { ...prev };
+          delete next[errorId];
+          return next;
+        });
+      }
       setBanner({
         type: "ok",
         text:
@@ -352,7 +369,10 @@ export function AdminTab({
           soLuong: qty,
           doiTuong,
           cumChiTiet: loaiPhieu === "Lấy nhựa lắp máy" ? plCumChiTiet : "",
-          anhChungTu: loaiPhieu === "Chia nhựa cho Cụm" ? "" : anhChungTu,
+          anhChungTu:
+            loaiPhieu === "Chia nhựa cho Cụm" || loaiPhieu === "Lấy nhựa lắp máy"
+              ? ""
+              : anhChungTu,
           ghiChu,
         }),
       });
@@ -891,6 +911,7 @@ export function AdminTab({
               { url: err.anhLoi, label: "Ảnh lỗi", stage: "error" },
               { url: err.anhMau, label: "Ảnh mẫu", stage: "error" },
               { url: err.anhBienBan, label: "Biên bản", stage: "error" },
+              { url: err.anhSuaXong || "", label: "Ảnh sửa xong", stage: "done" },
             ];
             const validCount = errPhotos.filter((p) => p.url).length;
             return (
@@ -959,6 +980,14 @@ export function AdminTab({
                         }
                       />
                     </div>
+                    <PhotoCaptureInput
+                      label="Ảnh xác nhận đã sửa xong *"
+                      source={`${err.tenMay} - Đã sửa xong`}
+                      value={fixPhotos[err.id] || ""}
+                      onChange={(url) =>
+                        setFixPhotos((prev) => ({ ...prev, [err.id]: url }))
+                      }
+                    />
                     <div className="flex gap-2">
                       {!fixing && (
                         <button
@@ -972,9 +1001,11 @@ export function AdminTab({
                       )}
                       <button
                         type="button"
-                        disabled={busyKey === `resolve-${err.id}`}
+                        disabled={
+                          busyKey === `resolve-${err.id}` || !fixPhotos[err.id]
+                        }
                         onClick={() => void handleMaintenanceAction(err.id, "resolve")}
-                        className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white active:bg-emerald-700"
+                        className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white active:bg-emerald-700 disabled:opacity-50"
                       >
                         Đã khắc phục (Rảnh)
                       </button>
@@ -1240,9 +1271,9 @@ export function AdminTab({
               />
             )}
 
-            {!isSplitCluster && (
+            {!isSplitCluster && !isCoilPickup && (
               <PhotoCaptureInput
-                label={isCoilPickup ? "Ảnh cuộn nhựa / máy lắp" : "Ảnh chứng từ kho"}
+                label="Ảnh chứng từ kho"
                 source={`Kho - ${loaiPhieu}`}
                 value={anhChungTu}
                 onChange={setAnhChungTu}

@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import {
+  getCurrentUser,
+  isPostProcessLeadRole,
+  isTopBossRole,
+} from "@/lib/auth";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import { loadFactorySnapshot } from "@/lib/factory";
 import {
@@ -8,6 +12,7 @@ import {
   type CellValue,
   getVnNowParts,
 } from "@/lib/sheets";
+import { loadLiveUserTeamContext } from "@/lib/teams";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
@@ -15,8 +20,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = (await req.json()) as {
+      mode?: "send_to_hauky" | "hauky_confirm";
       items?: Array<{ tab: ClusterTab; runId: string }>;
     };
+    const mode = body.mode === "hauky_confirm" ? "hauky_confirm" : "send_to_hauky";
     const rawItems = Array.isArray(body.items) ? body.items : [];
     const validItems = rawItems.filter(
       (x) => CLUSTER_TABS.includes(x.tab) && String(x.runId || "").trim()
@@ -28,7 +35,43 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const snapshot = await loadFactorySnapshot(true);
+    const [snapshot, { ctx }] = await Promise.all([
+      loadFactorySnapshot(true),
+      loadLiveUserTeamContext(user, true),
+    ]);
+    if (ctx.isLocked) {
+      return NextResponse.json({ error: "Tài khoản của bạn đã bị khóa" }, { status: 403 });
+    }
+
+    if (mode === "send_to_hauky" && isPostProcessLeadRole(ctx.vaiTro)) {
+      return NextResponse.json(
+        {
+          error:
+            "Bước bàn giao sang Hậu kỳ do bộ phận In 3D thao tác; Trưởng ca Hậu kỳ xác nhận ở tab Chờ Hậu kỳ nhận",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (
+      mode === "hauky_confirm" &&
+      !isTopBossRole(ctx.vaiTro) &&
+      !isPostProcessLeadRole(ctx.vaiTro)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Chỉ Trưởng ca Hậu kỳ hoặc TBP / Quản lý mới được xác nhận đã nhận bàn giao",
+        },
+        { status: 403 }
+      );
+    }
+
+    const requiredStatus =
+      mode === "hauky_confirm" ? "Chờ Hậu kỳ nhận" : "Chờ bàn giao";
+    const targetStatus =
+      mode === "hauky_confirm" ? "Hoàn thành" : "Chờ Hậu kỳ nhận";
+
     const vn = getVnNowParts();
     const updates: Array<{ range: string; values: CellValue[][] }> = [];
     const touchedTabs = new Set<string>();
@@ -39,7 +82,7 @@ export async function POST(req: NextRequest) {
       const run = snapshot.runs.find(
         (r) => r.tab === reqItem.tab && r.id === reqItem.runId
       );
-      if (!run || run.trangThai !== "Chờ bàn giao") continue;
+      if (!run || run.trangThai !== requiredStatus) continue;
 
       touchedTabs.add(reqItem.tab);
       acceptedNames.push(run.tenFile || run.id);
@@ -47,7 +90,11 @@ export async function POST(req: NextRequest) {
 
       updates.push({
         range: `'${reqItem.tab}'!I${run.rowNum}`,
-        values: [["Hoàn thành"]],
+        values: [[targetStatus]],
+      });
+      updates.push({
+        range: `'${reqItem.tab}'!V${run.rowNum}:X${run.rowNum}`,
+        values: [[ctx.tenNv, vn.dateTimeStr, ctx.maNv]],
       });
 
       const projMatch = snapshot.projectRows.find(
@@ -60,22 +107,24 @@ export async function POST(req: NextRequest) {
         touchedTabs.add("Dự án");
         updates.push({
           range: `'Dự án'!D${projMatch.rowNum}`,
-          values: [["Hoàn thành"]],
+          values: [[targetStatus]],
         });
-        updates.push({
-          range: `'Dự án'!G${projMatch.rowNum}`,
-          values: [["Hoàn thành"]],
-        });
-        updates.push({
-          range: `'Dự án'!L${projMatch.rowNum}`,
-          values: [[projMatch.hoanThanhLuc || vn.dateTimeStr]],
-        });
+        if (mode === "hauky_confirm") {
+          updates.push({
+            range: `'Dự án'!G${projMatch.rowNum}`,
+            values: [["Hoàn thành"]],
+          });
+          updates.push({
+            range: `'Dự án'!L${projMatch.rowNum}`,
+            values: [[projMatch.hoanThanhLuc || vn.dateTimeStr]],
+          });
+        }
       }
     }
 
     if (updates.length === 0) {
       return NextResponse.json(
-        { error: "Không còn mẫu hợp lệ ở trạng thái Chờ bàn giao" },
+        { error: `Không còn mẫu hợp lệ ở trạng thái ${requiredStatus}` },
         { status: 409 }
       );
     }
@@ -83,7 +132,10 @@ export async function POST(req: NextRequest) {
     await batchUpdateCells(updates, Array.from(touchedTabs));
 
     await appendAuditLog({
-      nghiepVu: "Hậu kỳ nhận mẫu hàng loạt",
+      nghiepVu:
+        mode === "hauky_confirm"
+          ? "Hậu kỳ nhận mẫu hàng loạt"
+          : "Bàn giao sang Hậu kỳ hàng loạt",
       khuVuc: Array.from(touchedTabs).filter((t) => t !== "Dự án").join(", "),
       doiTuong: `${acceptedNames.length} mẫu`,
       duAn: snapshot.runs.find((r) => r.id === validItems[0].runId)?.duAn || "",
@@ -91,15 +143,20 @@ export async function POST(req: NextRequest) {
         acceptedNames.slice(0, 5).join(", ") +
         (acceptedNames.length > 5 ? "..." : ""),
       khoiLuong: Number(totalKg.toFixed(3)),
-      trangThaiMoi: "Hoàn thành",
-      nguoiThucHien: user.tenNv,
-      ghiChu: `Duyệt hàng loạt ${acceptedNames.length} mẫu`,
+      trangThaiMoi: targetStatus,
+      nguoiThucHien: ctx.tenNv,
+      ghiChu: `${
+        mode === "hauky_confirm" ? "Hậu kỳ xác nhận nhận" : "Bàn giao sang Hậu kỳ"
+      } ${acceptedNames.length} mẫu`,
     });
 
     return NextResponse.json({
       ok: true,
       count: acceptedNames.length,
-      message: `Đã duyệt nhận Hoàn thành ${acceptedNames.length} mẫu`,
+      message:
+        mode === "hauky_confirm"
+          ? `Hậu kỳ đã xác nhận nhận Hoàn thành ${acceptedNames.length} mẫu`
+          : `Đã bàn giao ${acceptedNames.length} mẫu sang Chờ Hậu kỳ nhận`,
     });
   } catch (err) {
     return NextResponse.json(

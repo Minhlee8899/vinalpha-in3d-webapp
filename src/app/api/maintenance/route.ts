@@ -5,6 +5,7 @@ import {
   appendAuditLog,
   appendRow,
   batchUpdateCells,
+  ensureTabMinColumns,
   getVnNowParts,
   shortUid,
 } from "@/lib/sheets";
@@ -45,9 +46,11 @@ export async function POST(req: NextRequest) {
       machineId?: string;
       moTa?: string;
       anhLoi?: string;
+      anhSuaXong?: string;
     };
     const action = body.action;
     const anhLoi = String(body.anhLoi || "").trim();
+    const anhSuaXong = String(body.anhSuaXong || "").trim();
     const vn = getVnNowParts();
     const snapshot = await loadFactorySnapshot(true);
 
@@ -161,10 +164,19 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+      if (!anhSuaXong) {
+        return NextResponse.json(
+          { error: "Vui lòng chụp ảnh xác nhận sau khi sửa xong máy" },
+          { status: 400 }
+        );
+      }
+      await ensureTabMinColumns("Máy lỗi", 25, [
+        { colLetter: "Y", colIndex0: 24, title: "Ảnh sửa xong" },
+      ]);
       await batchUpdateCells(
         [
           {
-            range: `'Máy lỗi'!P${errRow.rowNum}:X${errRow.rowNum}`,
+            range: `'Máy lỗi'!P${errRow.rowNum}:Y${errRow.rowNum}`,
             values: [
               [
                 "Đã khắc phục",
@@ -176,6 +188,7 @@ export async function POST(req: NextRequest) {
                 vn.dateStr,
                 vn.timeStr,
                 vn.shift,
+                anhSuaXong,
               ],
             ],
           },
@@ -195,6 +208,8 @@ export async function POST(req: NextRequest) {
       suaRow[6] = "Bảo trì / Sửa chữa";
       suaRow[7] = `Đã sửa: ${bienPhap}`;
       suaRow[8] = "Rảnh";
+      suaRow[9] = anhSuaXong;
+      suaRow[11] = anhSuaXong;
       suaRow[14] = user.maNv;
       suaRow[18] = bienPhap;
       suaRow[19] = errRow.moTaLoi;
@@ -220,6 +235,7 @@ export async function POST(req: NextRequest) {
         moTa: errRow.moTaLoi,
         bienPhapSua: bienPhap,
         ktv: user.tenNv,
+        anhUrl: anhSuaXong,
       });
     }
 

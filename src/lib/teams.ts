@@ -1,4 +1,8 @@
-import { isManagerRole, isTopBossRole } from "./auth";
+import {
+  isManagerRole,
+  isPostProcessLeadRole,
+  isTopBossRole,
+} from "./auth";
 import type { ClusterTab } from "./constants";
 import {
   batchGetTabs,
@@ -238,6 +242,7 @@ export function buildUserTeamContext(
     isBoss,
     isManager,
     isSlicerOnly,
+    isPostProcessLead: isPostProcessLeadRole(vaiTro),
     canCreateOrEditProject,
     canFillProjectFiles,
     teamNames,

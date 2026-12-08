@@ -458,6 +458,7 @@ export function MachineActionDrawer({
   const [maintDesc, setMaintDesc] = useState("");
   const [maintAnh, setMaintAnh] = useState("");
   const [fixNote, setFixNote] = useState("");
+  const [fixPhoto, setFixPhoto] = useState("");
   const [showHistory, setShowHistory] = useState(false);
 
   // Plastic mount state ("Lắp nhựa cho máy")
@@ -465,12 +466,10 @@ export function MachineActionDrawer({
   const [plCumChiTiet, setPlCumChiTiet] = useState("");
   const [plUnitKg, setPlUnitKg] = useState<1 | 3>(1);
   const [plQty, setPlQty] = useState("1");
-  const [plAnh, setPlAnh] = useState("");
 
   // AI Vision & Hint state
   const [finAnhDataUrl, setFinAnhDataUrl] = useState("");
   const [errAnhDataUrl, setErrAnhDataUrl] = useState("");
-  const [plAnhDataUrl, setPlAnhDataUrl] = useState("");
   const [aiVisionBusy, setAiVisionBusy] = useState(false);
   const [aiHint, setAiHint] = useState<string | null>(null);
 
@@ -509,6 +508,7 @@ export function MachineActionDrawer({
     setMaintDesc("");
     setMaintAnh("");
     setFixNote("");
+    setFixPhoto("");
     setShowHistory(false);
     setChayDau2(false);
     setCumDau2("");
@@ -516,10 +516,8 @@ export function MachineActionDrawer({
     setPlCumChiTiet("");
     setPlUnitKg(1);
     setPlQty(selectedMachine.cum === "IEMAI" ? "5" : "1");
-    setPlAnh("");
     setFinAnhDataUrl("");
     setErrAnhDataUrl("");
-    setPlAnhDataUrl("");
     setAiHint(null);
     setActiveRunId(selectedMachine.activeRuns[0]?.id || "");
   }, [selectedMachine]);
@@ -802,6 +800,13 @@ export function MachineActionDrawer({
       setMsg({ type: "err", text: "Vui lòng nhập Biện pháp sửa chữa" });
       return;
     }
+    if (action === "resolve" && !fixPhoto.trim()) {
+      setMsg({
+        type: "err",
+        text: "Vui lòng chụp ảnh xác nhận sau khi sửa xong máy",
+      });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
@@ -812,12 +817,14 @@ export function MachineActionDrawer({
           action,
           errorId: selectedMachine.openError.id,
           bienPhapSua: fixNote.trim(),
+          anhSuaXong: action === "resolve" ? fixPhoto.trim() : "",
         }),
       });
       const json = await res.json();
       if (!res.ok) {
         setMsg({ type: "err", text: json.error || "Lỗi cập nhật sửa máy" });
       } else {
+        if (action === "resolve") setFixPhoto("");
         await onRefresh();
         if (action === "resolve") onSelectMachine(null);
         else setMsg({ type: "ok", text: "Đã nhận sửa máy" });
@@ -905,7 +912,6 @@ export function MachineActionDrawer({
     setPlCumChiTiet(defaultCum);
     setPlUnitKg(1);
     setPlQty(selectedMachine.cum === "IEMAI" ? "5" : "1");
-    setPlAnh("");
     setMsg(null);
     setMode("plastic");
   };
@@ -938,7 +944,7 @@ export function MachineActionDrawer({
           doiTuong: plDuAn.trim(),
           cumChiTiet: plCumChiTiet.trim(),
           ghiChu: selectedMachine.tenMay,
-          anhChungTu: plAnh,
+          anhChungTu: "",
         }),
       });
       const json = await res.json();
@@ -961,13 +967,8 @@ export function MachineActionDrawer({
     }
   };
 
-  const handleRunVision = async (task: "scale" | "error" | "plastic") => {
-    const dataUrl =
-      task === "scale"
-        ? finAnhDataUrl
-        : task === "error"
-        ? errAnhDataUrl
-        : plAnhDataUrl;
+  const handleRunVision = async (task: "scale" | "error") => {
+    const dataUrl = task === "scale" ? finAnhDataUrl : errAnhDataUrl;
     if (!dataUrl) {
       setMsg({ type: "err", text: "Vui lòng chụp ảnh trước rồi bấm AI phân tích" });
       return;
@@ -1018,19 +1019,6 @@ export function MachineActionDrawer({
           `AI chẩn đoán (${r.confidence}): ${r.nhomLoi} • ${r.tinhTrangLoi}${
             r.phuongAn ? ` • Đề xuất: ${r.phuongAn}` : ""
           }${r.note ? ` (${r.note})` : ""}`
-        );
-      } else if (task === "plastic") {
-        const r = json.result as {
-          unitKg: 1 | 3 | null;
-          coilCount: number | null;
-          note: string;
-        };
-        if (r.unitKg && !isIemai) setPlUnitKg(r.unitKg);
-        if (r.coilCount) setPlQty(String(r.coilCount));
-        setAiHint(
-          `AI nhận diện: ${r.coilCount ?? "?"} cuộn${
-            r.unitKg ? ` (${r.unitKg} Kg)` : ""
-          }${r.note ? ` — ${r.note}` : ""}`
         );
       }
     } catch {
@@ -2048,25 +2036,6 @@ export function MachineActionDrawer({
                   </div>
                 )}
 
-                <PhotoCaptureInput
-                  label="Ảnh cuộn nhựa / máy lắp (tuỳ chọn)"
-                  source={`${selectedMachine.tenMay} - Lắp nhựa`}
-                  value={plAnh}
-                  onChange={setPlAnh}
-                  onDataUrlReady={setPlAnhDataUrl}
-                />
-                {plAnhDataUrl && !isIemai && (
-                  <button
-                    type="button"
-                    disabled={aiVisionBusy}
-                    onClick={() => void handleRunVision("plastic")}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 py-2 text-xs font-extrabold text-violet-800"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    AI đếm cuộn nhựa từ ảnh
-                  </button>
-                )}
-
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -2135,6 +2104,12 @@ export function MachineActionDrawer({
                         onResult={(v) => setFixNote(v.cleanText)}
                       />
                     </div>
+                    <PhotoCaptureInput
+                      label="Ảnh xác nhận đã sửa xong *"
+                      source={`${selectedMachine.tenMay} - Đã sửa xong`}
+                      value={fixPhoto}
+                      onChange={setFixPhoto}
+                    />
                     <div className="flex gap-2">
                       {selectedMachine.openError.trangThaiXuLy !== "Đang sửa" && (
                         <button
@@ -2148,9 +2123,9 @@ export function MachineActionDrawer({
                       )}
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || !fixPhoto}
                         onClick={() => void handleRepairInDrawer("resolve")}
-                        className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white"
+                        className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white disabled:opacity-50"
                       >
                         Đã sửa xong (Trả máy Rảnh)
                       </button>

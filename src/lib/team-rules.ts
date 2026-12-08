@@ -19,6 +19,7 @@ export interface UserTeamContext {
   isBoss: boolean;
   isManager: boolean;
   isSlicerOnly: boolean;
+  isPostProcessLead?: boolean;
   canCreateOrEditProject: boolean;
   canFillProjectFiles: boolean;
   teamNames: string[];

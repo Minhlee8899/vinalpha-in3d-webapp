@@ -192,6 +192,38 @@ export function escHtml(s: string | undefined | null): string {
     .replace(/>/g, "&gt;");
 }
 
+function extractLocalImageId(url?: string): string {
+  const s = String(url || "").trim();
+  const m = /(?:^|\/)api\/image\/([^/?#]+)/.exec(s);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
+async function loadLocalWebImage(
+  photoUrl?: string
+): Promise<{ mime: string; buf: Buffer; ext: string } | null> {
+  const id = extractLocalImageId(photoUrl);
+  if (!id) return null;
+  try {
+    const rows = await getTabRows("Kho Ảnh Web", true);
+    for (let i = rows.length - 1; i >= 1; i--) {
+      const r = rows[i];
+      if ((r?.[0] || "").trim() !== id) continue;
+      const dataUrl = (r?.[3] || "").trim();
+      const m = /^data:(image\/([a-zA-Z0-9.+-]+));base64,(.+)$/.exec(dataUrl);
+      if (!m) return null;
+      const rawExt = m[2].toLowerCase().replace("jpeg", "jpg");
+      return {
+        mime: m[1],
+        ext: rawExt || "jpg",
+        buf: Buffer.from(m[3], "base64"),
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function resolvePublicPhotoUrl(url?: string): string {
   const s = String(url || "").trim();
   if (!s) return "";
@@ -241,24 +273,50 @@ export async function sendTelegramAlert(
       return { ok: false, error: `Chưa cấu hình Chat ID cho nhóm ${target}` };
     }
 
-    const publicPhoto = resolvePublicPhotoUrl(photoUrl);
-    if (publicPhoto && html.length <= 1000) {
-      const photoRes = await fetch(
-        `https://api.telegram.org/bot${cfg.botToken}/sendPhoto`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(6000),
-          body: JSON.stringify({
-            chat_id: chatId,
-            photo: publicPhoto,
-            caption: html,
-            parse_mode: "HTML",
-          }),
+    if (photoUrl && html.length <= 1024) {
+      const localImg = await loadLocalWebImage(photoUrl);
+      if (localImg) {
+        const fd = new FormData();
+        fd.append("chat_id", chatId);
+        fd.append("caption", html);
+        fd.append("parse_mode", "HTML");
+        fd.append(
+          "photo",
+          new Blob([new Uint8Array(localImg.buf)], { type: localImg.mime }),
+          `photo.${localImg.ext}`
+        );
+        const photoRes = await fetch(
+          `https://api.telegram.org/bot${cfg.botToken}/sendPhoto`,
+          {
+            method: "POST",
+            signal: AbortSignal.timeout(12000),
+            body: fd,
+          }
+        );
+        if (photoRes.ok) {
+          return { ok: true };
         }
-      );
-      if (photoRes.ok) {
-        return { ok: true };
+      }
+
+      const publicPhoto = resolvePublicPhotoUrl(photoUrl);
+      if (publicPhoto) {
+        const photoRes = await fetch(
+          `https://api.telegram.org/bot${cfg.botToken}/sendPhoto`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(10000),
+            body: JSON.stringify({
+              chat_id: chatId,
+              photo: publicPhoto,
+              caption: html,
+              parse_mode: "HTML",
+            }),
+          }
+        );
+        if (photoRes.ok) {
+          return { ok: true };
+        }
       }
     }
 
@@ -349,6 +407,7 @@ export async function notifyMaintenanceResolved(p: {
   moTa: string;
   bienPhapSua: string;
   ktv: string;
+  anhUrl?: string;
 }) {
   const link = machineQuickLink(p.tenMay);
   const text = [
@@ -357,7 +416,56 @@ export async function notifyMaintenanceResolved(p: {
     `📌 Lỗi gốc: ${escHtml(p.moTa)}`,
     `👨‍🔧 KTV: ${escHtml(p.ktv)} • <a href="${link}">Mở máy</a>`,
   ].join("\n");
-  return sendTelegramAlert("baotri", text);
+  return sendTelegramAlert("baotri", text, p.anhUrl);
+}
+
+export async function notifyHandoverReturnRequested(p: {
+  duAn: string;
+  cumChiTiet: string;
+  tenFile: string;
+  tenMay: string;
+  phuongAn: "Bỏ" | "Cắt";
+  chieuCaoCat?: number;
+  lyDo: string;
+  nguoiHauKy: string;
+  slicerTenNv?: string;
+  anhUrl?: string;
+}) {
+  const text = [
+    `🔄 <b>HẬU KỲ YÊU CẦU TRẢ VỀ — CHỜ SLICING DUYỆT</b>`,
+    `📄 File: <code>${escHtml(p.tenFile)}</code> • Máy: ${escHtml(p.tenMay)}`,
+    `📂 ${escHtml(p.duAn)} • ${escHtml(p.cumChiTiet)}`,
+    `📌 Phương án: <b>${escHtml(p.phuongAn)}</b>${
+      p.phuongAn === "Cắt" && p.chieuCaoCat
+        ? ` (Cao ${escHtml(String(p.chieuCaoCat))} mm)`
+        : ""
+    } • Lý do: <b>${escHtml(p.lyDo)}</b>`,
+    `👤 Hậu kỳ: ${escHtml(p.nguoiHauKy)}${
+      p.slicerTenNv ? ` • KS Slicing phụ trách: <b>${escHtml(p.slicerTenNv)}</b>` : ""
+    }`,
+  ].join("\n");
+  return sendTelegramAlert("slicing", text, p.anhUrl);
+}
+
+export async function notifyHandoverReturnApproved(p: {
+  duAn: string;
+  cumChiTiet: string;
+  tenFile: string;
+  phuongAn: "Bỏ" | "Cắt";
+  ksSlicing: string;
+  lyDo?: string;
+}) {
+  const statusLabel =
+    p.phuongAn === "Cắt" ? "CHỜ CẮT FILE NỐI" : "QUAY LẠI CHỜ IN LẠI";
+  const text = [
+    `✅ <b>SLICING ĐÃ DUYỆT TRẢ VỀ → ${statusLabel}</b>`,
+    `📄 File: <code>${escHtml(p.tenFile)}</code>`,
+    `📂 ${escHtml(p.duAn)} • ${escHtml(p.cumChiTiet)}`,
+    `👨‍💻 KS Slicing xác nhận: <b>${escHtml(p.ksSlicing)}</b>${
+      p.lyDo ? ` • Lý do HK: ${escHtml(p.lyDo)}` : ""
+    }`,
+  ].join("\n");
+  return sendTelegramAlert("slicing", text);
 }
 
 export async function notifyFileNeedCut(p: {
@@ -480,36 +588,71 @@ export function buildShiftOrDailyReportHtml(
   const vnNow = getVnNowParts(now);
   let targetDate = vnNow.workDateStr;
 
+  const vnHour = Number(vnNow.timeStr.slice(0, 2));
+  const vnMin = Number(vnNow.timeStr.slice(3, 5));
+  const vnMinutes = vnHour * 60 + vnMin;
+
   if (mode === "daily") {
-    const vnHour = Number(vnNow.timeStr.slice(0, 2));
     if (vnHour >= 7 && vnHour < 10) {
       const yesterday = new Date(now.getTime() - 24 * 3600 * 1000);
       targetDate = getVnNowParts(yesterday).dateStr;
     }
   }
 
-  const activeShift = shiftName || vnNow.shift;
+  let activeShift = shiftName || vnNow.shift;
 
   const finishedStatuses = new Set(["Hoàn thành", "Đạt"]);
-  const handoverStatuses = new Set(["Chờ bàn giao"]);
+  const handoverStatuses = new Set([
+    "Chờ bàn giao",
+    "Chờ Hậu kỳ nhận",
+    "Chờ Slicing duyệt trả về",
+  ]);
   const errorStatuses = new Set(["Lỗi", "Không đạt"]);
 
-  const scopedRuns = snapshot.runs.filter((r) => {
-    const isOutcome =
-      finishedStatuses.has(r.trangThai) ||
-      handoverStatuses.has(r.trangThai) ||
-      errorStatuses.has(r.trangThai);
-    if (!isOutcome) return false;
-    const { workDate, shift } = resolveWorkDayAndShift({
-      updatedAt: r.capNhatLuc,
-      date: r.ngay,
-      time: r.gio,
-      fallbackCa: r.ca,
+  const filterRuns = (dateKey: string, shiftKey: string) =>
+    snapshot.runs.filter((r) => {
+      const isOutcome =
+        finishedStatuses.has(r.trangThai) ||
+        handoverStatuses.has(r.trangThai) ||
+        errorStatuses.has(r.trangThai);
+      if (!isOutcome) return false;
+      const { workDate, shift } = resolveWorkDayAndShift({
+        updatedAt: r.capNhatLuc,
+        date: r.ngay,
+        time: r.gio,
+        fallbackCa: r.ca,
+      });
+      if (workDate !== dateKey) return false;
+      if (mode === "shift" && shift !== shiftKey) return false;
+      return true;
     });
-    if (workDate !== targetDate) return false;
-    if (mode === "shift" && shift !== activeShift) return false;
-    return true;
-  });
+
+  let scopedRuns = filterRuns(targetDate, activeShift);
+
+  if (mode === "shift" && !shiftName && scopedRuns.length === 0) {
+    let fallbackDate = "";
+    let fallbackShift = "";
+    if (vnMinutes >= 420 && vnMinutes <= 540) {
+      fallbackDate = getVnNowParts(
+        new Date(now.getTime() - 24 * 3600 * 1000)
+      ).workDateStr;
+      fallbackShift = "Ca 3";
+    } else if (vnMinutes >= 900 && vnMinutes <= 1020) {
+      fallbackDate = targetDate;
+      fallbackShift = "Ca 1";
+    } else if (vnMinutes >= 1410 || vnMinutes <= 90) {
+      fallbackDate = targetDate;
+      fallbackShift = "Ca 2";
+    }
+    if (fallbackDate && fallbackShift) {
+      const prevRuns = filterRuns(fallbackDate, fallbackShift);
+      if (prevRuns.length > 0) {
+        targetDate = fallbackDate;
+        activeShift = fallbackShift;
+        scopedRuns = prevRuns;
+      }
+    }
+  }
 
   let ht = 0;
   let cbg = 0;
@@ -561,7 +704,11 @@ export function buildShiftOrDailyReportHtml(
     };
     cur.total++;
     if (pf.trangThai === "Hoàn thành") cur.ht++;
-    else if (pf.trangThai === "Chờ bàn giao") cur.bg++;
+    else if (
+      pf.trangThai === "Chờ bàn giao" ||
+      pf.trangThai === "Chờ Hậu kỳ nhận"
+    )
+      cur.bg++;
     else if (pf.trangThai === "Đang in") cur.printing++;
     else cur.pending++;
     projMap.set(pf.duAn, cur);
@@ -570,7 +717,7 @@ export function buildShiftOrDailyReportHtml(
     .sort((a, b) => b[1].pending + b[1].printing - (a[1].pending + a[1].printing))
     .slice(0, 5);
 
-  // 134 Machines summary
+  // Machines summary
   const printing = snapshot.machines.filter((m) => m.status === "Đang in");
   const idle = snapshot.machines.filter((m) => m.status === "Rảnh").length;
   const errM = snapshot.machines.filter((m) => m.status === "Lỗi").length;
@@ -621,7 +768,11 @@ export function buildKpiReportHtml(
   const cutoffMs = now - days * 24 * 3600 * 1000;
 
   const finishedStatuses = new Set(["Hoàn thành", "Đạt"]);
-  const handoverStatuses = new Set(["Chờ bàn giao"]);
+  const handoverStatuses = new Set([
+    "Chờ bàn giao",
+    "Chờ Hậu kỳ nhận",
+    "Chờ Slicing duyệt trả về",
+  ]);
   const errorStatuses = new Set(["Lỗi", "Không đạt"]);
 
   let goodCount = 0;

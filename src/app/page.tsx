@@ -65,6 +65,7 @@ interface FactoryBootstrap {
     isBoss: boolean;
     canCreateOrEditProject?: boolean;
     canFillProjectFiles?: boolean;
+    canConfirmHauKy?: boolean;
   };
   stats: DashboardStats;
   machines: MachineInfo[];
@@ -673,6 +674,15 @@ export default function HomePage() {
             isBoss={effectiveIsBoss}
             canManageReprint={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
+            canConfirmHauKy={Boolean(
+              effectiveIsBoss ||
+                factory?.permissions.canConfirmHauKy ||
+                user.vaiTro.trim() === "Trưởng ca Hậu kỳ"
+            )}
+            isPostProcessLead={Boolean(
+              factory?.teamContext?.isPostProcessLead ||
+                user.vaiTro.trim() === "Trưởng ca Hậu kỳ"
+            )}
             prefillReprint={prefillReprint}
             onClearPrefill={() => setPrefillReprint(null)}
             onAfterMutate={() => syncFactory(true)}

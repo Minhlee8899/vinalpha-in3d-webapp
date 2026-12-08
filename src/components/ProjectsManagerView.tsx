@@ -68,6 +68,8 @@ const EDITABLE_STATUSES = [
   "Chờ in",
   "Đang in",
   "Chờ bàn giao",
+  "Chờ Hậu kỳ nhận",
+  "Chờ Slicing duyệt trả về",
   "Hoàn thành",
   "Chờ in lại (Bỏ)",
   "Chờ cắt",
@@ -80,6 +82,10 @@ function badgeClass(status: string) {
   if (s === "Hoàn thành") return "bg-emerald-50 text-emerald-700 border-emerald-200";
   if (s === "Đang in") return "bg-blue-50 text-blue-700 border-blue-200";
   if (s === "Chờ bàn giao") return "bg-orange-50 text-orange-700 border-orange-200";
+  if (s === "Chờ Hậu kỳ nhận")
+    return "bg-indigo-50 text-indigo-700 border-indigo-200";
+  if (s === "Chờ Slicing duyệt trả về")
+    return "bg-rose-50 text-rose-700 border-rose-200";
   if (s === "Chờ nhập file") return "bg-amber-50 text-amber-800 border-amber-200";
   if (s === "Chờ in lại (Bỏ)") return "bg-red-50 text-red-700 border-red-200";
   if (s === "Chờ cắt" || s === "Đã cắt")
