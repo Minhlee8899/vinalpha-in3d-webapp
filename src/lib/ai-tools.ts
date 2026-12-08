@@ -465,7 +465,7 @@ export const AI_TOOL_DECLARATIONS = [
             workDateFrom: { type: "STRING", description: "Từ ngày dd/mm/yyyy" },
             workDateTo: { type: "STRING", description: "Đến ngày dd/mm/yyyy" },
             shift: { type: "STRING", description: "Ca 1, Ca 2 hoặc Ca 3" },
-            cluster: { type: "STRING", description: "Cụm A, Cụm B, Cụm C, Cụm D hoặc IEMAI" },
+            cluster: { type: "STRING", description: "Cụm A, Cụm B, Cụm C, Cụm D, Cụm E hoặc IEMAI" },
             duAn: { type: "STRING", description: "Tên dự án (khớp gần đúng)" },
             cumChiTiet: { type: "STRING", description: "Tên tượng / cụm chi tiết" },
             tenMay: { type: "STRING", description: "Tên máy (VD: A05, D35)" },
@@ -586,7 +586,7 @@ export const AI_TOOL_DECLARATIONS = [
         clusters: {
           type: "ARRAY",
           items: { type: "STRING" },
-          description: "Danh sách cụm máy cho allocate_clusters: Cụm A, Cụm B, Cụm C, Cụm D, IEMAI",
+          description: "Danh sách cụm máy cho allocate_clusters: Cụm A, Cụm B, Cụm C, Cụm D, Cụm E, IEMAI",
         },
         route: {
           type: "STRING",

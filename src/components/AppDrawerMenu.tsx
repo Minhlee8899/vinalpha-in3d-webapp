@@ -156,7 +156,7 @@ export function AppDrawerMenu({
     {
       title: "Xưởng & Báo cáo",
       items: [
-        { route: "map", label: "Sơ đồ 134 Máy", icon: MapPin },
+        { route: "map", label: "Sơ đồ 154 Máy", icon: MapPin },
         {
           route: "running",
           label: "Máy đang vận hành",
@@ -167,7 +167,7 @@ export function AppDrawerMenu({
         { route: "reports", label: "Báo cáo (Ngày & Ca)", icon: BarChart3 },
         { route: "report_projects", label: "Báo cáo Dự án", icon: BarChart3 },
         { route: "report_errors", label: "Báo cáo Nhóm lỗi", icon: ShieldAlert },
-        { route: "qr_list", label: "Tem QR 134 Máy", icon: QrCode },
+        { route: "qr_list", label: "Tem QR 154 Máy", icon: QrCode },
       ],
     },
     {

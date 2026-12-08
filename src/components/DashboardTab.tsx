@@ -523,13 +523,13 @@ export function DashboardTab({
 
       {(sectionMode === "all" || sectionMode === "errors") && (
         <>
-      {/* 4. Tổng quan 5 Cụm máy (AppSheet Tổng quan Cụm parity) */}
+      {/* 4. Tổng quan 6 Cụm máy (AppSheet Tổng quan Cụm parity) */}
       {stats.clusterOverview && stats.clusterOverview.length > 0 && (
         <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
           <div className="mb-2 flex items-center gap-1.5">
             <Layers className="h-4 w-4 text-blue-600" />
             <h2 className="text-sm font-extrabold text-slate-900">
-              4. Tổng quan 5 Cụm máy (A, B, C, D, IEMAI)
+              4. Tổng quan 6 Cụm máy (A, B, C, D, E, IEMAI)
             </h2>
           </div>
           <div className="overflow-x-auto">
@@ -585,8 +585,8 @@ export function DashboardTab({
                 </div>
                 <div className="mt-0.5 text-[11px] text-slate-500">
                   A: {g.byCluster["Cụm A"]} • B: {g.byCluster["Cụm B"]} • C:{" "}
-                  {g.byCluster["Cụm C"]} • D: {g.byCluster["Cụm D"]} • IEMAI:{" "}
-                  {g.byCluster.IEMAI}
+                  {g.byCluster["Cụm C"]} • D: {g.byCluster["Cụm D"]} • E:{" "}
+                  {g.byCluster["Cụm E"] ?? 0} • IEMAI: {g.byCluster.IEMAI}
                 </div>
               </div>
             ))}

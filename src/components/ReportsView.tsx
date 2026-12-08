@@ -469,7 +469,8 @@ export function ReportsView({
                       A: <b>{g.byCluster["Cụm A"]}</b> • B:{" "}
                       <b>{g.byCluster["Cụm B"]}</b> • C:{" "}
                       <b>{g.byCluster["Cụm C"]}</b> • D:{" "}
-                      <b>{g.byCluster["Cụm D"]}</b> • IEMAI:{" "}
+                      <b>{g.byCluster["Cụm D"]}</b> • E:{" "}
+                      <b>{g.byCluster["Cụm E"] ?? 0}</b> • IEMAI:{" "}
                       <b>{g.byCluster.IEMAI}</b>
                     </div>
                   </div>
@@ -482,7 +483,7 @@ export function ReportsView({
             <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2">
               <div className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
                 <Layers className="h-4 w-4 text-blue-600" />
-                Tổng quan 5 Cụm máy
+                Tổng quan 6 Cụm máy
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[11px]">

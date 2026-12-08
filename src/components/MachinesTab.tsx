@@ -41,6 +41,8 @@ import {
   type FactoryAiInsights,
 } from "@/lib/ai-analytics";
 import {
+  CLUSTER_MODEL_SUBTITLE,
+  CLUSTER_TABS,
   ERROR_GROUPS,
   ERROR_SUGGESTIONS_DEFAULT,
   ERROR_SUGGESTIONS_FILE,
@@ -51,11 +53,7 @@ import { VoiceInputButton } from "./VoiceInputButton";
 
 const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
   "Tất cả",
-  "Cụm A",
-  "Cụm B",
-  "Cụm C",
-  "Cụm D",
-  "IEMAI",
+  ...CLUSTER_TABS,
 ];
 
 function formatPrintStartShort(ngay?: string, gio?: string): string {
@@ -129,8 +127,7 @@ export function MachinesTab({
 
   const clusterCards = useMemo(() => {
     if (clusterOverview && clusterOverview.length > 0) return clusterOverview;
-    return (["Cụm A", "Cụm B", "Cụm C", "Cụm D", "IEMAI"] as ClusterTab[]).map(
-      (cum) => {
+    return CLUSTER_TABS.map((cum) => {
         const cm = machines.filter((m) => m.cum === cum);
         const totalRuns = cm.reduce((s, m) => s + m.totalRuns, 0);
         const errorRuns = cm.reduce((s, m) => s + m.errorRuns, 0);
@@ -163,7 +160,7 @@ export function MachinesTab({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm máy (A01, D12...), dự án, file..."
+            placeholder="Tìm máy (A01, D12, E01...), dự án, file..."
             className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none"
           />
         </div>
@@ -212,6 +209,11 @@ export function MachinesTab({
                     <span className="text-base font-extrabold text-slate-900">
                       {c.cum}
                     </span>
+                    {CLUSTER_MODEL_SUBTITLE[c.cum] && (
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                        {CLUSTER_MODEL_SUBTITLE[c.cum]}
+                      </span>
+                    )}
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
                       {c.total} máy
                     </span>
@@ -307,7 +309,10 @@ export function MachinesTab({
                     <div className="truncate text-sm font-extrabold text-slate-900">
                       {m.tenMay}
                     </div>
-                    <div className="text-[11px] font-semibold text-slate-500">{m.cum}</div>
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      {m.cum}
+                      {CLUSTER_MODEL_SUBTITLE[m.cum] ? ` • ${CLUSTER_MODEL_SUBTITLE[m.cum]}` : ""}
+                    </div>
                   </div>
                   <div className="flex shrink-0 flex-col items-end">
                     <span
@@ -1075,7 +1080,11 @@ export function MachineActionDrawer({
                   </span>
                 </div>
                 <p className="text-xs text-slate-500">
-                  {selectedMachine.cum} • QR: {selectedMachine.qrCode} • Lượt in:{" "}
+                  {selectedMachine.cum}
+                  {CLUSTER_MODEL_SUBTITLE[selectedMachine.cum]
+                    ? ` (${CLUSTER_MODEL_SUBTITLE[selectedMachine.cum]})`
+                    : ""}{" "}
+                  • QR: {selectedMachine.qrCode} • Lượt in:{" "}
                   {selectedMachine.totalRuns} (Lỗi: {selectedMachine.errorRuns})
                   {selectedMachine.isDualHeadModel ? " • 2 đầu phun" : ""}
                 </p>

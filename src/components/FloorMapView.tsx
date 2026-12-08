@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { MapPin, Printer, QrCode, Search } from "lucide-react";
-import { CLUSTER_TABS } from "@/lib/constants";
+import { CLUSTER_MODEL_SUBTITLE, CLUSTER_TABS } from "@/lib/constants";
 import type { MachineInfo } from "@/lib/factory";
 
 interface FloorMapViewProps {
@@ -131,7 +131,7 @@ export function FloorMapView({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Tìm mã tem (A01, D12, YM-NT-1200...)"
+              placeholder="Tìm mã tem (A01, D12, E01, YM-NT-1200...)"
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900"
             />
           </div>
@@ -205,7 +205,10 @@ export function FloorMapView({
             className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm space-y-2"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold text-slate-900">{cum}</span>
+              <span className="text-xs font-extrabold text-slate-900">
+                {cum}
+                {CLUSTER_MODEL_SUBTITLE[cum] ? ` • ${CLUSTER_MODEL_SUBTITLE[cum]}` : ""}
+              </span>
               <span className="text-[11px] font-bold text-blue-700">
                 Đang in: {printingCount}/{list.length}
               </span>

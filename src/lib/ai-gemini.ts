@@ -537,7 +537,7 @@ export async function askFactoryAssistant(params: {
   const cfg = await getAiConfig();
   if (!cfg.apiKey) throw new Error("Chưa cấu hình Gemini API Key");
 
-  const systemInstruction = `Bạn là Trợ lý Điều hành AI chuyên trách xưởng in 3D VinAlpha (134 máy, 5 cụm A/B/C/D/IEMAI, 3 ca).
+  const systemInstruction = `Bạn là Trợ lý Điều hành AI chuyên trách xưởng in 3D VinAlpha (154 máy, 6 cụm Cụm A / Cụm B / Cụm C / Cụm D / Cụm E [20 máy Dowel DM10 Plus E01..E20] / IEMAI, 3 ca).
 QUY TẮC BẮT BUỘC:
 1. Chỉ sử dụng con số và tên máy/dự án có trong JSON dữ liệu thật được cung cấp bên dưới. TUYỆT ĐỐI KHÔNG tự bịa số, tên máy, tên file hoặc số Kg.
 2. Nếu dữ liệu JSON không có thông tin user hỏi, nói thẳng là dữ liệu hiện tại chưa có trường đó.
@@ -677,7 +677,7 @@ export async function askFactoryAssistantDeep(params: {
     proposedActions: [],
   };
 
-  const systemInstruction = `Bạn là Chuyên gia Phân tích Số liệu & Điều hành AI chuyên sâu của xưởng in 3D VinAlpha (134 máy, 5 cụm Cụm A / Cụm B / Cụm C / Cụm D / IEMAI).
+  const systemInstruction = `Bạn là Chuyên gia Phân tích Số liệu & Điều hành AI chuyên sâu của xưởng in 3D VinAlpha (154 máy, 6 cụm Cụm A / Cụm B / Cụm C / Cụm D / Cụm E [20 máy Dowel DM10 Plus E01..E20] / IEMAI).
 QUY TẮC VẬN HÀNH CHUẨN XƯỞNG:
 - Ngày sản xuất tính từ 07:00 sáng hôm trước đến 06:59 sáng hôm sau (workDate).
 - 3 Ca làm việc: Ca 1 (07:00–16:00), Ca 2 (15:00–23:30), Ca 3 (23:00–07:00).

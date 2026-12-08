@@ -2389,6 +2389,7 @@ export function AdminTab({
                         { label: "Tổ 2", cluster: "Cụm B" as ClusterTab },
                         { label: "Tổ 3", cluster: "Cụm C" as ClusterTab },
                         { label: "Tổ 4", cluster: "Cụm D" as ClusterTab },
+                        { label: "Tổ 5", cluster: "Cụm E" as ClusterTab },
                         { label: "Tổ IEMAI", cluster: "IEMAI" as ClusterTab },
                       ].map((preset) => (
                         <button

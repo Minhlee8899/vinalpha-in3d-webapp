@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "VinAlpha In 3D",
-  description: "Hệ thống điều hành xưởng in 3D VinAlpha (134 máy)",
+  description: "Hệ thống điều hành xưởng in 3D VinAlpha (154 máy)",
   manifest: "/manifest.json",
   icons: {
     icon: [

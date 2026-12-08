@@ -93,7 +93,7 @@ interface FactoryBootstrap {
   fetchedAt: string;
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v8";
+const CACHE_KEY = "vinalpha_factory_cache_v9";
 
 const ROUTE_TITLES: Record<AppViewRoute, string> = {
   dashboard: "Dashboard",
@@ -107,12 +107,12 @@ const ROUTE_TITLES: Record<AppViewRoute, string> = {
   projects: "Dự án",
   allocations: "Phân bổ Cụm máy",
   unallocated: "Cụm chờ gán máy",
-  map: "Sơ đồ 134 Máy",
+  map: "Sơ đồ 154 Máy",
   running: "Máy đang vận hành",
   reports: "Báo cáo",
   report_projects: "Báo cáo Dự án",
   report_errors: "Báo cáo Nhóm lỗi",
-  qr_list: "Tem QR 134 Máy",
+  qr_list: "Tem QR 154 Máy",
   stock: "Kho vật tư",
   inventory_tx: "Phiếu Nhựa & Linh kiện",
   audit: "Sổ cái Biến động",

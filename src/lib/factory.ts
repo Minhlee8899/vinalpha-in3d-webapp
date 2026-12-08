@@ -1,6 +1,7 @@
 import {
   CLUSTER_TABS,
   type ClusterTab,
+  CUM_E_DEFAULT_MACHINES,
   INFLOW_TYPES,
   OUTFLOW_TYPES,
   RESOLVED_ERROR_STATES,
@@ -435,6 +436,9 @@ export function clusterTabFromMachine(tenMay: string, fallbackCum?: string): Clu
   if (clean.startsWith("B")) return "Cụm B";
   if (clean.startsWith("C")) return "Cụm C";
   if (clean.startsWith("D")) return "Cụm D";
+  if (clean.startsWith("E") || /^DM\s*10/i.test(clean) || /^DOWEL/i.test(clean)) {
+    return "Cụm E";
+  }
   return "IEMAI";
 }
 
@@ -594,11 +598,7 @@ export async function loadFactorySnapshot(
 ) {
   const baseTabs = [
     "Danh sách Máy",
-    "Cụm A",
-    "Cụm B",
-    "Cụm C",
-    "Cụm D",
-    "IEMAI",
+    ...CLUSTER_TABS,
     "Dự án",
     "Máy lỗi",
     "Kho vật tư",
@@ -634,13 +634,48 @@ export async function loadFactorySnapshot(
     }
   }
 
-  const machines: MachineInfo[] = [];
-  for (let i = 1; i < (data["Danh sách Máy"] || []).length; i++) {
-    const r = data["Danh sách Máy"][i];
+  const rawMachineEntries: Array<{
+    id: string;
+    cum: ClusterTab;
+    tenMay: string;
+    orderIdx: number;
+  }> = [];
+  const seenMachineKeys = new Set<string>();
+  const dsmRows = data["Danh sách Máy"] || [];
+  for (let i = 1; i < dsmRows.length; i++) {
+    const r = dsmRows[i];
     if (!r || !r[0]) continue;
     const id = r[0].trim();
-    const cum = clusterTabFromMachine(r[2] || id, (r[1] || "").trim());
     const tenMay = (r[2] || id).trim();
+    const cum = clusterTabFromMachine(tenMay || id, (r[1] || "").trim());
+    seenMachineKeys.add(tenMay.toLowerCase());
+    rawMachineEntries.push({
+      id,
+      cum,
+      tenMay,
+      orderIdx: rawMachineEntries.length,
+    });
+  }
+  for (const extra of CUM_E_DEFAULT_MACHINES) {
+    if (seenMachineKeys.has(extra.tenMay.toLowerCase())) continue;
+    seenMachineKeys.add(extra.tenMay.toLowerCase());
+    rawMachineEntries.push({
+      id: extra.id,
+      cum: extra.cum,
+      tenMay: extra.tenMay,
+      orderIdx: rawMachineEntries.length,
+    });
+  }
+  rawMachineEntries.sort((a, b) => {
+    const ca = CLUSTER_TABS.indexOf(a.cum);
+    const cb = CLUSTER_TABS.indexOf(b.cum);
+    if (ca !== cb) return ca - cb;
+    return a.orderIdx - b.orderIdx;
+  });
+
+  const machines: MachineInfo[] = [];
+  for (const entry of rawMachineEntries) {
+    const { id, cum, tenMay } = entry;
     const mRuns = runsByMachine.get(tenMay) || [];
     const activeRuns = mRuns.filter((x) => x.trangThai === "Đang in");
     const openErr = openErrorByMachine.get(tenMay) || null;
@@ -1005,7 +1040,14 @@ export function computeDashboardStats(
     const grp = r.nhomLoi || "Khác";
     const entry = errGroupMap.get(grp) || {
       total: 0,
-      byCluster: { "Cụm A": 0, "Cụm B": 0, "Cụm C": 0, "Cụm D": 0, IEMAI: 0 },
+      byCluster: {
+        "Cụm A": 0,
+        "Cụm B": 0,
+        "Cụm C": 0,
+        "Cụm D": 0,
+        "Cụm E": 0,
+        IEMAI: 0,
+      },
     };
     entry.total += 1;
     entry.byCluster[r.tab] = (entry.byCluster[r.tab] || 0) + 1;
@@ -1074,6 +1116,7 @@ export function buildPrintOptionsByCluster(
     "Cụm B": {},
     "Cụm C": {},
     "Cụm D": {},
+    "Cụm E": {},
     IEMAI: {},
   };
 

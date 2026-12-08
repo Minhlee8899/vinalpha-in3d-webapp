@@ -578,7 +578,7 @@ export function buildShiftOrDailyReportHtml(
   const maintM = snapshot.machines.filter((m) => m.status === "Bảo trì").length;
 
   const clusterSplit = CLUSTER_TABS.map((cum) => {
-    const lbl = cum === "IEMAI" ? "E" : cum.replace("Cụm ", "");
+    const lbl = cum === "IEMAI" ? "IEMAI" : cum.replace("Cụm ", "");
     const c = printing.filter((m) => m.cum === cum).length;
     return `${lbl}:${c}`;
   }).join("|");

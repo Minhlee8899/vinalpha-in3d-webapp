@@ -1,5 +1,29 @@
-export const CLUSTER_TABS = ["Cụm A", "Cụm B", "Cụm C", "Cụm D", "IEMAI"] as const;
+export const CLUSTER_TABS = [
+  "Cụm A",
+  "Cụm B",
+  "Cụm C",
+  "Cụm D",
+  "Cụm E",
+  "IEMAI",
+] as const;
 export type ClusterTab = (typeof CLUSTER_TABS)[number];
+
+export const CLUSTER_MODEL_SUBTITLE: Partial<Record<ClusterTab, string>> = {
+  "Cụm E": "Dowel DM10 Plus",
+};
+
+export const CUM_E_DEFAULT_MACHINES: Array<{
+  id: string;
+  cum: ClusterTab;
+  tenMay: string;
+}> = Array.from({ length: 20 }, (_, i) => {
+  const code = `E${String(i + 1).padStart(2, "0")}`;
+  return {
+    id: `Máy ${code}`,
+    cum: "Cụm E" as ClusterTab,
+    tenMay: `Máy ${code}`,
+  };
+});
 
 export const RESOLVED_ERROR_STATES = new Set([
   "Đã khắc phục",
@@ -144,12 +168,21 @@ export function matchMachineByQrCode<
   if (origUpper) candidates.add(origUpper);
   if (stripped) candidates.add(stripped);
 
-  const singleDigit = /^([A-D])(\d)$/.exec(stripped);
+  const singleDigit = /^([A-E])(\d)$/.exec(stripped);
   if (singleDigit) {
     candidates.add(`${singleDigit[1]}0${singleDigit[2]}`);
   }
 
-  const embeddedRe = /(FAST-JET-\d+-\d+|YM-NT-\d+-\d+|[A-D]\d{2})/gi;
+  const dmMatch =
+    /^(?:DOWEL[-\s]*)?DM\s*10(?:\s*PLUS|\+)?[-\s#]*(\d{1,2})$/i.exec(stripped);
+  if (dmMatch) {
+    const num = Number(dmMatch[1]);
+    if (num >= 1 && num <= 20) {
+      candidates.add(`E${String(num).padStart(2, "0")}`);
+    }
+  }
+
+  const embeddedRe = /(FAST-JET-\d+-\d+|YM-NT-\d+-\d+|[A-E]\d{2})/gi;
   for (const source of [origUpper, stripped]) {
     let match: RegExpExecArray | null;
     embeddedRe.lastIndex = 0;

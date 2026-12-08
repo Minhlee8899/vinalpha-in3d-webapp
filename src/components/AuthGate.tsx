@@ -172,7 +172,7 @@ export function AuthGate({
           />
           <h1 className="text-xl font-extrabold text-slate-900">VinAlpha In 3D</h1>
           <p className="text-xs text-slate-500">
-            Hệ thống điều hành 134 máy • Đồng bộ Google Sheets
+            Hệ thống điều hành 154 máy • Đồng bộ Google Sheets
           </p>
         </div>
 
