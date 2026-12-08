@@ -396,17 +396,34 @@ export function SearchTab({
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="truncate text-xs font-bold text-blue-700">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 truncate text-xs font-bold text-blue-700">
                           {item.duAn || "Chưa rõ dự án"} • {item.cumChiTiet || "Chung"}
                         </div>
-                        <span
-                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeClass(
-                            item.trangThai
-                          )}`}
-                        >
-                          {item.trangThai || "Chưa rõ"}
-                        </span>
+                        <div className="flex shrink-0 flex-col items-end">
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeClass(
+                              item.trangThai
+                            )}`}
+                          >
+                            {item.trangThai || "Chưa rõ"}
+                          </span>
+                          {item.trangThai.trim() === "Đang in" &&
+                            (item.nvDangIn || item.batDauInLuc) && (
+                              <div className="mt-0.5 text-right leading-tight">
+                                {item.nvDangIn && (
+                                  <div className="max-w-[140px] truncate text-[10px] font-bold text-blue-700">
+                                    {item.nvDangIn}
+                                  </div>
+                                )}
+                                {item.batDauInLuc && (
+                                  <div className="text-[10px] font-semibold text-slate-500">
+                                    {item.batDauInLuc}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                        </div>
                       </div>
                       <div className="break-words text-sm font-extrabold text-slate-900">
                         {item.tenFile || "(Không tên file)"}

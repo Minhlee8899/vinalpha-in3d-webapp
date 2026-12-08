@@ -80,12 +80,16 @@ export function FloorMapView({
                     </span>
                   </div>
                   {m.activeRuns.map((r) => (
-                    <div key={r.id} className="text-xs">
+                    <div key={r.id} className="text-xs space-y-0.5">
                       <div className="truncate font-bold text-blue-700">
                         {r.tenFile}
                       </div>
                       <div className="truncate text-slate-500">
-                        {r.duAn} • {r.cumChiTiet} • {r.tenNv} ({r.gio})
+                        {r.duAn} • {r.cumChiTiet}
+                      </div>
+                      <div className="truncate text-[11px] font-semibold text-slate-700">
+                        NV in: <span className="text-blue-700">{r.tenNv || "—"}</span> • Bắt đầu:{" "}
+                        {[r.ngay, r.gio].filter(Boolean).join(" ")}
                       </div>
                     </div>
                   ))}

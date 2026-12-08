@@ -90,6 +90,8 @@ export interface ProjectRow {
   anhMau?: string;
   anhBienBan?: string;
   photos?: StagePhoto[];
+  nvDangIn?: string;
+  batDauInLuc?: string;
 }
 
 export interface MachineErrorRow {
@@ -1426,6 +1428,22 @@ export async function buildFactoryBootstrap(
     });
   }
 
+  const activeRunByFull = new Map<string, { tenNv: string; startedAt: string }>();
+  const activeRunByFile = new Map<string, { tenNv: string; startedAt: string }>();
+  for (const r of snapshot.runs) {
+    if (r.trangThai !== "Đang in") continue;
+    const info = {
+      tenNv: r.tenNv,
+      startedAt: [r.ngay, r.gio].filter(Boolean).join(" "),
+    };
+    if (r.duAn && r.tenFile) {
+      if (r.cumChiTiet) {
+        activeRunByFull.set(`${r.duAn} | ${r.cumChiTiet} | ${r.tenFile}`, info);
+      }
+      activeRunByFile.set(`${r.duAn} | ${r.tenFile}`, info);
+    }
+  }
+
   const projectFiles = snapshot.projectRows
     .filter(
       (p) => p.tenFile && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in"
@@ -1445,11 +1463,18 @@ export async function buildFactoryBootstrap(
         seenUrl.add(p.anhFileCat);
         combined.push({ url: p.anhFileCat, label: "Ảnh cắt", stage: "cut" });
       }
+      const activeRun =
+        p.trangThai === "Đang in"
+          ? activeRunByFull.get(`${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`) ||
+            activeRunByFile.get(`${p.duAn} | ${p.tenFile}`)
+          : undefined;
       return {
         ...p,
         anhMau: combined[0]?.url || "",
         anhBienBan: combined[1]?.url || "",
         photos: combined,
+        nvDangIn: activeRun?.tenNv || "",
+        batDauInLuc: activeRun?.startedAt || p.batDauIn || "",
       };
     });
   const projectNames = Array.from(

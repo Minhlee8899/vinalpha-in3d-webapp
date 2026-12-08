@@ -50,6 +50,14 @@ const CLUSTER_FILTER: Array<"Tất cả" | ClusterTab> = [
   "IEMAI",
 ];
 
+function formatPrintStartShort(ngay?: string, gio?: string): string {
+  const d = (ngay || "").trim();
+  const t = (gio || "").trim();
+  const shortDate = d.length >= 5 ? d.slice(0, 5) : d;
+  const shortTime = t.length >= 5 ? t.slice(0, 5) : t;
+  return [shortDate, shortTime].filter(Boolean).join(" ");
+}
+
 export function MachinesTab({
   machines,
   clusterOverview,
@@ -87,7 +95,7 @@ export function MachinesTab({
       }
       if (q) {
         const hay = `${m.tenMay} ${m.qrCode} ${m.activeRuns
-          .map((r) => `${r.duAn} ${r.cumChiTiet} ${r.tenFile}`)
+          .map((r) => `${r.duAn} ${r.cumChiTiet} ${r.tenFile} ${r.tenNv}`)
           .join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
@@ -264,24 +272,45 @@ export function MachinesTab({
                 className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm active:scale-[0.98]"
               >
                 <div className="flex items-start justify-between gap-1">
-                  <div>
-                    <div className="text-sm font-extrabold text-slate-900">{m.tenMay}</div>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-extrabold text-slate-900">
+                      {m.tenMay}
+                    </div>
                     <div className="text-[11px] font-semibold text-slate-500">{m.cum}</div>
                   </div>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(
-                      m.status
-                    )}`}
-                  >
-                    {m.status}
-                  </span>
+                  <div className="flex shrink-0 flex-col items-end">
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(
+                        m.status
+                      )}`}
+                    >
+                      {m.status}
+                    </span>
+                    {m.status === "Đang in" && m.activeRuns[0] && (
+                      <div className="mt-0.5 text-right leading-tight">
+                        <div className="max-w-[112px] truncate text-[10px] font-bold text-blue-700">
+                          {m.activeRuns[0].tenNv || "Chưa rõ NV"}
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-500">
+                          {formatPrintStartShort(m.activeRuns[0].ngay, m.activeRuns[0].gio)}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {m.activeRuns.length > 0 ? (
                   <div className="mt-2 rounded-lg bg-slate-50 p-1.5 text-[11px]">
                     {m.activeRuns.map((r) => (
-                      <div key={r.id} className="truncate font-semibold text-slate-800">
-                        {r.tenFile}
+                      <div key={r.id}>
+                        <div className="truncate font-semibold text-slate-800">
+                          {r.tenFile}
+                        </div>
+                        {m.activeRuns.length > 1 && (
+                          <div className="truncate text-[10px] text-blue-700">
+                            {r.tenNv || "—"} • {formatPrintStartShort(r.ngay, r.gio)}
+                          </div>
+                        )}
                       </div>
                     ))}
                     <div className="truncate text-[10px] text-slate-500">
@@ -1086,9 +1115,12 @@ export function MachineActionDrawer({
                         <div className="mt-0.5 text-sm font-extrabold text-blue-700">
                           {curRun.tenFile}
                         </div>
-                        <div className="mt-1 text-slate-500">
-                          Bắt đầu: {curRun.ngay} {curRun.gio} ({curRun.ca}) • NV:{" "}
-                          {curRun.tenNv}
+                        <div className="mt-1 text-slate-600">
+                          NV ấn in: <b className="text-slate-900">{curRun.tenNv || "—"}</b> • Bắt đầu:{" "}
+                          <b className="text-blue-700">
+                            {curRun.ngay} {curRun.gio}
+                          </b>{" "}
+                          ({curRun.ca})
                         </div>
                       </div>
 
