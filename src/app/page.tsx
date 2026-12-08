@@ -29,6 +29,7 @@ import {
 } from "@/components/HandoverTab";
 import { SearchTab } from "@/components/SearchTab";
 import { ProjectsManagerView } from "@/components/ProjectsManagerView";
+import { StatueSummaryModal } from "@/components/StatueSummaryCard";
 import { FloorMapView } from "@/components/FloorMapView";
 import { ReportsView, type ReportSubTab } from "@/components/ReportsView";
 import { AiHubView } from "@/components/AiHubView";
@@ -163,6 +164,15 @@ export default function HomePage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const [selectedMachine, setSelectedMachine] = useState<MachineInfo | null>(null);
+  const [selectedStatue, setSelectedStatue] = useState<{
+    duAn: string;
+    cumChiTiet: string;
+  } | null>(null);
+  const [projectFocusTarget, setProjectFocusTarget] = useState<{
+    duAn: string;
+    cumChiTiet: string;
+    seq: number;
+  } | null>(null);
   const [initialMachineFilterStatus, setInitialMachineFilterStatus] = useState<string>("");
   const [prefillReprint, setPrefillReprint] = useState<CompletedFile | null>(null);
 
@@ -581,6 +591,7 @@ export default function HomePage() {
             onOpenQr={() => setQrOpen(true)}
             onOpenAi={() => setActiveRoute("ai")}
             onNavigate={handleNavigateFromDashboard}
+            onSelectStatue={setSelectedStatue}
           />
         )}
 
@@ -612,6 +623,7 @@ export default function HomePage() {
             clusterPlasticBalances={factory?.clusterPlasticBalances || []}
             stats={factory?.stats || null}
             materials={factory?.materials || []}
+            onSelectStatue={setSelectedStatue}
           />
         )}
 
@@ -664,9 +676,12 @@ export default function HomePage() {
             teams={factory?.teams || []}
             slicerAccounts={slicerAccounts}
             teamContext={factory?.teamContext || null}
+            stats={factory?.stats || null}
+            clusterPlasticBalances={factory?.clusterPlasticBalances || []}
             isBoss={Boolean(factory?.permissions.isBoss)}
             canManage={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
+            onSelectStatue={setSelectedStatue}
             onTriggerReprint={(prefill) => {
               setPrefillReprint(prefill);
               setActiveRoute("reprint");
@@ -684,9 +699,13 @@ export default function HomePage() {
             teams={factory?.teams || []}
             slicerAccounts={slicerAccounts}
             teamContext={factory?.teamContext || null}
+            stats={factory?.stats || null}
+            clusterPlasticBalances={factory?.clusterPlasticBalances || []}
+            focusTarget={projectFocusTarget}
             isBoss={Boolean(factory?.permissions.isBoss)}
             canEdit={Boolean(factory?.permissions.canSlice)}
             canManage={Boolean(factory?.permissions.canManage)}
+            onSelectStatue={setSelectedStatue}
             onTriggerReprint={(prefill) => {
               setPrefillReprint(prefill);
               setActiveRoute("reprint");
@@ -745,6 +764,7 @@ export default function HomePage() {
             dailyPlasticDays={factory?.dailyPlasticDays || []}
             clusterPlasticBalances={factory?.clusterPlasticBalances || []}
             projectPlasticPools={factory?.projectPlasticPools || []}
+            onSelectStatue={setSelectedStatue}
             onLoggedOut={handleLogout}
             onAfterMutate={() => syncFactory(true)}
           />
@@ -874,6 +894,23 @@ export default function HomePage() {
         currentUserMaNv={user.maNv}
         onClose={() => setSelectedMachine(null)}
         onRefresh={() => syncFactory(true)}
+      />
+
+      {/* Global Statue 8-Metric Summary Modal */}
+      <StatueSummaryModal
+        target={selectedStatue}
+        stats={factory?.stats || null}
+        projectFiles={factory?.projectFiles || []}
+        clusterPlasticBalances={factory?.clusterPlasticBalances || []}
+        onClose={() => setSelectedStatue(null)}
+        onOpenFiles={(t) => {
+          setProjectFocusTarget({
+            duAn: t.duAn,
+            cumChiTiet: t.cumChiTiet,
+            seq: Date.now(),
+          });
+          setActiveRoute("projects");
+        }}
       />
 
       {/* QR Scanner Modal */}

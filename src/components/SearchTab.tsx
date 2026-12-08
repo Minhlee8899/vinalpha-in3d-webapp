@@ -10,7 +10,16 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import type { AllocationRow, ProjectRow } from "@/lib/factory";
+import type {
+  AllocationRow,
+  ClusterPlasticBalance,
+  ProjectRow,
+} from "@/lib/factory";
+import type { DashboardStats } from "./DashboardTab";
+import {
+  resolveStatueSummary,
+  StatueSummaryPanel,
+} from "./StatueSummaryCard";
 import {
   canSlicerModifyStatueFiles,
   type TeamInfo,
@@ -29,9 +38,12 @@ interface SearchTabProps {
   teams?: TeamInfo[];
   slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
   teamContext?: UserTeamContext | null;
+  stats?: DashboardStats | null;
+  clusterPlasticBalances?: ClusterPlasticBalance[];
   isBoss?: boolean;
   canManage: boolean;
   canSlice: boolean;
+  onSelectStatue?: (target: { duAn: string; cumChiTiet: string }) => void;
   onTriggerReprint: (prefill: {
     duAn: string;
     cumChiTiet: string;
@@ -83,9 +95,12 @@ export function SearchTab({
   teams = [],
   slicerAccounts = [],
   teamContext = null,
+  stats = null,
+  clusterPlasticBalances = [],
   isBoss = false,
   canManage,
   canSlice,
+  onSelectStatue,
   onTriggerReprint,
   onAfterMutate,
 }: SearchTabProps) {
@@ -344,6 +359,52 @@ export function SearchTab({
       {/* LEVEL 2: Nhóm Trạng thái trong Dự án đã chọn */}
       {selectedProject && selectedStatus === null && !query.trim() && (
         <div className="space-y-2">
+          {projectCums.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm space-y-2">
+              <div className="text-[11px] font-bold text-slate-600">
+                Chọn nhanh theo Tượng (bấm vào tượng để xem tổng hợp &amp; lọc file):
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCumFilter("ALL")}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                    cumFilter === "ALL"
+                      ? "bg-slate-900 text-white"
+                      : "border border-slate-200 bg-slate-50 text-slate-700"
+                  }`}
+                >
+                  Tất cả tượng
+                </button>
+                {projectCums.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCumFilter(c)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                      cumFilter === c
+                        ? "bg-indigo-600 text-white"
+                        : "border border-indigo-200 bg-indigo-50 text-indigo-800"
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+              {cumFilter !== "ALL" && (
+                <StatueSummaryPanel
+                  compact
+                  statue={resolveStatueSummary({
+                    stats,
+                    duAn: selectedProject,
+                    cumChiTiet: cumFilter,
+                    projectFiles,
+                    clusterPlasticBalances,
+                  })}
+                />
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setSelectedStatus("ALL")}
@@ -425,9 +486,24 @@ export function SearchTab({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 truncate text-xs font-bold text-blue-700">
-                          {item.duAn || "Chưa rõ dự án"} • {item.cumChiTiet || "Chung"}
-                        </div>
+                        {onSelectStatue && item.duAn && item.cumChiTiet ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSelectStatue({
+                                duAn: item.duAn,
+                                cumChiTiet: item.cumChiTiet,
+                              })
+                            }
+                            className="min-w-0 truncate text-left text-xs font-bold text-blue-700 underline decoration-blue-200 underline-offset-2"
+                          >
+                            {item.duAn} • {item.cumChiTiet}
+                          </button>
+                        ) : (
+                          <div className="min-w-0 truncate text-xs font-bold text-blue-700">
+                            {item.duAn || "Chưa rõ dự án"} • {item.cumChiTiet || "Chung"}
+                          </div>
+                        )}
                         <div className="flex shrink-0 flex-col items-end">
                           <span
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeClass(

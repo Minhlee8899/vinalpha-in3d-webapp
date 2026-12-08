@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ChevronRight,
@@ -15,7 +15,16 @@ import {
   X,
 } from "lucide-react";
 import type { ClusterTab } from "@/lib/constants";
-import type { AllocationRow, ProjectRow } from "@/lib/factory";
+import type {
+  AllocationRow,
+  ClusterPlasticBalance,
+  ProjectRow,
+} from "@/lib/factory";
+import type { DashboardStats } from "./DashboardTab";
+import {
+  resolveStatueSummary,
+  StatueSummaryPanel,
+} from "./StatueSummaryCard";
 import {
   canSlicerModifyStatueFiles,
   type TeamInfo,
@@ -40,9 +49,13 @@ interface ProjectsManagerViewProps {
   teams?: TeamInfo[];
   slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
   teamContext?: UserTeamContext | null;
+  stats?: DashboardStats | null;
+  clusterPlasticBalances?: ClusterPlasticBalance[];
+  focusTarget?: { duAn: string; cumChiTiet: string; seq: number } | null;
   isBoss?: boolean;
   canEdit: boolean;
   canManage: boolean;
+  onSelectStatue?: (target: { duAn: string; cumChiTiet: string }) => void;
   onTriggerReprint: (prefill: {
     duAn: string;
     cumChiTiet: string;
@@ -82,15 +95,26 @@ export function ProjectsManagerView({
   teams = [],
   slicerAccounts = [],
   teamContext = null,
+  stats = null,
+  clusterPlasticBalances = [],
+  focusTarget = null,
   isBoss = false,
   canEdit,
   canManage,
+  onSelectStatue,
   onTriggerReprint,
   onAfterMutate,
 }: ProjectsManagerViewProps) {
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
   const [selectedCum, setSelectedCum] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (!focusTarget?.duAn || !focusTarget?.cumChiTiet) return;
+    setSelectedProject(focusTarget.duAn);
+    setSelectedCum(focusTarget.cumChiTiet);
+    setQuery("");
+  }, [focusTarget]);
 
   // Floating + sheet & modals
   const [showFabMenu, setShowFabMenu] = useState(false);
@@ -597,9 +621,24 @@ export function ProjectsManagerView({
         </div>
       )}
 
-      {/* Level 3: File list */}
+      {/* Level 3: File list (+ inline 8-metric statue summary when viewing a statue) */}
       {showFiles && (
         <div className="space-y-2">
+          {selectedProject &&
+            selectedCum &&
+            selectedCum !== "(Chung)" &&
+            !query.trim() && (
+              <StatueSummaryPanel
+                compact
+                statue={resolveStatueSummary({
+                  stats,
+                  duAn: selectedProject,
+                  cumChiTiet: selectedCum,
+                  projectFiles,
+                  clusterPlasticBalances,
+                })}
+              />
+            )}
           <div className="px-1 text-xs text-slate-500">
             Hiển thị <b className="text-slate-900">{Math.min(120, visibleFiles.length)}</b> /{" "}
             <b className="text-slate-900">{visibleFiles.length}</b> file
@@ -623,9 +662,24 @@ export function ProjectsManagerView({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-start justify-between gap-2">
-                      <span className="min-w-0 truncate text-xs font-bold text-blue-700">
-                        {item.duAn} • {item.cumChiTiet}
-                      </span>
+                      {onSelectStatue && item.duAn && item.cumChiTiet ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSelectStatue({
+                              duAn: item.duAn,
+                              cumChiTiet: item.cumChiTiet,
+                            })
+                          }
+                          className="min-w-0 truncate text-left text-xs font-bold text-blue-700 underline decoration-blue-200 underline-offset-2"
+                        >
+                          {item.duAn} • {item.cumChiTiet}
+                        </button>
+                      ) : (
+                        <span className="min-w-0 truncate text-xs font-bold text-blue-700">
+                          {item.duAn} • {item.cumChiTiet}
+                        </span>
+                      )}
                       <div className="flex shrink-0 flex-col items-end">
                         <span
                           className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeClass(

@@ -11,6 +11,7 @@ import {
   Scissors,
   RefreshCw,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Layers,
   ShieldAlert,
@@ -87,6 +88,7 @@ export function DashboardTab({
   onOpenQr,
   onOpenAi,
   onNavigate,
+  onSelectStatue,
 }: {
   stats: DashboardStats | null;
   aiInsights?: FactoryAiInsights | null;
@@ -97,6 +99,7 @@ export function DashboardTab({
     tab: "machines" | "handover" | "search" | "admin" | "reports",
     sub?: string
   ) => void;
+  onSelectStatue?: (target: { duAn: string; cumChiTiet: string }) => void;
 }) {
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
 
@@ -374,39 +377,56 @@ export function DashboardTab({
                   </button>
 
                   {isExpanded && (
-                    <div className="mt-2 overflow-x-auto">
-                      <table className="w-full text-left text-[11px]">
-                        <thead>
-                          <tr className="border-b border-slate-200 text-slate-500">
-                            <th className="py-1 pr-2 font-bold">Cụm CT</th>
-                            <th className="py-1 px-1.5 text-right font-bold">HT/Tổng</th>
-                            <th className="py-1 px-1.5 text-right font-bold">%HT</th>
-                            <th className="py-1 px-1.5 text-right font-bold">Lỗi</th>
-                            <th className="py-1 pl-1.5 text-right font-bold">KL Đạt</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {clusters.map((c) => (
-                            <tr key={c.cumChiTiet} className="text-slate-700">
-                              <td className="py-1.5 pr-2 font-semibold text-slate-900">
-                                {c.cumChiTiet}
-                              </td>
-                              <td className="py-1.5 px-1.5 text-right">
-                                {c.htFiles}/{c.totalFiles}
-                              </td>
-                              <td className="py-1.5 px-1.5 text-right font-bold text-emerald-700">
-                                {c.pctHt}%
-                              </td>
-                              <td className="py-1.5 px-1.5 text-right font-semibold text-red-600">
-                                {c.errorRuns} ({c.pctLoi}%)
-                              </td>
-                              <td className="py-1.5 pl-1.5 text-right font-semibold">
-                                {c.klDatKg}kg
-                              </td>
+                    <div className="mt-2 space-y-1.5">
+                      <div className="text-[10px] font-semibold text-indigo-700">
+                        Bấm vào từng tượng để xem đủ 8 chỉ số (KL slice, nhựa giao, tiến độ, đạt/lỗi, còn thừa)
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[11px]">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th className="py-1 pr-2 font-bold">Tượng / Cụm CT</th>
+                              <th className="py-1 px-1.5 text-right font-bold">HT/Tổng</th>
+                              <th className="py-1 px-1.5 text-right font-bold">%HT</th>
+                              <th className="py-1 px-1.5 text-right font-bold">Lỗi</th>
+                              <th className="py-1 pl-1.5 text-right font-bold">KL Đạt</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {clusters.map((c) => (
+                              <tr
+                                key={c.cumChiTiet}
+                                onClick={() =>
+                                  onSelectStatue?.({
+                                    duAn: p.duAn,
+                                    cumChiTiet: c.cumChiTiet,
+                                  })
+                                }
+                                className="cursor-pointer text-slate-700 transition-colors hover:bg-indigo-50/70 active:bg-indigo-100"
+                              >
+                                <td className="py-2 pr-2 font-bold text-blue-700">
+                                  <span className="inline-flex items-center gap-1">
+                                    <span>{c.cumChiTiet}</span>
+                                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                                  </span>
+                                </td>
+                                <td className="py-2 px-1.5 text-right">
+                                  {c.htFiles}/{c.totalFiles}
+                                </td>
+                                <td className="py-2 px-1.5 text-right font-bold text-emerald-700">
+                                  {c.pctHt}%
+                                </td>
+                                <td className="py-2 px-1.5 text-right font-semibold text-red-600">
+                                  {c.errorRuns} ({c.pctLoi}%)
+                                </td>
+                                <td className="py-2 pl-1.5 text-right font-semibold">
+                                  {c.klDatKg}kg
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   )}
                 </div>

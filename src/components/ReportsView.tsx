@@ -5,6 +5,7 @@ import {
   BarChart3,
   CalendarDays,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   FolderKanban,
   Layers,
@@ -30,6 +31,7 @@ interface ReportsViewProps {
   clusterPlasticBalances?: ClusterPlasticBalance[];
   stats: DashboardStats | null;
   materials: MaterialItem[];
+  onSelectStatue?: (target: { duAn: string; cumChiTiet: string }) => void;
 }
 
 export function ReportsView({
@@ -40,6 +42,7 @@ export function ReportsView({
   clusterPlasticBalances = [],
   stats,
   materials,
+  onSelectStatue,
 }: ReportsViewProps) {
   const [expandedDay, setExpandedDay] = useState<string | null>(
     dailyReports[0]?.ngay || null
@@ -386,20 +389,32 @@ export function ReportsView({
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                               {clusters.map((c) => (
-                                <tr key={c.cumChiTiet} className="text-slate-700">
-                                  <td className="py-1.5 pr-2 font-semibold text-slate-900">
-                                    {c.cumChiTiet}
+                                <tr
+                                  key={c.cumChiTiet}
+                                  onClick={() =>
+                                    onSelectStatue?.({
+                                      duAn: p.duAn,
+                                      cumChiTiet: c.cumChiTiet,
+                                    })
+                                  }
+                                  className="cursor-pointer text-slate-700 hover:bg-indigo-50/70 active:bg-indigo-100"
+                                >
+                                  <td className="py-2 pr-2 font-bold text-blue-700">
+                                    <span className="inline-flex items-center gap-1">
+                                      <span>{c.cumChiTiet}</span>
+                                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                                    </span>
                                   </td>
-                                  <td className="py-1.5 px-1.5 text-right">
+                                  <td className="py-2 px-1.5 text-right">
                                     {c.htFiles}/{c.totalFiles}
                                   </td>
-                                  <td className="py-1.5 px-1.5 text-right font-bold text-emerald-700">
+                                  <td className="py-2 px-1.5 text-right font-bold text-emerald-700">
                                     {c.pctHt}%
                                   </td>
-                                  <td className="py-1.5 px-1.5 text-right font-semibold text-red-600">
+                                  <td className="py-2 px-1.5 text-right font-semibold text-red-600">
                                     {c.errorRuns} ({c.pctLoi}%)
                                   </td>
-                                  <td className="py-1.5 pl-1.5 text-right font-semibold">
+                                  <td className="py-2 pl-1.5 text-right font-semibold">
                                     {c.klDatKg}kg
                                   </td>
                                 </tr>

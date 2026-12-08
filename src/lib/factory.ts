@@ -143,6 +143,11 @@ export interface MachineInfo {
 export interface ProjectClusterRow {
   duAn: string;
   cumChiTiet: string;
+  isAwaitingFiles?: boolean;
+  klSliceGram: number;
+  klSliceKg: number;
+  nhuaGiaoKg: number;
+  nhuaDaLapKg: number;
   totalFiles: number;
   htFiles: number;
   bgFiles: number;
@@ -152,7 +157,11 @@ export interface ProjectClusterRow {
   totalRuns: number;
   errorRuns: number;
   pctLoi: number;
+  klLoiKg: number;
   klDatKg: number;
+  klDatHoanThanhKg: number;
+  klChoBgKg: number;
+  nhuaConThuaKg: number;
 }
 
 export interface ReportMetricsRow {
@@ -694,8 +703,19 @@ export function computeDashboardStats(
     idle: machines.filter((m) => m.status === "Rảnh").length,
   };
 
-  // 2. Inventory plastic issued per project
+  // 2. Inventory plastic issued per project & allocated/mounted per statue
   const plasticIssuedByProj = new Map<string, number>();
+  const statueAllocByNormKey = new Map<string, number>();
+  const statueMountedByNormKey = new Map<string, number>();
+  const statueNamesByProjNorm = new Map<string, Map<string, string>>();
+  const registerStatueName = (p: string, c: string) => {
+    const pk = p.trim().toLowerCase();
+    const ck = c.trim().toLowerCase();
+    if (!pk || !ck) return;
+    const m = statueNamesByProjNorm.get(pk) || new Map<string, string>();
+    if (!m.has(ck)) m.set(ck, c.trim());
+    statueNamesByProjNorm.set(pk, m);
+  };
   let lowStockCount = 0;
   const stockDeltaByMat = new Map<string, number>();
   const bdRows = data["Biến động Kho"] || [];
@@ -705,11 +725,25 @@ export function computeDashboardStats(
     const maVt = (r[4] || "").trim();
     const sl = parseViNumber(r[5]);
     const proj = (r[8] || "").trim();
+    const ghiChu = (r[13] || "").trim();
     if (
       proj &&
       ["Xuất nhựa cho Dự án", "Nhập nhựa dự án"].includes(loaiPhieu)
     ) {
       plasticIssuedByProj.set(proj, (plasticIssuedByProj.get(proj) || 0) + sl);
+    }
+    if (proj && loaiPhieu === "Chia nhựa cho Cụm" && ghiChu) {
+      registerStatueName(proj, ghiChu);
+      const nk = `${proj.toLowerCase()}||${ghiChu.toLowerCase()}`;
+      statueAllocByNormKey.set(nk, (statueAllocByNormKey.get(nk) || 0) + sl);
+    }
+    if (proj && loaiPhieu === "Lấy nhựa lắp máy" && ghiChu) {
+      const statuePart = (ghiChu.split("|")[1] || "").trim();
+      if (statuePart) {
+        registerStatueName(proj, statuePart);
+        const nk = `${proj.toLowerCase()}||${statuePart.toLowerCase()}`;
+        statueMountedByNormKey.set(nk, (statueMountedByNormKey.get(nk) || 0) + sl);
+      }
     }
     if (maVt) {
       if (INFLOW_TYPES.has(loaiPhieu)) {
@@ -788,16 +822,43 @@ export function computeDashboardStats(
       const pctLoiKg = klTongKg > 0 ? Math.round((100 * klLoiKg) / klTongKg) : 0;
       const pctDatKg = klTongKg > 0 ? 100 - pctLoiKg : 0;
 
-      // Per-Cụm chi tiết breakdown (AppSheet Báo cáo Cụm dự án parity)
-      const shellCums = projectRows
-        .filter((p) => p.duAn === duAn && p.trangThai === "Chờ nhập file")
-        .map((p) => p.cumChiTiet);
-      const cumNames = Array.from(
-        new Set([...files.map((f) => f.cumChiTiet), ...shellCums].filter(Boolean))
-      ).sort((a, b) => a.localeCompare(b, "vi"));
+      // Per-Cụm chi tiết breakdown (AppSheet Báo cáo Cụm dự án + 8-metric statue summary)
+      const normDuAn = duAn.trim().toLowerCase();
+      const cumCanonicalMap = new Map<string, string>();
+      for (const f of files) {
+        const c = f.cumChiTiet.trim();
+        if (c && !cumCanonicalMap.has(c.toLowerCase())) cumCanonicalMap.set(c.toLowerCase(), c);
+      }
+      for (const p of projectRows) {
+        if (
+          p.duAn.trim().toLowerCase() === normDuAn &&
+          p.trangThai === "Chờ nhập file" &&
+          p.cumChiTiet.trim()
+        ) {
+          const c = p.cumChiTiet.trim();
+          if (!cumCanonicalMap.has(c.toLowerCase())) cumCanonicalMap.set(c.toLowerCase(), c);
+        }
+      }
+      const extraFromBd = statueNamesByProjNorm.get(normDuAn);
+      if (extraFromBd) {
+        extraFromBd.forEach((orig, nk) => {
+          if (!cumCanonicalMap.has(nk)) cumCanonicalMap.set(nk, orig);
+        });
+      }
+
+      const cumNames = Array.from(cumCanonicalMap.values()).sort((a, b) =>
+        a.localeCompare(b, "vi", { numeric: true })
+      );
       const clusters: ProjectClusterRow[] = cumNames.map((cumChiTiet) => {
-        const cFiles = files.filter((f) => f.cumChiTiet === cumChiTiet);
-        const cRuns = pRuns.filter((r) => r.cumChiTiet === cumChiTiet);
+        const normCum = cumChiTiet.trim().toLowerCase();
+        const cFiles = files.filter((f) => f.cumChiTiet.trim().toLowerCase() === normCum);
+        const cRuns = pRuns.filter((r) => r.cumChiTiet.trim().toLowerCase() === normCum);
+        const hasPlaceholder = projectRows.some(
+          (p) =>
+            p.duAn.trim().toLowerCase() === normDuAn &&
+            p.cumChiTiet.trim().toLowerCase() === normCum &&
+            (!p.tenFile || p.trangThai === "Chờ nhập file")
+        );
         const cHt = cFiles.filter((f) => f.trangThai === "Hoàn thành").length;
         const cBg = cFiles.filter((f) => f.trangThai === "Chờ bàn giao").length;
         const cIng = cFiles.filter((f) => f.trangThai === "Đang in").length;
@@ -808,13 +869,51 @@ export function computeDashboardStats(
         const cErrRuns = cRuns.filter((r) =>
           ["Không đạt", "Lỗi"].includes(r.trangThai)
         ).length;
-        const cKlDatKg =
-          cRuns
-            .filter((r) => ["Đạt", "Hoàn thành"].includes(r.trangThai))
-            .reduce((s, r) => s + r.klTongGram, 0) / 1000;
+
+        const klSliceGram = Number(
+          cFiles.reduce((s, f) => s + (f.klSliceGram || 0), 0).toFixed(1)
+        );
+        const klSliceKg = Number((klSliceGram / 1000).toFixed(2));
+        const nhuaGiaoKg = Number(
+          (statueAllocByNormKey.get(`${normDuAn}||${normCum}`) || 0).toFixed(2)
+        );
+        const nhuaDaLapKg = Number(
+          (statueMountedByNormKey.get(`${normDuAn}||${normCum}`) || 0).toFixed(2)
+        );
+        const klDatHoanThanhKg = Number(
+          (
+            cRuns
+              .filter((r) => ["Đạt", "Hoàn thành"].includes(r.trangThai))
+              .reduce((s, r) => s + r.klTongGram, 0) / 1000
+          ).toFixed(2)
+        );
+        const klChoBgKg = Number(
+          (
+            cRuns
+              .filter((r) => r.trangThai === "Chờ bàn giao")
+              .reduce((s, r) => s + r.klTongGram, 0) / 1000
+          ).toFixed(2)
+        );
+        const klDatKg = Number((klDatHoanThanhKg + klChoBgKg).toFixed(2));
+        const klLoiKg = Number(
+          (
+            cRuns
+              .filter((r) => ["Không đạt", "Lỗi"].includes(r.trangThai))
+              .reduce((s, r) => s + r.klTongGram, 0) / 1000
+          ).toFixed(2)
+        );
+        const nhuaConThuaKg = Number(
+          (nhuaGiaoKg - (klLoiKg + klDatKg)).toFixed(2)
+        );
+
         return {
           duAn,
           cumChiTiet,
+          isAwaitingFiles: cFiles.length === 0 && hasPlaceholder,
+          klSliceGram,
+          klSliceKg,
+          nhuaGiaoKg,
+          nhuaDaLapKg,
           totalFiles: cFiles.length,
           htFiles: cHt,
           bgFiles: cBg,
@@ -824,7 +923,11 @@ export function computeDashboardStats(
           totalRuns: cTotalRuns,
           errorRuns: cErrRuns,
           pctLoi: cTotalRuns > 0 ? Math.round((100 * cErrRuns) / cTotalRuns) : 0,
-          klDatKg: Number(cKlDatKg.toFixed(2)),
+          klLoiKg,
+          klDatKg,
+          klDatHoanThanhKg,
+          klChoBgKg,
+          nhuaConThuaKg,
         };
       });
 

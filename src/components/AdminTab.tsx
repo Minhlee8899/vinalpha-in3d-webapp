@@ -125,6 +125,7 @@ interface AdminTabProps {
   dailyPlasticDays?: DailyPlasticDay[];
   clusterPlasticBalances?: ClusterPlasticBalance[];
   projectPlasticPools?: ProjectPlasticPool[];
+  onSelectStatue?: (target: { duAn: string; cumChiTiet: string }) => void;
   onLoggedOut: () => void;
   onAfterMutate: () => Promise<void>;
 }
@@ -164,6 +165,7 @@ export function AdminTab({
   dailyPlasticDays = [],
   clusterPlasticBalances = [],
   projectPlasticPools = [],
+  onSelectStatue,
   onLoggedOut,
   onAfterMutate,
 }: AdminTabProps) {
@@ -1203,9 +1205,24 @@ export function AdminTab({
                           <div className="truncate text-[11px] font-bold text-blue-700">
                             {b.duAn}
                           </div>
-                          <div className="text-sm font-extrabold text-slate-900">
-                            {b.cumChiTiet}
-                          </div>
+                          {onSelectStatue ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectStatue({
+                                  duAn: b.duAn,
+                                  cumChiTiet: b.cumChiTiet,
+                                })
+                              }
+                              className="text-left text-sm font-extrabold text-slate-900 underline decoration-indigo-300 underline-offset-2"
+                            >
+                              {b.cumChiTiet}
+                            </button>
+                          ) : (
+                            <div className="text-sm font-extrabold text-slate-900">
+                              {b.cumChiTiet}
+                            </div>
+                          )}
                         </div>
                         <span
                           className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
@@ -1827,9 +1844,24 @@ export function AdminTab({
                         <div className="text-xs font-extrabold text-blue-700">
                           {a.duAn}
                         </div>
-                        <div className="text-sm font-bold text-slate-900">
-                          {a.cumChiTiet}
-                        </div>
+                        {onSelectStatue ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSelectStatue({
+                                duAn: a.duAn,
+                                cumChiTiet: a.cumChiTiet,
+                              })
+                            }
+                            className="text-left text-sm font-bold text-slate-900 underline decoration-indigo-300 underline-offset-2"
+                          >
+                            {a.cumChiTiet}
+                          </button>
+                        ) : (
+                          <div className="text-sm font-bold text-slate-900">
+                            {a.cumChiTiet}
+                          </div>
+                        )}
                         <div className="text-[11px] text-slate-500">
                           Cập nhật: {a.capNhatLuc || "—"} • {a.nguoiGan || "—"}
                         </div>
@@ -2023,9 +2055,24 @@ export function AdminTab({
                       <div className="text-xs font-extrabold text-blue-700">
                         {u.duAn}
                       </div>
-                      <div className="text-sm font-bold text-slate-900">
-                        {u.cumChiTiet}
-                      </div>
+                      {onSelectStatue ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSelectStatue({
+                              duAn: u.duAn,
+                              cumChiTiet: u.cumChiTiet,
+                            })
+                          }
+                          className="text-left text-sm font-bold text-slate-900 underline decoration-indigo-300 underline-offset-2"
+                        >
+                          {u.cumChiTiet}
+                        </button>
+                      ) : (
+                        <div className="text-sm font-bold text-slate-900">
+                          {u.cumChiTiet}
+                        </div>
+                      )}
                     </div>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
