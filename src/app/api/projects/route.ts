@@ -9,9 +9,14 @@ import {
   appendRows,
   batchUpdateCells,
   type CellValue,
+  ensureTabMinColumns,
   getTabRows,
   getVnNowParts,
 } from "@/lib/sheets";
+import {
+  parseBatchFilesAndWeights,
+  parseFlexibleWeightNumber,
+} from "@/lib/slice-weights";
 import {
   canSlicerModifyStatueFiles,
   loadLiveUserTeamContext,
@@ -34,6 +39,8 @@ export async function POST(req: NextRequest) {
       duAn?: string;
       cumChiTiet?: string;
       filesText?: string;
+      sliceWeightsText?: string;
+      sliceWeightUnit?: "g" | "kg";
       ngayGiaoHang?: string;
       soBanNhanBan?: number;
       ghiChu?: string;
@@ -48,15 +55,21 @@ export async function POST(req: NextRequest) {
     const duAn = String(body.duAn || "").trim();
     const cumChiTiet = String(body.cumChiTiet || "").trim();
     const filesText = String(body.filesText || "");
+    const sliceWeightsText = String(body.sliceWeightsText || "");
+    const sliceWeightUnit = body.sliceWeightUnit === "kg" ? "kg" : "g";
 
-    const rawNames = Array.from(
-      new Set(
-        filesText
-          .split(/[\r\n,;]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-      )
+    const parsedBatch = parseBatchFilesAndWeights(
+      filesText,
+      sliceWeightsText,
+      sliceWeightUnit
     );
+    if (!parsedBatch.ok) {
+      return NextResponse.json(
+        { error: parsedBatch.error || "Dữ liệu file / khối lượng slice không hợp lệ" },
+        { status: 400 }
+      );
+    }
+    const parsedItems = parsedBatch.items;
 
     if (!duAn || !cumChiTiet) {
       return NextResponse.json(
@@ -97,7 +110,7 @@ export async function POST(req: NextRequest) {
         Boolean(body.slicerMaNv?.trim());
     } else {
       // Kỹ sư Slicing: STRICTLY add files to an existing assigned statue only
-      if (rawNames.length === 0) {
+      if (parsedItems.length === 0) {
         return NextResponse.json(
           {
             error:
@@ -137,19 +150,24 @@ export async function POST(req: NextRequest) {
       ghiChu = firstRow?.ghiChu || "";
     }
 
-    const existingKeys = new Set(
-      existingRows
-        .filter((p) => p.tenFile)
-        .map((p) => `${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`)
-    );
+    await ensureTabMinColumns("Dự án", 22, [
+      { colLetter: "V", colIndex0: 21, title: "KL slice (g)" },
+    ]);
+
+    const existingRowByKey = new Map<string, (typeof existingRows)[number]>();
+    for (const p of existingRows) {
+      if (!p.tenFile) continue;
+      existingRowByKey.set(`${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`, p);
+    }
 
     const rowsToAppend: CellValue[][] = [];
     const cellUpdates: Array<{ range: string; values: CellValue[][] }> = [];
     const createdCumsSet = new Set<string>();
     let addedFilesCount = 0;
+    let updatedWeightCount = 0;
     let skipped = 0;
 
-    if (rawNames.length === 0) {
+    if (parsedItems.length === 0) {
       // Empty project/statue shell(s) in "Chờ nhập file" status (TBP / Quản lý only)
       for (let copy = 1; copy <= soBanNhanBan; copy++) {
         const targetCum =
@@ -162,7 +180,7 @@ export async function POST(req: NextRequest) {
           continue;
         }
         createdCumsSet.add(targetCum);
-        const r: CellValue[] = new Array(21).fill("");
+        const r: CellValue[] = new Array(22).fill("");
         r[0] = duAn;
         r[1] = targetCum;
         r[2] = "";
@@ -185,7 +203,7 @@ export async function POST(req: NextRequest) {
         await appendRows("Dự án", rowsToAppend);
       }
     } else {
-      // Create files OR fill files into an existing "Chờ nhập file" placeholder
+      // Create files, fill into existing placeholder, or update slice weight for matching files
       for (let copy = 1; copy <= soBanNhanBan; copy++) {
         const targetCum =
           soBanNhanBan > 1 ? `${cumChiTiet} (${copy})` : cumChiTiet;
@@ -207,66 +225,82 @@ export async function POST(req: NextRequest) {
         const effectiveGhiChu =
           ghiChu || primaryPlaceholder?.ghiChu || existingCumRow?.ghiChu || "";
 
-        const newFilesForCum: string[] = [];
-        for (const tenFile of rawNames) {
-          const key = `${duAn} | ${targetCum} | ${tenFile}`;
-          if (existingKeys.has(key)) {
-            skipped++;
+        const newFilesForCum: typeof parsedItems = [];
+        for (const item of parsedItems) {
+          const key = `${duAn} | ${targetCum} | ${item.tenFile}`;
+          const existingMatch = existingRowByKey.get(key);
+          if (existingMatch) {
+            if (
+              item.klSliceGram > 0 &&
+              (existingMatch.klSliceGram || 0) !== item.klSliceGram
+            ) {
+              cellUpdates.push({
+                range: `'Dự án'!V${existingMatch.rowNum}`,
+                values: [[item.klSliceGram]],
+              });
+              updatedWeightCount += 1;
+            } else {
+              skipped++;
+            }
             continue;
           }
-          existingKeys.add(key);
-          newFilesForCum.push(tenFile);
+          newFilesForCum.push(item);
         }
 
-        if (newFilesForCum.length === 0) continue;
-        createdCumsSet.add(targetCum);
+        if (newFilesForCum.length > 0) {
+          createdCumsSet.add(targetCum);
 
-        const buildRow = (tenFile: string, creatorName: string): CellValue[] => {
-          const r: CellValue[] = new Array(21).fill("");
-          r[0] = duAn;
-          r[1] = targetCum;
-          r[2] = tenFile;
-          r[3] = "Chờ in";
-          r[5] = tenFile;
-          r[6] = "Chưa hoàn thành";
-          r[7] = effectiveGhiChu;
-          r[13] = ctx.tenNv;
-          r[16] = creatorName;
-          r[19] = effectiveNgayGiao;
-          r[20] = soBanNhanBan > 1 ? soBanNhanBan : "";
-          return r;
-        };
+          const buildRow = (
+            item: (typeof parsedItems)[number],
+            creatorName: string
+          ): CellValue[] => {
+            const r: CellValue[] = new Array(22).fill("");
+            r[0] = duAn;
+            r[1] = targetCum;
+            r[2] = item.tenFile;
+            r[3] = "Chờ in";
+            r[5] = item.tenFile;
+            r[6] = "Chưa hoàn thành";
+            r[7] = effectiveGhiChu;
+            r[13] = ctx.tenNv;
+            r[16] = creatorName;
+            r[19] = effectiveNgayGiao;
+            r[20] = soBanNhanBan > 1 ? soBanNhanBan : "";
+            r[21] = item.klSliceGram > 0 ? item.klSliceGram : "";
+            return r;
+          };
 
-        if (primaryPlaceholder) {
-          const firstFile = newFilesForCum[0];
-          cellUpdates.push({
-            range: `'Dự án'!A${primaryPlaceholder.rowNum}:U${primaryPlaceholder.rowNum}`,
-            values: [
-              buildRow(firstFile, primaryPlaceholder.nguoiTao || ctx.tenNv),
-            ],
-          });
-          addedFilesCount += 1;
-
-          for (const extraPh of placeholders.slice(1)) {
+          if (primaryPlaceholder) {
+            const firstItem = newFilesForCum[0];
             cellUpdates.push({
-              range: `'Dự án'!C${extraPh.rowNum}:D${extraPh.rowNum}`,
-              values: [["DEL_EMPTY", "Đã xóa"]],
+              range: `'Dự án'!A${primaryPlaceholder.rowNum}:V${primaryPlaceholder.rowNum}`,
+              values: [
+                buildRow(firstItem, primaryPlaceholder.nguoiTao || ctx.tenNv),
+              ],
             });
-          }
+            addedFilesCount += 1;
 
-          for (const tenFile of newFilesForCum.slice(1)) {
-            rowsToAppend.push(buildRow(tenFile, ctx.tenNv));
-            addedFilesCount += 1;
-          }
-        } else {
-          for (const tenFile of newFilesForCum) {
-            rowsToAppend.push(buildRow(tenFile, ctx.tenNv));
-            addedFilesCount += 1;
+            for (const extraPh of placeholders.slice(1)) {
+              cellUpdates.push({
+                range: `'Dự án'!C${extraPh.rowNum}:D${extraPh.rowNum}`,
+                values: [["DEL_EMPTY", "Đã xóa"]],
+              });
+            }
+
+            for (const item of newFilesForCum.slice(1)) {
+              rowsToAppend.push(buildRow(item, ctx.tenNv));
+              addedFilesCount += 1;
+            }
+          } else {
+            for (const item of newFilesForCum) {
+              rowsToAppend.push(buildRow(item, ctx.tenNv));
+              addedFilesCount += 1;
+            }
           }
         }
       }
 
-      if (addedFilesCount === 0) {
+      if (addedFilesCount === 0 && updatedWeightCount === 0) {
         return NextResponse.json(
           { error: "Toàn bộ các file nhập vào đã tồn tại trong Dự án / Cụm này" },
           { status: 409 }
@@ -327,38 +361,60 @@ export async function POST(req: NextRequest) {
         `Đã trừ kho ${plasticRes.totalDeductedKg} Kg (${plasticRes.maVt})`
       );
     }
+    if (parsedBatch.totalGram > 0) {
+      noteParts.push(
+        `KL slice: ${parsedBatch.totalGram.toLocaleString("vi-VN")} g (${parsedBatch.totalKg} Kg)`
+      );
+    }
 
     await appendAuditLog({
-      nghiepVu: rawNames.length === 0 ? "Tạo Dự án chờ Slicing" : "Thêm File Dự án",
+      nghiepVu: parsedItems.length === 0 ? "Tạo Dự án chờ Slicing" : "Thêm File Dự án",
       khuVuc: cumChiTiet,
       doiTuong:
-        rawNames.length === 0
+        parsedItems.length === 0
           ? `${createdCums.length} tượng (Chờ nhập file)`
-          : `${addedFilesCount} file`,
+          : addedFilesCount > 0
+            ? `${addedFilesCount} file`
+            : `Cập nhật KL ${updatedWeightCount} file`,
       duAn,
       chiTiet:
-        rawNames.length === 0
+        parsedItems.length === 0
           ? createdCums.join(", ")
-          : rawNames.slice(0, 5).join(", ") + (rawNames.length > 5 ? "..." : ""),
-      trangThaiMoi: rawNames.length === 0 ? "Chờ nhập file" : "Chờ in",
+          : parsedItems
+              .slice(0, 5)
+              .map((i) => i.tenFile)
+              .join(", ") + (parsedItems.length > 5 ? "..." : ""),
+      trangThaiMoi: parsedItems.length === 0 ? "Chờ nhập file" : "Chờ in",
       nguoiThucHien: ctx.tenNv,
       ghiChu: noteParts.join(" | "),
     });
 
     const mainMsg =
-      rawNames.length === 0
+      parsedItems.length === 0
         ? rowsToAppend.length > 0
           ? `Đã tạo ${rowsToAppend.length} tượng trống file ("Chờ nhập file") trong Dự án "${duAn}" để Slicing điền file`
           : `Đã cập nhật phân bổ cụm máy cho "${duAn}"`
-        : `Đã thêm ${addedFilesCount} file vào Dự án "${duAn}"`;
+        : addedFilesCount > 0
+          ? `Đã thêm ${addedFilesCount} file vào Dự án "${duAn}"${
+              updatedWeightCount > 0
+                ? ` • cập nhật KL slice ${updatedWeightCount} file`
+                : ""
+            }`
+          : `Đã cập nhật khối lượng slice cho ${updatedWeightCount} file trong "${duAn}"`;
 
     return NextResponse.json({
       ok: true,
-      added: rawNames.length === 0 ? rowsToAppend.length : addedFilesCount,
+      added: parsedItems.length === 0 ? rowsToAppend.length : addedFilesCount,
+      updatedWeights: updatedWeightCount,
+      totalSliceGram: parsedBatch.totalGram,
       skipped,
       plasticDeductedKg: plasticRes.totalDeductedKg,
       allocatedClusters: allocRes.clusterStr,
       message: `${mainMsg}${
+        parsedBatch.totalGram > 0
+          ? ` • Tổng KL slice: ${parsedBatch.totalGram.toLocaleString("vi-VN")} g (${parsedBatch.totalKg} Kg)`
+          : ""
+      }${
         allocRes.updatedCount > 0
           ? ` • Đã gán ${allocRes.clusterStr}${
               body.toDoi ? ` (${body.toDoi})` : ""
@@ -397,6 +453,7 @@ export async function PATCH(req: NextRequest) {
       trangThai?: string;
       ngayGiaoHang?: string;
       ghiChu?: string;
+      klSliceGram?: number | string;
       duAn?: string;
       cumChiTiet?: string;
       clusters?: ClusterTab[];
@@ -522,6 +579,23 @@ export async function PATCH(req: NextRequest) {
       updates.push({
         range: `'Dự án'!T${rowNum}`,
         values: [[body.ngayGiaoHang.trim()]],
+      });
+    }
+    if (body.klSliceGram !== undefined) {
+      const rawSlice = String(body.klSliceGram).trim();
+      const parsedSlice = rawSlice === "" ? 0 : parseFlexibleWeightNumber(rawSlice);
+      if (parsedSlice === null) {
+        return NextResponse.json(
+          { error: "Khối lượng slice không hợp lệ" },
+          { status: 400 }
+        );
+      }
+      await ensureTabMinColumns("Dự án", 22, [
+        { colLetter: "V", colIndex0: 21, title: "KL slice (g)" },
+      ]);
+      updates.push({
+        range: `'Dự án'!V${rowNum}`,
+        values: [[parsedSlice > 0 ? Math.round(parsedSlice * 10) / 10 : ""]],
       });
     }
     if (updates.length === 0) {

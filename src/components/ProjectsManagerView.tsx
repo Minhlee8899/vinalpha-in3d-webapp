@@ -21,6 +21,7 @@ import {
   type TeamInfo,
   type UserTeamContext,
 } from "@/lib/team-rules";
+import { formatSliceWeight } from "@/lib/slice-weights";
 import type { MaterialItem } from "./AdminTab";
 import {
   AddProjectFilesModal,
@@ -130,6 +131,7 @@ export function ProjectsManagerView({
   const [editStatus, setEditStatus] = useState("Chờ in");
   const [editNgayGiao, setEditNgayGiao] = useState("");
   const [editGhiChu, setEditGhiChu] = useState("");
+  const [editKlSliceGram, setEditKlSliceGram] = useState("");
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -147,12 +149,17 @@ export function ProjectsManagerView({
         files.filter((f) => !f.tenFile).map((f) => f.cumChiTiet).filter(Boolean)
       ).size;
       const ht = realFiles.filter((f) => f.trangThai === "Hoàn thành").length;
+      const totalSliceGram = realFiles.reduce(
+        (sum, f) => sum + (f.klSliceGram || 0),
+        0
+      );
       return {
         duAn,
         total: realFiles.length,
         cumCount: cums.size,
         waitingStatues,
         ht,
+        totalSliceGram,
         pct: realFiles.length > 0 ? Math.round((ht * 100) / realFiles.length) : 0,
       };
     });
@@ -185,6 +192,10 @@ export function ProjectsManagerView({
       const realFiles = cFiles.filter((f) => Boolean(f.tenFile));
       const isAwaitingFiles = realFiles.length === 0;
       const ht = realFiles.filter((f) => f.trangThai === "Hoàn thành").length;
+      const totalSliceGram = realFiles.reduce(
+        (sum, f) => sum + (f.klSliceGram || 0),
+        0
+      );
       const dl = cFiles.find((f) => f.ngayGiaoHang)?.ngayGiaoHang || "";
       const note = cFiles.find((f) => f.ghiChu)?.ghiChu || "";
       const alloc = allocMap.get(`${selectedProject} | ${cum}`);
@@ -193,6 +204,7 @@ export function ProjectsManagerView({
         total: realFiles.length,
         isAwaitingFiles,
         ht,
+        totalSliceGram,
         pct: realFiles.length > 0 ? Math.round((ht * 100) / realFiles.length) : 0,
         ngayGiaoHang: dl,
         ghiChu: note,
@@ -352,6 +364,7 @@ export function ProjectsManagerView({
           trangThai: editStatus,
           ngayGiaoHang: editNgayGiao,
           ghiChu: editGhiChu,
+          klSliceGram: editKlSliceGram,
         }),
       });
       const json = await res.json();
@@ -471,6 +484,9 @@ export function ProjectsManagerView({
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                   <span>
                     {p.total} file • {p.cumCount} cụm • HT: {p.ht} ({p.pct}%)
+                    {p.totalSliceGram > 0
+                      ? ` • KL slice: ${(p.totalSliceGram / 1000).toFixed(2).replace(".", ",")} Kg`
+                      : ""}
                   </span>
                   {p.waitingStatues > 0 && (
                     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
@@ -513,6 +529,9 @@ export function ProjectsManagerView({
                     ) : (
                       `HT ${c.ht}/${c.total} (${c.pct}%)`
                     )}
+                    {c.totalSliceGram > 0
+                      ? ` • KL slice: ${(c.totalSliceGram / 1000).toFixed(2).replace(".", ",")} Kg`
+                      : ""}
                     {c.ngayGiaoHang ? ` • Giao: ${c.ngayGiaoHang}` : ""}
                   </div>
                   {(c.alloc?.toDoi || c.alloc?.slicerTenNv) && (
@@ -643,6 +662,11 @@ export function ProjectsManagerView({
                       {!item.tenFile
                         ? `Tạo bởi: ${item.nguoiTao || "—"} • Giao: ${item.ngayGiaoHang || "—"}`
                         : `Máy: ${item.mayIn || "—"} • Giao: ${item.ngayGiaoHang || "—"}`}
+                      {item.klSliceGram && item.klSliceGram > 0 ? (
+                        <span className="ml-1.5 inline-block rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                          KL slice: {formatSliceWeight(item.klSliceGram)}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                   {validCount > 0 && <DeckThumb items={filePhotos} />}
@@ -696,6 +720,11 @@ export function ProjectsManagerView({
                           setEditStatus(item.trangThai);
                           setEditNgayGiao(item.ngayGiaoHang);
                           setEditGhiChu(item.ghiChu);
+                          setEditKlSliceGram(
+                            item.klSliceGram && item.klSliceGram > 0
+                              ? String(item.klSliceGram)
+                              : ""
+                          );
                         }}
                         className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700"
                       >
@@ -1001,6 +1030,20 @@ export function ProjectsManagerView({
                 type="text"
                 value={editNgayGiao}
                 onChange={(e) => setEditNgayGiao(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Khối lượng khi slice (Gram)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                value={editKlSliceGram}
+                onChange={(e) => setEditKlSliceGram(e.target.value)}
+                placeholder="VD: 320"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
               />
             </div>

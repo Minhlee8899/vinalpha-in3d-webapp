@@ -4,6 +4,7 @@ import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import {
   appendAuditLog,
   batchUpdateCells,
+  ensureTabMinColumns,
   getVnNowParts,
   invalidateCache,
 } from "@/lib/sheets";
@@ -90,6 +91,9 @@ export async function POST(req: NextRequest) {
         });
       }
       if (webUpdates.length > 0) {
+        await ensureTabMinColumns("Tài khoản Web", 9, [
+          { colLetter: "I", colIndex0: 8, title: "Tổ đội" },
+        ]);
         await batchUpdateCells(webUpdates, ["Tài khoản Web"]);
       }
       invalidateCache(["Tài khoản Web", "Tổ đội"]);
@@ -193,6 +197,9 @@ export async function POST(req: NextRequest) {
       }
     }
     if (webUpdates.length > 0) {
+      await ensureTabMinColumns("Tài khoản Web", 9, [
+        { colLetter: "I", colIndex0: 8, title: "Tổ đội" },
+      ]);
       await batchUpdateCells(webUpdates, ["Tài khoản Web"]);
     }
     invalidateCache(["Tài khoản Web", "Tổ đội"]);

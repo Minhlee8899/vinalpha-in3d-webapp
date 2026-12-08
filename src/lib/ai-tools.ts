@@ -905,6 +905,9 @@ export function executeAiTool(
         const slicing = real.filter((x) => x.trangThai === "Chờ cắt").length;
         const waiting = Math.max(0, real.length - ht - bg - ing);
         const emptyShells = list.filter((x) => !x.tenFile).length;
+        const totalSliceKg = round2(
+          real.reduce((s, f) => s + (f.klSliceGram || 0), 0) / 1000
+        );
         const deadlines = list
           .map((x) => x.ngayGiaoHang)
           .filter(Boolean)
@@ -918,6 +921,7 @@ export function executeAiTool(
           slicingFiles: slicing,
           waitingFiles: waiting,
           emptyShellStatues: emptyShells,
+          totalSliceKg,
           completionPct: safePct(ht, real.length),
           donePrintPct: safePct(ht + bg, real.length),
           earliestDeadline: deadlines[0] || "",

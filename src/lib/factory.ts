@@ -21,6 +21,7 @@ import {
 } from "./sheets";
 import { computeFactoryAiInsights } from "./ai-analytics";
 import { resolveWorkDayAndShift, SHIFT_ORDER } from "./shift";
+import { parseFlexibleWeightNumber } from "./slice-weights";
 import {
   buildUserTeamContext,
   canUserAccessCluster,
@@ -99,6 +100,7 @@ export interface ProjectRow {
   photos?: StagePhoto[];
   nvDangIn?: string;
   batDauInLuc?: string;
+  klSliceGram?: number;
 }
 
 export interface MachineErrorRow {
@@ -498,6 +500,7 @@ export function parseProjectRows(rows: string[][]): ProjectRow[] {
       catLuc: (r[15] || "").trim(),
       nguoiTao: (r[16] || "").trim(),
       ngayGiaoHang: (r[19] || "").trim(),
+      klSliceGram: parseFlexibleWeightNumber(r[21] || "") ?? 0,
     });
   }
   return out;

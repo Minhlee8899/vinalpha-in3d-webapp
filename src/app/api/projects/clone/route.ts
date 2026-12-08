@@ -4,7 +4,7 @@ import { upsertClusterAllocations } from "@/lib/allocations";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import { parseProjectRows } from "@/lib/factory";
 import { deductAndAllocateStatuePlastic } from "@/lib/plastic";
-import { appendAuditLog, appendRows, type CellValue, getTabRows } from "@/lib/sheets";
+import { appendAuditLog, appendRows, type CellValue, ensureTabMinColumns, getTabRows } from "@/lib/sheets";
 import { loadLiveUserTeamContext } from "@/lib/teams";
 
 export async function POST(req: NextRequest) {
@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
       if (existingKeys.has(key)) continue;
       existingKeys.add(key);
 
-      const r: CellValue[] = new Array(21).fill("");
+      const r: CellValue[] = new Array(22).fill("");
       r[0] = duAn;
       r[1] = targetCum;
       r[2] = src.tenFile;
@@ -107,6 +107,7 @@ export async function POST(req: NextRequest) {
       r[13] = src.nvCat || user.tenNv;
       r[16] = user.tenNv;
       r[19] = ngayGiaoHang || src.ngayGiaoHang || "";
+      r[21] = src.klSliceGram && src.klSliceGram > 0 ? src.klSliceGram : "";
       rowsToAppend.push(r);
     }
 
@@ -117,6 +118,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    await ensureTabMinColumns("Dự án", 22, [
+      { colLetter: "V", colIndex0: 21, title: "KL slice (g)" },
+    ]);
     await appendRows("Dự án", rowsToAppend);
 
     const plasticRes =

@@ -9,6 +9,12 @@ import {
   type TeamInfo,
   type UserTeamContext,
 } from "@/lib/team-rules";
+import {
+  formatSliceWeight,
+  parseBatchFilesAndWeights,
+  trySplitTabSeparatedFilesAndWeights,
+  type SliceWeightUnit,
+} from "@/lib/slice-weights";
 import type { MaterialItem } from "./AdminTab";
 
 export function TeamAndSlicerFieldset({
@@ -371,6 +377,8 @@ export function AddProjectFilesModal({
   const [selectedStatue, setSelectedStatue] = useState<string>(NEW_OPTION);
   const [newStatue, setNewStatue] = useState("");
   const [filesText, setFilesText] = useState("");
+  const [sliceWeightsText, setSliceWeightsText] = useState("");
+  const [sliceWeightUnit, setSliceWeightUnit] = useState<SliceWeightUnit>("g");
   const [ngayGiaoIso, setNgayGiaoIso] = useState("");
   const [copies, setCopies] = useState("1");
   const [khoiLuongKg, setKhoiLuongKg] = useState("");
@@ -479,6 +487,8 @@ export function AddProjectFilesModal({
     setNewDuAn("");
     setNewStatue("");
     setFilesText("");
+    setSliceWeightsText("");
+    setSliceWeightUnit("g");
     setNgayGiaoIso("");
     setCopies("1");
     setKhoiLuongKg("");
@@ -522,6 +532,16 @@ export function AddProjectFilesModal({
       (p) => p.duAn === activeDuAn && p.cumChiTiet === activeCum
     );
   }, [projectFiles, activeDuAn, activeCum]);
+
+  const parsedBatch = useMemo(
+    () =>
+      parseBatchFilesAndWeights(
+        filesText,
+        sliceWeightsText,
+        sliceWeightUnit
+      ),
+    [filesText, sliceWeightsText, sliceWeightUnit]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -586,6 +606,10 @@ export function AddProjectFilesModal({
       setErr("Kỹ sư Slicing bắt buộc phải nhập ít nhất 1 Tên File in");
       return;
     }
+    if (!parsedBatch.ok) {
+      setErr(parsedBatch.error || "Khối lượng slice không hợp lệ");
+      return;
+    }
 
     const parsedKg = bossAllowed && khoiLuongKg.trim() ? Number(khoiLuongKg) : 0;
     if (
@@ -630,6 +654,8 @@ export function AddProjectFilesModal({
           duAn: finalDuAn,
           cumChiTiet: finalCum,
           filesText,
+          sliceWeightsText,
+          sliceWeightUnit,
           ...(bossAllowed
             ? {
                 ngayGiaoHang: formatDateDdMmYyyy(ngayGiaoIso),
@@ -804,10 +830,20 @@ export function AddProjectFilesModal({
               required={!bossAllowed}
               value={filesText}
               onChange={(e) => setFilesText(e.target.value)}
+              onPaste={(e) => {
+                if (sliceWeightsText.trim()) return;
+                const pasted = e.clipboardData?.getData("text") || "";
+                const split = trySplitTabSeparatedFilesAndWeights(pasted);
+                if (split) {
+                  e.preventDefault();
+                  setFilesText(split.filesText);
+                  setSliceWeightsText(split.weightsText);
+                }
+              }}
               placeholder={
                 bossAllowed
                   ? "Để trống nếu chỉ tạo Dự án / Tượng cho Slicing điền file sau...\nHoặc nhập:\nFILE_001\nFILE_002"
-                  : "Nhập tên từng file in (mỗi dòng 1 file):\nFILE_001\nFILE_002"
+                  : "Nhập tên từng file in (mỗi dòng 1 file, hoặc dán 2 cột từ Excel):\nFILE_001\nFILE_002"
               }
               className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
@@ -822,6 +858,85 @@ export function AddProjectFilesModal({
                   Để trống ô file → Tạo sẵn Dự án / Tượng ở trạng thái <b>&ldquo;Chờ nhập file&rdquo;</b> để Kỹ sư Slicing vào điền tên file sau.
                 </div>
               )
+            )}
+          </div>
+
+          {/* Khối lượng khi slice ra (nhập nhiều dòng tương ứng tên file) */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-bold text-slate-700">
+                Khối lượng khi slice ra (mỗi dòng 1 số)
+              </label>
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setSliceWeightUnit("g")}
+                    className={`rounded-md px-2 py-0.5 ${
+                      sliceWeightUnit === "g"
+                        ? "bg-blue-600 text-white"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    Gram (g)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSliceWeightUnit("kg")}
+                    className={`rounded-md px-2 py-0.5 ${
+                      sliceWeightUnit === "kg"
+                        ? "bg-blue-600 text-white"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    Kg
+                  </button>
+                </div>
+                <span className="text-[10px] font-semibold text-slate-500">
+                  Có thể bỏ trống
+                </span>
+              </div>
+            </div>
+            <textarea
+              rows={3}
+              value={sliceWeightsText}
+              onChange={(e) => setSliceWeightsText(e.target.value)}
+              placeholder={
+                sliceWeightUnit === "g"
+                  ? "Nhập khối lượng tương ứng từng file ở trên (g):\n320\n450\n(Mẹo: có thể copy 2 cột Tên file + Khối lượng từ Excel dán vào ô Tên file)"
+                  : "Nhập khối lượng tương ứng từng file ở trên (Kg):\n0.32\n0.45"
+              }
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+            />
+            {sliceWeightsText.trim() && !parsedBatch.ok && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800">
+                {parsedBatch.error}
+              </div>
+            )}
+            {parsedBatch.ok && parsedBatch.hasWeights && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900 space-y-1">
+                <div className="font-bold">
+                  Đã khớp {parsedBatch.items.length} file • Tổng KL slice:{" "}
+                  {parsedBatch.totalGram.toLocaleString("vi-VN")} g ({parsedBatch.totalKg} Kg)
+                </div>
+                <div className="max-h-24 overflow-y-auto space-y-0.5 font-mono text-[10px] text-emerald-800">
+                  {parsedBatch.items.slice(0, 8).map((it, idx) => (
+                    <div key={`${it.tenFile}-${idx}`} className="flex justify-between gap-2">
+                      <span className="truncate">
+                        {idx + 1}. {it.tenFile}
+                      </span>
+                      <span className="shrink-0 font-bold">
+                        {it.klSliceGram > 0 ? formatSliceWeight(it.klSliceGram) : "0 g"}
+                      </span>
+                    </div>
+                  ))}
+                  {parsedBatch.items.length > 8 && (
+                    <div className="italic text-emerald-700">
+                      ...và {parsedBatch.items.length - 8} file khác
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </div>
 

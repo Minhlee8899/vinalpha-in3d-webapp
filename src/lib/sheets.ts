@@ -22,6 +22,8 @@ let inflightToken: Promise<string> | null = null;
 
 const sheetCache = new Map<string, { data: string[][]; expiresAt: number }>();
 const inflightBatch = new Map<string, Promise<Record<string, string[][]>>>();
+const verifiedTabCols = new Map<string, number>();
+const verifiedTabHeaders = new Set<string>();
 const CACHE_TTL_MS = 4000;
 
 function sleep(ms: number): Promise<void> {
@@ -410,6 +412,106 @@ export async function batchUpdateCells(
     );
   }
   invalidateCache(tabsToInvalidate);
+}
+
+/**
+ * Ensures a sheet tab has at least `minColumns` in its grid and populates
+ * any missing column header labels in row 1 before writing cells there.
+ */
+export async function ensureTabMinColumns(
+  tabName: string,
+  minColumns: number,
+  headerCells?: Array<{ colLetter: string; colIndex0: number; title: string }>
+): Promise<void> {
+  const cachedCols = verifiedTabCols.get(tabName) || 0;
+  if (cachedCols < minColumns) {
+    const token = await getAccessToken();
+    const metaRes = await fetchWithRetry(
+      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}?fields=sheets.properties(sheetId,title,gridProperties)`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const metaJson = (await metaRes.json()) as {
+      sheets?: Array<{
+        properties?: {
+          sheetId?: number;
+          title?: string;
+          gridProperties?: { columnCount?: number };
+        };
+      }>;
+      error?: unknown;
+    };
+    if (!metaRes.ok || metaJson.error) {
+      throw new Error(
+        `Sheets metadata error (${tabName}): ${JSON.stringify(metaJson.error || metaJson)}`
+      );
+    }
+
+    const sheet = (metaJson.sheets || []).find(
+      (s) => s.properties?.title === tabName
+    );
+    if (!sheet || sheet.properties?.sheetId === undefined) {
+      throw new Error(`Không tìm thấy tab "${tabName}" trên Google Sheet`);
+    }
+
+    const currentCols = sheet.properties.gridProperties?.columnCount || 0;
+    if (currentCols < minColumns) {
+      const addCount = minColumns - currentCols;
+      const expandRes = await fetchWithRetry(
+        `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}:batchUpdate`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            requests: [
+              {
+                appendDimension: {
+                  sheetId: sheet.properties.sheetId,
+                  dimension: "COLUMNS",
+                  length: addCount,
+                },
+              },
+            ],
+          }),
+        }
+      );
+      const expandJson = (await expandRes.json()) as { error?: unknown };
+      if (!expandRes.ok || expandJson.error) {
+        throw new Error(
+          `Sheets appendDimension error (${tabName}): ${JSON.stringify(expandJson.error || expandJson)}`
+        );
+      }
+      verifiedTabCols.set(tabName, minColumns);
+      invalidateCache([tabName]);
+    } else {
+      verifiedTabCols.set(tabName, currentCols);
+    }
+  }
+
+  if (headerCells && headerCells.length > 0) {
+    const unverified = headerCells.filter(
+      (h) => !verifiedTabHeaders.has(`${tabName}:${h.colLetter}`)
+    );
+    if (unverified.length > 0) {
+      const rows = await getTabRows(tabName, false);
+      const headerRow = rows[0] || [];
+      const headerUpdates: Array<{ range: string; values: CellValue[][] }> = [];
+      for (const h of unverified) {
+        if (!(headerRow[h.colIndex0] || "").trim()) {
+          headerUpdates.push({
+            range: `'${tabName}'!${h.colLetter}1`,
+            values: [[h.title]],
+          });
+        }
+        verifiedTabHeaders.add(`${tabName}:${h.colLetter}`);
+      }
+      if (headerUpdates.length > 0) {
+        await batchUpdateCells(headerUpdates, [tabName]);
+      }
+    }
+  }
 }
 
 export function getVnNowParts(date = new Date()) {

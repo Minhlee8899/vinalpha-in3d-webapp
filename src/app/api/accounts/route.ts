@@ -4,6 +4,7 @@ import {
   appendRow,
   batchGetTabs,
   batchUpdateCells,
+  ensureTabMinColumns,
   getVnNowParts,
 } from "@/lib/sheets";
 import { getCurrentUser, hashPin, isManagerRole, isTopBossRole, ROLE_OPTIONS } from "@/lib/auth";
@@ -177,6 +178,9 @@ export async function PATCH(req: NextRequest) {
         });
       }
     } else if (action === "set_team") {
+      await ensureTabMinColumns("Tài khoản Web", 9, [
+        { colLetter: "I", colIndex0: 8, title: "Tổ đội" },
+      ]);
       const targetTeamName = String(body.toDoi || "").trim();
       updates.push({
         range: `'Tài khoản Web'!I${rowIdx}`,

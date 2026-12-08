@@ -35,6 +35,7 @@ import {
   canUserOperateStatue,
   type UserTeamContext,
 } from "@/lib/team-rules";
+import { formatSliceWeight } from "@/lib/slice-weights";
 import {
   pickBestDispatchForMachine,
   type FactoryAiInsights,
@@ -1297,6 +1298,25 @@ export function MachineActionDrawer({
                         placeholder="VD: 850"
                         className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold text-slate-900"
                       />
+                      {(() => {
+                        const curRun =
+                          selectedMachine.activeRuns.find(
+                            (r) => r.id === activeRunId
+                          ) || selectedMachine.activeRuns[0];
+                        if (!curRun) return null;
+                        const pf = projectFiles.find(
+                          (p) =>
+                            p.duAn === curRun.duAn &&
+                            p.cumChiTiet === curRun.cumChiTiet &&
+                            p.tenFile === curRun.tenFile
+                        );
+                        if (!pf?.klSliceGram || pf.klSliceGram <= 0) return null;
+                        return (
+                          <p className="mt-1 text-[11px] font-semibold text-indigo-700">
+                            KL slice tham chiếu: {formatSliceWeight(pf.klSliceGram)}
+                          </p>
+                        );
+                      })()}
                     </div>
                     <PhotoCaptureInput
                       label="Ảnh mẫu *"
@@ -1683,6 +1703,20 @@ export function MachineActionDrawer({
                               </option>
                             ))}
                           </select>
+                          {(() => {
+                            const pf = projectFiles.find(
+                              (p) =>
+                                p.duAn === duAn &&
+                                p.cumChiTiet === cumChiTiet &&
+                                p.tenFile === tenFile
+                            );
+                            if (!pf?.klSliceGram || pf.klSliceGram <= 0) return null;
+                            return (
+                              <p className="mt-1 text-[11px] font-semibold text-indigo-700">
+                                KL slice dự kiến: {formatSliceWeight(pf.klSliceGram)}
+                              </p>
+                            );
+                          })()}
                         </div>
 
                         {selectedMachine.isDualHeadModel && (

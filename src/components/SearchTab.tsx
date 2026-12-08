@@ -16,6 +16,7 @@ import {
   type TeamInfo,
   type UserTeamContext,
 } from "@/lib/team-rules";
+import { formatSliceWeight } from "@/lib/slice-weights";
 import type { MaterialItem } from "./AdminTab";
 import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
@@ -488,6 +489,14 @@ export function SearchTab({
                             </span>
                           </div>
                         )}
+                        {item.klSliceGram && item.klSliceGram > 0 ? (
+                          <div className="truncate">
+                            KL slice:{" "}
+                            <span className="font-semibold text-indigo-700">
+                              {formatSliceWeight(item.klSliceGram)}
+                            </span>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
 
