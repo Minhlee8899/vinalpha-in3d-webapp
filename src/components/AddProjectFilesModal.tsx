@@ -1,9 +1,99 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Package, X } from "lucide-react";
-import type { ProjectRow } from "@/lib/factory";
+import { Layers, Package, X } from "lucide-react";
+import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
+import type { AllocationRow, ProjectRow } from "@/lib/factory";
 import type { MaterialItem } from "./AdminTab";
+
+export function ClusterAllocationFieldset({
+  clusters,
+  onChange,
+  existingClusters,
+  canManage = true,
+  statueCount = 1,
+}: {
+  clusters: ClusterTab[];
+  onChange: (next: ClusterTab[]) => void;
+  existingClusters?: ClusterTab[] | null;
+  canManage?: boolean;
+  statueCount?: number;
+}) {
+  const isAllSelected = clusters.length === CLUSTER_TABS.length;
+  const count = Math.max(1, Math.min(20, statueCount || 1));
+  const summaryLabel =
+    clusters.length === 0
+      ? "Chưa chọn (Gán sau)"
+      : existingClusters &&
+        existingClusters.length === clusters.length &&
+        existingClusters.every((c) => clusters.includes(c))
+      ? "Đã gán sẵn"
+      : `Sẽ gán ${count > 1 ? `${count} tượng: ` : ""}${clusters.join(", ")}`;
+
+  return (
+    <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
+          <Layers className="h-3.5 w-3.5 text-indigo-600" />
+          Phân bổ Cụm máy được phép in
+        </div>
+        <span
+          className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+            clusters.length > 0
+              ? "border-indigo-200 bg-white text-indigo-700"
+              : "border-slate-200 bg-white text-slate-500"
+          }`}
+        >
+          {summaryLabel}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {CLUSTER_TABS.map((c) => {
+          const on = clusters.includes(c);
+          return (
+            <button
+              key={c}
+              type="button"
+              disabled={!canManage}
+              onClick={() =>
+                onChange(
+                  on ? clusters.filter((x) => x !== c) : [...clusters, c]
+                )
+              }
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-60 ${
+                on
+                  ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
+                  : "border-slate-200 bg-white text-slate-600"
+              }`}
+            >
+              {c}
+            </button>
+          );
+        })}
+      </div>
+
+      {canManage ? (
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-500">
+            Chọn cụm máy để chạy ngay không cần vào mục Phân bổ.
+          </span>
+          <button
+            type="button"
+            onClick={() => onChange(isAllSelected ? [] : [...CLUSTER_TABS])}
+            className="shrink-0 font-bold text-indigo-700 hover:underline"
+          >
+            {isAllSelected ? "Bỏ chọn" : "Chọn cả 5 cụm"}
+          </button>
+        </div>
+      ) : (
+        <div className="text-[11px] font-medium text-amber-700">
+          Chỉ Trưởng Bộ phận / Quản lý / Trưởng ca mới có quyền gán cụm máy.
+        </div>
+      )}
+    </div>
+  );
+}
 
 export const FALLBACK_PLASTIC_MATERIALS: Array<{
   maVt: string;
@@ -136,6 +226,8 @@ interface AddProjectFilesModalProps {
   projectFiles: ProjectRow[];
   projectNames: string[];
   materials?: MaterialItem[];
+  allocations?: AllocationRow[];
+  canManage?: boolean;
   defaultDuAn?: string;
   defaultCum?: string;
   onClose: () => void;
@@ -152,11 +244,25 @@ function formatDateDdMmYyyy(isoDate: string): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+function parseDdMmYyyyToIso(raw: string | undefined): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(trimmed);
+  if (!m) return "";
+  const dd = m[1].padStart(2, "0");
+  const mm = m[2].padStart(2, "0");
+  const yyyy = m[3].length === 2 ? `20${m[3]}` : m[3];
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export function AddProjectFilesModal({
   open,
   projectFiles,
   projectNames,
   materials,
+  allocations,
+  canManage = false,
   defaultDuAn,
   defaultCum,
   onClose,
@@ -171,6 +277,8 @@ export function AddProjectFilesModal({
   const [copies, setCopies] = useState("1");
   const [khoiLuongKg, setKhoiLuongKg] = useState("");
   const [maVtNhua, setMaVtNhua] = useState("NHUA-1KG");
+  const [selectedClusters, setSelectedClusters] = useState<ClusterTab[]>([]);
+  const [clustersTouched, setClustersTouched] = useState(false);
   const [ghiChu, setGhiChu] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -231,11 +339,51 @@ export function AddProjectFilesModal({
     setCopies("1");
     setKhoiLuongKg("");
     setMaVtNhua(defaultPlasticMaterialCode(materials));
+    setSelectedClusters([]);
+    setClustersTouched(false);
     setGhiChu("");
     setErr(null);
     // Intentionally only reset when modal opens or defaults change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultDuAn, defaultCum]);
+
+  const activeDuAn = (
+    selectedDuAn === NEW_OPTION ? newDuAn : selectedDuAn
+  ).trim();
+  const activeCum = (
+    selectedStatue === NEW_OPTION ? newStatue : selectedStatue
+  ).trim();
+
+  const existingAlloc = useMemo(() => {
+    if (!activeDuAn || !activeCum) return undefined;
+    return (allocations || []).find(
+      (a) => a.duAn === activeDuAn && a.cumChiTiet === activeCum
+    );
+  }, [allocations, activeDuAn, activeCum]);
+
+  const existingPlaceholder = useMemo(() => {
+    if (!activeDuAn || !activeCum) return undefined;
+    return projectFiles.find(
+      (p) =>
+        p.duAn === activeDuAn &&
+        p.cumChiTiet === activeCum &&
+        (!p.tenFile || p.trangThai === "Chờ nhập file")
+    );
+  }, [projectFiles, activeDuAn, activeCum]);
+
+  useEffect(() => {
+    if (!open) return;
+    setClustersTouched(false);
+    setSelectedClusters(existingAlloc ? [...existingAlloc.allowedClusters] : []);
+  }, [open, activeDuAn, activeCum, existingAlloc]);
+
+  useEffect(() => {
+    if (!open || !existingPlaceholder) return;
+    setGhiChu((prev) => prev || existingPlaceholder.ghiChu || "");
+    setNgayGiaoIso(
+      (prev) => prev || parseDdMmYyyyToIso(existingPlaceholder.ngayGiaoHang)
+    );
+  }, [open, existingPlaceholder]);
 
   if (!open) return null;
 
@@ -275,15 +423,27 @@ export function AddProjectFilesModal({
       setErr("Vui lòng chọn hoặc nhập Tên tượng");
       return;
     }
-    if (!filesText.trim()) {
-      setErr("Vui lòng nhập ít nhất 1 Tên File");
-      return;
-    }
     const parsedKg = khoiLuongKg.trim() ? Number(khoiLuongKg) : 0;
     if (khoiLuongKg.trim() && (!Number.isFinite(parsedKg) || parsedKg <= 0)) {
       setErr("Khối lượng nhựa của tượng phải lớn hơn 0 (Kg)");
       return;
     }
+    if (
+      existingPlaceholder &&
+      !filesText.trim() &&
+      !clustersTouched &&
+      parsedKg <= 0
+    ) {
+      setErr(
+        "Tượng này đang chờ điền tên file in — vui lòng nhập danh sách file vào ô trên"
+      );
+      return;
+    }
+
+    const shouldSendClusters =
+      canManage &&
+      selectedClusters.length > 0 &&
+      (!existingAlloc || clustersTouched);
 
     setBusy(true);
     setErr(null);
@@ -299,6 +459,7 @@ export function AddProjectFilesModal({
           soBanNhanBan: Number(copies || 1),
           khoiLuongNhuaKg: parsedKg > 0 ? parsedKg : 0,
           maVtNhua,
+          clusters: shouldSendClusters ? selectedClusters : undefined,
           ghiChu,
         }),
       });
@@ -407,19 +568,34 @@ export function AddProjectFilesModal({
             )}
           </div>
 
-          {/* Danh sách File */}
+          {/* Danh sách File (tuỳ chọn) */}
           <div>
-            <label className="mb-1 block text-xs font-bold text-slate-600">
-              Danh sách File (nhập nhiều, mỗi dòng 1 file) *
-            </label>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="block text-xs font-bold text-slate-600">
+                Danh sách File (mỗi dòng 1 file)
+              </label>
+              <span className="text-[10px] font-semibold text-slate-500">
+                Có thể bỏ trống
+              </span>
+            </div>
             <textarea
-              rows={5}
-              required
+              rows={4}
               value={filesText}
               onChange={(e) => setFilesText(e.target.value)}
-              placeholder={"FILE_001\nFILE_002\nFILE_003"}
+              placeholder={"Để trống nếu chỉ tạo Dự án / Tượng cho Slicing điền file sau...\nHoặc nhập:\nFILE_001\nFILE_002"}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
+            {existingPlaceholder ? (
+              <div className="mt-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800">
+                Tượng này đang chờ điền tên file in — vui lòng nhập danh sách file vào ô trên.
+              </div>
+            ) : (
+              !filesText.trim() && (
+                <div className="mt-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-[11px] font-semibold text-blue-800">
+                  Để trống ô file → Tạo sẵn Dự án / Tượng ở trạng thái <b>&ldquo;Chờ nhập file&rdquo;</b> để Kỹ sư Slicing vào điền tên file sau.
+                </div>
+              )
+            )}
           </div>
 
           {/* Ngày giao hàng + Số bản nhân bản */}
@@ -457,6 +633,18 @@ export function AddProjectFilesModal({
             maVtValue={maVtNhua}
             onMaVtChange={setMaVtNhua}
             materials={materials}
+            statueCount={Number(copies || 1)}
+          />
+
+          {/* Phân bổ Cụm máy được phép in */}
+          <ClusterAllocationFieldset
+            clusters={selectedClusters}
+            onChange={(next) => {
+              setClustersTouched(true);
+              setSelectedClusters(next);
+            }}
+            existingClusters={existingAlloc?.allowedClusters || null}
+            canManage={canManage}
             statueCount={Number(copies || 1)}
           />
 

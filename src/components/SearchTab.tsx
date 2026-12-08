@@ -10,7 +10,7 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import type { ProjectRow } from "@/lib/factory";
+import type { AllocationRow, ProjectRow } from "@/lib/factory";
 import type { MaterialItem } from "./AdminTab";
 import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
@@ -19,6 +19,7 @@ interface SearchTabProps {
   projectFiles: ProjectRow[];
   projectNames: string[];
   materials?: MaterialItem[];
+  allocations?: AllocationRow[];
   canManage: boolean;
   canSlice: boolean;
   onTriggerReprint: (prefill: {
@@ -34,6 +35,7 @@ const STATUS_ORDER = [
   "Chờ bàn giao",
   "Hoàn thành",
   "Chờ in",
+  "Chờ nhập file",
   "Chờ in lại (Bỏ)",
   "Chờ cắt",
   "Đã cắt",
@@ -45,6 +47,7 @@ function badgeClass(status: string) {
   if (s === "Hoàn thành") return "bg-emerald-50 text-emerald-700 border-emerald-200";
   if (s === "Đang in") return "bg-blue-50 text-blue-700 border-blue-200";
   if (s === "Chờ bàn giao") return "bg-orange-50 text-orange-700 border-orange-200";
+  if (s === "Chờ nhập file") return "bg-amber-50 text-amber-800 border-amber-200";
   if (s === "Chờ in lại (Bỏ)") return "bg-red-50 text-red-700 border-red-200";
   if (s === "Chờ cắt" || s === "Đã cắt")
     return "bg-purple-50 text-purple-700 border-purple-200";
@@ -56,6 +59,7 @@ function statusDotClass(status: string) {
   if (s === "Hoàn thành") return "bg-emerald-500";
   if (s === "Đang in") return "bg-blue-500";
   if (s === "Chờ bàn giao") return "bg-orange-500";
+  if (s === "Chờ nhập file") return "bg-amber-500";
   if (s === "Chờ in lại (Bỏ)") return "bg-red-500";
   if (s === "Chờ cắt" || s === "Đã cắt") return "bg-purple-500";
   return "bg-sky-500";
@@ -65,6 +69,7 @@ export function SearchTab({
   projectFiles,
   projectNames,
   materials,
+  allocations,
   canManage,
   canSlice,
   onTriggerReprint,
@@ -77,6 +82,10 @@ export function SearchTab({
 
   // Batch add files modal
   const [showAdd, setShowAdd] = useState(false);
+  const [prefillTarget, setPrefillTarget] = useState<{
+    duAn?: string;
+    cum?: string;
+  } | null>(null);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Level 1: Summaries grouped by Dự án
@@ -86,15 +95,17 @@ export function SearchTab({
     ).sort((a, b) => a.localeCompare(b, "vi"));
     return names.map((duAn) => {
       const files = projectFiles.filter((p) => p.duAn === duAn);
+      const realFiles = files.filter((p) => Boolean(p.tenFile));
       const cums = new Set(files.map((p) => p.cumChiTiet).filter(Boolean));
-      const ht = files.filter((p) => p.trangThai === "Hoàn thành").length;
-      const pctHt = files.length > 0 ? Math.round((ht * 100) / files.length) : 0;
-      const photosCount = files.filter(
+      const ht = realFiles.filter((p) => p.trangThai === "Hoàn thành").length;
+      const pctHt =
+        realFiles.length > 0 ? Math.round((ht * 100) / realFiles.length) : 0;
+      const photosCount = realFiles.filter(
         (p) => (p.photos && p.photos.length > 0) || p.anhMau || p.anhBienBan || p.anhFileCat
       ).length;
       return {
         duAn,
-        total: files.length,
+        total: realFiles.length,
         clusterCount: cums.size,
         ht,
         pctHt,
@@ -429,7 +440,11 @@ export function SearchTab({
                         </div>
                       </div>
                       <div className="break-words text-sm font-extrabold text-slate-900">
-                        {item.tenFile || "(Không tên file)"}
+                        {item.tenFile || (
+                          <span className="text-amber-700">
+                            Chưa có file in (Chờ Kỹ sư Slicing điền tên file)
+                          </span>
+                        )}
                       </div>
                       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                         <div className="truncate">
@@ -474,6 +489,25 @@ export function SearchTab({
 
                   {validPhotos.length > 1 && <PhotoStrip items={validPhotos} />}
 
+                  {!item.tenFile && canSlice && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrefillTarget({
+                            duAn: item.duAn,
+                            cum: item.cumChiTiet || undefined,
+                          });
+                          setShowAdd(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm active:bg-amber-700"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Điền danh sách file in
+                      </button>
+                    </div>
+                  )}
+
                   {isCompleted && canManage && (
                     <div className="flex justify-end pt-1">
                       <button
@@ -512,9 +546,16 @@ export function SearchTab({
         projectFiles={projectFiles}
         projectNames={projectNames}
         materials={materials}
-        defaultDuAn={selectedProject || undefined}
-        defaultCum={cumFilter !== "ALL" ? cumFilter : undefined}
-        onClose={() => setShowAdd(false)}
+        allocations={allocations}
+        canManage={canManage}
+        defaultDuAn={prefillTarget?.duAn ?? (selectedProject || undefined)}
+        defaultCum={
+          prefillTarget?.cum ?? (cumFilter !== "ALL" ? cumFilter : undefined)
+        }
+        onClose={() => {
+          setShowAdd(false);
+          setPrefillTarget(null);
+        }}
         onSuccess={async (text) => {
           setMsg({ type: "ok", text });
           await onAfterMutate();

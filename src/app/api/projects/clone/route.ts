@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser, isSlicerRole } from "@/lib/auth";
+import { getCurrentUser, isManagerRole, isSlicerRole } from "@/lib/auth";
+import { upsertClusterAllocations } from "@/lib/allocations";
+import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import { parseProjectRows } from "@/lib/factory";
 import { deductAndAllocateStatuePlastic } from "@/lib/plastic";
 import { appendAuditLog, appendRows, type CellValue, getTabRows } from "@/lib/sheets";
@@ -23,6 +25,7 @@ export async function POST(req: NextRequest) {
       ghiChu?: string;
       khoiLuongNhuaKg?: number | string;
       maVtNhua?: string;
+      clusters?: ClusterTab[];
     };
     const duAn = String(body.duAn || "").trim();
     const sourceCum = String(body.sourceCum || "").trim();
@@ -39,6 +42,15 @@ export async function POST(req: NextRequest) {
       );
     }
     const maVtNhua = String(body.maVtNhua || "NHUA-1KG").trim() || "NHUA-1KG";
+    const validClusters = (Array.isArray(body.clusters) ? body.clusters : []).filter(
+      (c): c is ClusterTab => CLUSTER_TABS.includes(c as ClusterTab)
+    );
+    if (validClusters.length > 0 && !isManagerRole(user.vaiTro)) {
+      return NextResponse.json(
+        { error: "Chỉ Trưởng Bộ phận / Quản lý / Trưởng ca được gán cụm máy" },
+        { status: 403 }
+      );
+    }
 
     if (!duAn || !sourceCum || !targetCum) {
       return NextResponse.json(
@@ -114,6 +126,17 @@ export async function POST(req: NextRequest) {
           })
         : { totalDeductedKg: 0, maVt: "", kgEach: 0 };
 
+    const allocRes =
+      validClusters.length > 0
+        ? await upsertClusterAllocations({
+            duAn,
+            statueNames: [targetCum],
+            clusters: validClusters,
+            nguoiGan: user.tenNv,
+            ghiChu: `Gán khi nhân bản từ ${sourceCum}`,
+          })
+        : { updatedCount: 0, clusterStr: "" };
+
     await appendAuditLog({
       nghiepVu: "Nhân bản Cụm tượng",
       khuVuc: targetCum,
@@ -122,17 +145,25 @@ export async function POST(req: NextRequest) {
       chiTiet: `${sourceCum} → ${targetCum}`,
       trangThaiMoi: "Chờ in",
       nguoiThucHien: user.tenNv,
-      ghiChu:
+      ghiChu: [
+        ghiChu,
+        allocRes.updatedCount > 0 ? `Gán cụm: ${allocRes.clusterStr}` : "",
         plasticRes.totalDeductedKg > 0
-          ? `${ghiChu ? `${ghiChu} | ` : ""}Đã trừ kho ${plasticRes.totalDeductedKg} Kg (${plasticRes.maVt})`
-          : ghiChu,
+          ? `Đã trừ kho ${plasticRes.totalDeductedKg} Kg (${plasticRes.maVt})`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" | "),
     });
 
     return NextResponse.json({
       ok: true,
       added: rowsToAppend.length,
       plasticDeductedKg: plasticRes.totalDeductedKg,
+      allocatedClusters: allocRes.clusterStr,
       message: `Đã nhân bản ${rowsToAppend.length} file từ "${sourceCum}" sang "${targetCum}"${
+        allocRes.updatedCount > 0 ? ` • Đã gán ${allocRes.clusterStr}` : ""
+      }${
         plasticRes.totalDeductedKg > 0
           ? ` • Đã trừ ${plasticRes.totalDeductedKg} Kg (${plasticRes.maVt}) khỏi kho nhựa`
           : ""

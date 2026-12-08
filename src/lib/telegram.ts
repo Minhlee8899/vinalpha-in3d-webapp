@@ -544,7 +544,14 @@ export function buildShiftOrDailyReportHtml(
     { total: number; ht: number; bg: number; printing: number; pending: number }
   >();
   for (const pf of snapshot.projectRows) {
-    if (!pf.duAn || pf.trangThai === "Yêu cầu dự án") continue;
+    if (
+      !pf.duAn ||
+      !pf.tenFile ||
+      pf.trangThai === "Yêu cầu dự án" ||
+      pf.trangThai === "Cắt chờ in"
+    ) {
+      continue;
+    }
     const cur = projMap.get(pf.duAn) || {
       total: 0,
       ht: 0,

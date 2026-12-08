@@ -439,9 +439,11 @@ export function AdminTab({
       donePrint: 0,
       isDone: false,
     };
-    cur.total += 1;
-    if (pf.trangThai === "Hoàn thành") cur.ht += 1;
-    else if (pf.trangThai === "Chờ bàn giao") cur.bg += 1;
+    if (pf.tenFile) {
+      cur.total += 1;
+      if (pf.trangThai === "Hoàn thành") cur.ht += 1;
+      else if (pf.trangThai === "Chờ bàn giao") cur.bg += 1;
+    }
     cur.donePrint = cur.ht + cur.bg;
     cur.isDone = cur.total > 0 && cur.donePrint === cur.total;
     clusterProgressMap.set(k, cur);
@@ -1467,7 +1469,9 @@ export function AdminTab({
                             : "bg-amber-100 text-amber-800"
                         }`}
                       >
-                        {u.isDone
+                        {u.filesCount === 0
+                          ? "Chờ Slicing điền file"
+                          : u.isDone
                           ? `Đã in xong (${u.donePrintFiles}/${u.filesCount})`
                           : `${u.donePrintFiles}/${u.filesCount} file xong`}
                       </span>
@@ -1718,7 +1722,9 @@ export function AdminTab({
                           : "bg-amber-100 text-amber-800"
                       }`}
                     >
-                      {u.isDone
+                      {u.filesCount === 0
+                        ? "Chờ Slicing điền file"
+                        : u.isDone
                         ? `Đã in xong (${u.donePrintFiles}/${u.filesCount})`
                         : `${u.donePrintFiles}/${u.filesCount} file xong`}
                     </span>

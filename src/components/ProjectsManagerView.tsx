@@ -14,10 +14,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { ProjectRow } from "@/lib/factory";
+import type { ClusterTab } from "@/lib/constants";
+import type { AllocationRow, ProjectRow } from "@/lib/factory";
 import type { MaterialItem } from "./AdminTab";
 import {
   AddProjectFilesModal,
+  ClusterAllocationFieldset,
   defaultPlasticMaterialCode,
   StatuePlasticFieldset,
 } from "./AddProjectFilesModal";
@@ -27,6 +29,7 @@ interface ProjectsManagerViewProps {
   projectFiles: ProjectRow[];
   projectNames: string[];
   materials?: MaterialItem[];
+  allocations?: AllocationRow[];
   canEdit: boolean;
   canManage: boolean;
   onTriggerReprint: (prefill: {
@@ -53,6 +56,7 @@ function badgeClass(status: string) {
   if (s === "Hoàn thành") return "bg-emerald-50 text-emerald-700 border-emerald-200";
   if (s === "Đang in") return "bg-blue-50 text-blue-700 border-blue-200";
   if (s === "Chờ bàn giao") return "bg-orange-50 text-orange-700 border-orange-200";
+  if (s === "Chờ nhập file") return "bg-amber-50 text-amber-800 border-amber-200";
   if (s === "Chờ in lại (Bỏ)") return "bg-red-50 text-red-700 border-red-200";
   if (s === "Chờ cắt" || s === "Đã cắt")
     return "bg-purple-50 text-purple-700 border-purple-200";
@@ -63,6 +67,7 @@ export function ProjectsManagerView({
   projectFiles,
   projectNames,
   materials,
+  allocations,
   canEdit,
   canManage,
   onTriggerReprint,
@@ -75,6 +80,10 @@ export function ProjectsManagerView({
   // Floating + sheet & modals
   const [showFabMenu, setShowFabMenu] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [modalPrefill, setModalPrefill] = useState<{
+    duAn?: string;
+    cum?: string;
+  } | null>(null);
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [editTarget, setEditTarget] = useState<ProjectRow | null>(null);
 
@@ -86,6 +95,7 @@ export function ProjectsManagerView({
   const [cloneGhiChu, setCloneGhiChu] = useState("");
   const [cloneKhoiLuongKg, setCloneKhoiLuongKg] = useState("");
   const [cloneMaVtNhua, setCloneMaVtNhua] = useState("NHUA-1KG");
+  const [cloneClusters, setCloneClusters] = useState<ClusterTab[]>([]);
 
   // Edit single file state
   const [editStatus, setEditStatus] = useState("Chờ in");
@@ -102,14 +112,19 @@ export function ProjectsManagerView({
     ).sort((a, b) => a.localeCompare(b, "vi"));
     return names.map((duAn) => {
       const files = projectFiles.filter((p) => p.duAn === duAn);
+      const realFiles = files.filter((f) => Boolean(f.tenFile));
       const cums = new Set(files.map((f) => f.cumChiTiet).filter(Boolean));
-      const ht = files.filter((f) => f.trangThai === "Hoàn thành").length;
+      const waitingStatues = new Set(
+        files.filter((f) => !f.tenFile).map((f) => f.cumChiTiet).filter(Boolean)
+      ).size;
+      const ht = realFiles.filter((f) => f.trangThai === "Hoàn thành").length;
       return {
         duAn,
-        total: files.length,
+        total: realFiles.length,
         cumCount: cums.size,
+        waitingStatues,
         ht,
-        pct: files.length > 0 ? Math.round((ht * 100) / files.length) : 0,
+        pct: realFiles.length > 0 ? Math.round((ht * 100) / realFiles.length) : 0,
       };
     });
   }, [projectFiles]);
@@ -123,13 +138,16 @@ export function ProjectsManagerView({
     ).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
     return names.map((cum) => {
       const cFiles = files.filter((f) => (f.cumChiTiet || "(Chung)") === cum);
-      const ht = cFiles.filter((f) => f.trangThai === "Hoàn thành").length;
+      const realFiles = cFiles.filter((f) => Boolean(f.tenFile));
+      const isAwaitingFiles = realFiles.length === 0;
+      const ht = realFiles.filter((f) => f.trangThai === "Hoàn thành").length;
       const dl = cFiles.find((f) => f.ngayGiaoHang)?.ngayGiaoHang || "";
       return {
         cum,
-        total: cFiles.length,
+        total: realFiles.length,
+        isAwaitingFiles,
         ht,
-        pct: cFiles.length > 0 ? Math.round((ht * 100) / cFiles.length) : 0,
+        pct: realFiles.length > 0 ? Math.round((ht * 100) / realFiles.length) : 0,
         ngayGiaoHang: dl,
       };
     });
@@ -188,6 +206,7 @@ export function ProjectsManagerView({
           ghiChu: cloneGhiChu,
           khoiLuongNhuaKg: parsedKg > 0 ? parsedKg : 0,
           maVtNhua: cloneMaVtNhua,
+          clusters: canManage && cloneClusters.length > 0 ? cloneClusters : undefined,
         }),
       });
       const json = await res.json();
@@ -196,6 +215,7 @@ export function ProjectsManagerView({
       setCloneTargetCum("");
       setCloneGhiChu("");
       setCloneKhoiLuongKg("");
+      setCloneClusters([]);
       setMsg({ type: "ok", text: json.message || "Đã nhân bản cụm tượng" });
       await onAfterMutate();
     } catch (err) {
@@ -335,8 +355,15 @@ export function ProjectsManagerView({
                     {p.duAn}
                   </span>
                 </div>
-                <div className="text-xs text-slate-500">
-                  {p.total} file • {p.cumCount} cụm • HT: {p.ht} ({p.pct}%)
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                  <span>
+                    {p.total} file • {p.cumCount} cụm • HT: {p.ht} ({p.pct}%)
+                  </span>
+                  {p.waitingStatues > 0 && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                      Chờ điền file ({p.waitingStatues})
+                    </span>
+                  )}
                 </div>
               </div>
               <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
@@ -349,31 +376,62 @@ export function ProjectsManagerView({
       {selectedProject && !selectedCum && !query.trim() && (
         <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           {cumsInProject.map((c) => (
-            <button
+            <div
               key={c.cum}
-              type="button"
-              onClick={() => setSelectedCum(c.cum)}
-              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-slate-50"
+              className="flex items-center justify-between gap-2 px-4 py-3"
             >
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <Layers className="h-4 w-4 shrink-0 text-indigo-600" />
-                  <span className="truncate text-sm font-extrabold text-slate-900">
-                    {c.cum}
+              <button
+                type="button"
+                onClick={() => setSelectedCum(c.cum)}
+                className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left active:bg-slate-50"
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 shrink-0 text-indigo-600" />
+                    <span className="truncate text-sm font-extrabold text-slate-900">
+                      {c.cum}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {c.isAwaitingFiles ? (
+                      <span className="font-semibold text-amber-700">
+                        Chưa có file in • Chờ Slicing
+                      </span>
+                    ) : (
+                      `HT ${c.ht}/${c.total} (${c.pct}%)`
+                    )}
+                    {c.ngayGiaoHang ? ` • Giao: ${c.ngayGiaoHang}` : ""}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
+                      c.isAwaitingFiles
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {c.isAwaitingFiles ? "Chờ file" : c.total}
                   </span>
+                  <ChevronRight className="h-4 w-4 text-slate-400" />
                 </div>
-                <div className="text-xs text-slate-500">
-                  HT {c.ht}/{c.total} ({c.pct}%)
-                  {c.ngayGiaoHang ? ` • Giao: ${c.ngayGiaoHang}` : ""}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-extrabold text-slate-700">
-                  {c.total}
-                </span>
-                <ChevronRight className="h-4 w-4 text-slate-400" />
-              </div>
-            </button>
+              </button>
+              {c.isAwaitingFiles && canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalPrefill({
+                      duAn: selectedProject,
+                      cum: c.cum !== "(Chung)" ? c.cum : undefined,
+                    });
+                    setShowAddModal(true);
+                  }}
+                  className="shrink-0 rounded-xl bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm active:bg-amber-700"
+                >
+                  + Điền file
+                </button>
+              )}
+            </div>
           ))}
         </div>
       )}
@@ -433,10 +491,16 @@ export function ProjectsManagerView({
                       </div>
                     </div>
                     <div className="break-words text-sm font-extrabold text-slate-900">
-                      {item.tenFile}
+                      {item.tenFile || (
+                        <span className="text-amber-700">
+                          Chưa có file in (Chờ Kỹ sư Slicing điền tên file)
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Máy: {item.mayIn || "—"} • Giao: {item.ngayGiaoHang || "—"}
+                      {!item.tenFile
+                        ? `Tạo bởi: ${item.nguoiTao || "—"} • Giao: ${item.ngayGiaoHang || "—"}`
+                        : `Máy: ${item.mayIn || "—"} • Giao: ${item.ngayGiaoHang || "—"}`}
                     </div>
                   </div>
                   {validCount > 0 && <DeckThumb items={filePhotos} />}
@@ -449,6 +513,22 @@ export function ProjectsManagerView({
                 {validCount > 1 && <PhotoStrip size="sm" items={filePhotos} />}
 
                 <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  {!item.tenFile && canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalPrefill({
+                          duAn: item.duAn,
+                          cum: item.cumChiTiet || undefined,
+                        });
+                        setShowAddModal(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm active:bg-amber-700"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Điền danh sách file in
+                    </button>
+                  )}
                   {isCompleted && canManage && (
                     <button
                       type="button"
@@ -537,6 +617,7 @@ export function ProjectsManagerView({
               type="button"
               onClick={() => {
                 setShowFabMenu(false);
+                setModalPrefill(null);
                 setShowAddModal(true);
               }}
               className="flex w-full items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-left"
@@ -547,7 +628,7 @@ export function ProjectsManagerView({
                   Thêm Dự án mới / Nhập nhiều File
                 </div>
                 <div className="text-xs text-blue-700">
-                  Chọn dự án, tên tượng thả xuống và nhập nhiều file
+                  Chọn dự án, gán cụm máy, khối lượng nhựa &amp; nhập file (hoặc để trống cho Slicing)
                 </div>
               </div>
             </button>
@@ -564,6 +645,7 @@ export function ProjectsManagerView({
                 setCloneSourceCum(selectedCum || firstCum);
                 setCloneKhoiLuongKg("");
                 setCloneMaVtNhua(defaultPlasticMaterialCode(materials));
+                setCloneClusters([]);
                 setShowCloneModal(true);
               }}
               className="flex w-full items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-left"
@@ -588,11 +670,17 @@ export function ProjectsManagerView({
         projectFiles={projectFiles}
         projectNames={projectNames}
         materials={materials}
-        defaultDuAn={selectedProject || undefined}
+        allocations={allocations}
+        canManage={canManage}
+        defaultDuAn={modalPrefill?.duAn ?? (selectedProject || undefined)}
         defaultCum={
-          selectedCum && selectedCum !== "(Chung)" ? selectedCum : undefined
+          modalPrefill?.cum ??
+          (selectedCum && selectedCum !== "(Chung)" ? selectedCum : undefined)
         }
-        onClose={() => setShowAddModal(false)}
+        onClose={() => {
+          setShowAddModal(false);
+          setModalPrefill(null);
+        }}
         onSuccess={async (text) => {
           setMsg({ type: "ok", text });
           await onAfterMutate();
@@ -689,6 +777,13 @@ export function ProjectsManagerView({
                 onMaVtChange={setCloneMaVtNhua}
                 materials={materials}
               />
+              {canManage && (
+                <ClusterAllocationFieldset
+                  clusters={cloneClusters}
+                  onChange={setCloneClusters}
+                  canManage={canManage}
+                />
+              )}
               <button
                 type="submit"
                 disabled={busy}

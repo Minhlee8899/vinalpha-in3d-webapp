@@ -14,6 +14,9 @@ import {
   Undo2,
   Search,
 } from "lucide-react";
+import type { AllocationRow, ProjectRow } from "@/lib/factory";
+import type { MaterialItem } from "./AdminTab";
+import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoCaptureInput, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
 export interface HandoverItem {
@@ -78,6 +81,10 @@ export function HandoverTab({
   reprintItems,
   completedFiles,
   sliceItems,
+  projectFiles = [],
+  projectNames = [],
+  materials,
+  allocations,
   canManageReprint,
   canSlice,
   prefillReprint,
@@ -91,6 +98,10 @@ export function HandoverTab({
   reprintItems: ReprintItem[];
   completedFiles: CompletedFile[];
   sliceItems: SliceItem[];
+  projectFiles?: ProjectRow[];
+  projectNames?: string[];
+  materials?: MaterialItem[];
+  allocations?: AllocationRow[];
   canManageReprint: boolean;
   canSlice: boolean;
   prefillReprint: CompletedFile | null;
@@ -120,6 +131,10 @@ export function HandoverTab({
   const [rpAnhMinhChung, setRpAnhMinhChung] = useState("");
   const [rpGhiChu, setRpGhiChu] = useState("");
   const [slicePhotoMap, setSlicePhotoMap] = useState<Record<number, string>>({});
+  const [fillShellTarget, setFillShellTarget] = useState<{
+    duAn: string;
+    cumChiTiet: string;
+  } | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
@@ -217,6 +232,17 @@ export function HandoverTab({
       `${x.duAn} ${x.cumChiTiet} ${x.tenFile} ${x.fileBiLoiGoc}`.toLowerCase().includes(q)
     );
   }, [sliceItems, query]);
+
+  const pendingShells = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return projectFiles.filter((p) => {
+      if (p.tenFile || p.trangThai !== "Chờ nhập file") return false;
+      if (!q) return true;
+      return `${p.duAn} ${p.cumChiTiet} ${p.nguoiTao} ${p.ghiChu}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [projectFiles, query]);
 
   const selectedList = useMemo(
     () => filteredBg.filter((x) => selectedKeys[`${x.tab}||${x.id}`]),
@@ -447,7 +473,7 @@ export function HandoverTab({
                 : "text-slate-600"
             }`}
           >
-            Cần cắt ({sliceItems.length})
+            Cần cắt ({sliceItems.length + pendingShells.length})
           </button>
         </div>
       )}
@@ -969,8 +995,57 @@ export function HandoverTab({
 
       {/* TAB 3: File cần cắt */}
       {subTab === "slice" && (
-        <div className="space-y-2.5">
-          {filteredSlice.length === 0 ? (
+        <div className="space-y-3">
+          {pendingShells.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold uppercase tracking-wide text-amber-900">
+                  Dự án / Tượng mới chờ điền tên file ({pendingShells.length})
+                </span>
+              </div>
+              {pendingShells.map((sh) => (
+                <div
+                  key={`${sh.rowNum}-${sh.duAn}-${sh.cumChiTiet}`}
+                  className="rounded-xl border border-amber-200 bg-white p-3 shadow-sm space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-blue-700">
+                        {sh.duAn}
+                      </div>
+                      <div className="text-sm font-bold text-slate-900">
+                        {sh.cumChiTiet || "(Chưa rõ tên tượng)"}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                      Chờ nhập file
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Tạo bởi: {sh.nguoiTao || "—"} • Giao: {sh.ngayGiaoHang || "—"}
+                    {sh.ghiChu ? ` • ${sh.ghiChu}` : ""}
+                  </div>
+                  {canSlice && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFillShellTarget({
+                          duAn: sh.duAn,
+                          cumChiTiet: sh.cumChiTiet,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm active:bg-amber-700"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Điền tên file in
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {filteredSlice.length === 0 && pendingShells.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
               Không có file nào đang Chờ cắt.
             </div>
@@ -1107,6 +1182,22 @@ export function HandoverTab({
           </form>
         </div>
       )}
+
+      <AddProjectFilesModal
+        open={Boolean(fillShellTarget)}
+        projectFiles={projectFiles}
+        projectNames={projectNames}
+        materials={materials}
+        allocations={allocations}
+        canManage={canManageReprint}
+        defaultDuAn={fillShellTarget?.duAn}
+        defaultCum={fillShellTarget?.cumChiTiet}
+        onClose={() => setFillShellTarget(null)}
+        onSuccess={async (text) => {
+          setMsg({ type: "ok", text });
+          await onAfterMutate();
+        }}
+      />
     </div>
   );
 }

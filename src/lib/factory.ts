@@ -720,6 +720,9 @@ export function computeDashboardStats(
   for (const p of validProjectFiles) {
     if (p.duAn) projNamesSet.add(p.duAn);
   }
+  for (const p of projectRows) {
+    if (p.duAn && p.trangThai === "Chờ nhập file") projNamesSet.add(p.duAn);
+  }
 
   const projects = Array.from(projNamesSet)
     .sort((a, b) => a.localeCompare(b, "vi"))
@@ -768,8 +771,11 @@ export function computeDashboardStats(
       const pctDatKg = klTongKg > 0 ? 100 - pctLoiKg : 0;
 
       // Per-Cụm chi tiết breakdown (AppSheet Báo cáo Cụm dự án parity)
+      const shellCums = projectRows
+        .filter((p) => p.duAn === duAn && p.trangThai === "Chờ nhập file")
+        .map((p) => p.cumChiTiet);
       const cumNames = Array.from(
-        new Set(files.map((f) => f.cumChiTiet).filter(Boolean))
+        new Set([...files.map((f) => f.cumChiTiet), ...shellCums].filter(Boolean))
       ).sort((a, b) => a.localeCompare(b, "vi"));
       const clusters: ProjectClusterRow[] = cumNames.map((cumChiTiet) => {
         const cFiles = files.filter((f) => f.cumChiTiet === cumChiTiet);
@@ -1446,7 +1452,10 @@ export async function buildFactoryBootstrap(
 
   const projectFiles = snapshot.projectRows
     .filter(
-      (p) => p.tenFile && p.trangThai !== "Yêu cầu dự án" && p.trangThai !== "Cắt chờ in"
+      (p) =>
+        (p.tenFile || (p.duAn && p.trangThai === "Chờ nhập file")) &&
+        p.trangThai !== "Yêu cầu dự án" &&
+        p.trangThai !== "Cắt chờ in"
     )
     .map((p) => {
       const exact = photosByFull.get(`${p.duAn} | ${p.cumChiTiet} | ${p.tenFile}`) || [];

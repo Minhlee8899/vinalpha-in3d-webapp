@@ -613,6 +613,10 @@ export default function HomePage() {
             reprintItems={factory?.reprintRequests || []}
             completedFiles={factory?.completedFiles || []}
             sliceItems={factory?.slicingItems || []}
+            projectFiles={factory?.projectFiles || []}
+            projectNames={factory?.projectNames || []}
+            materials={factory?.materials || []}
+            allocations={factory?.allocations || []}
             canManageReprint={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
             prefillReprint={prefillReprint}
@@ -626,6 +630,7 @@ export default function HomePage() {
             projectFiles={factory?.projectFiles || []}
             projectNames={factory?.projectNames || []}
             materials={factory?.materials || []}
+            allocations={factory?.allocations || []}
             canManage={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
             onTriggerReprint={(prefill) => {
@@ -641,6 +646,7 @@ export default function HomePage() {
             projectFiles={factory?.projectFiles || []}
             projectNames={factory?.projectNames || []}
             materials={factory?.materials || []}
+            allocations={factory?.allocations || []}
             canEdit={Boolean(factory?.permissions.canSlice)}
             canManage={Boolean(factory?.permissions.canManage)}
             onTriggerReprint={(prefill) => {

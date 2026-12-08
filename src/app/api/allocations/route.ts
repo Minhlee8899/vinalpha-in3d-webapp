@@ -1,13 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, isManagerRole } from "@/lib/auth";
-import { CLUSTER_TABS, ClusterTab, parseAllocationRows } from "@/lib/factory";
-import {
-  appendAuditLog,
-  appendRow,
-  batchUpdateCells,
-  getTabRows,
-  getVnNowParts,
-} from "@/lib/sheets";
+import { upsertClusterAllocations } from "@/lib/allocations";
+import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
@@ -40,62 +34,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rows = await getTabRows("Phân bổ Cụm máy", true);
-    const parsed = parseAllocationRows(rows);
-    const existing = parsed.find(
-      (a) => a.duAn === duAn && a.cumChiTiet === cumChiTiet
-    );
-
-    const vn = getVnNowParts();
-    const clusterStr = clusters.join(" , ");
-    const id = `${duAn} | ${cumChiTiet}`;
-
-    if (existing) {
-      await batchUpdateCells(
-        [
-          {
-            range: `'Phân bổ Cụm máy'!A${existing.rowNum}:G${existing.rowNum}`,
-            values: [
-              [
-                existing.id || id,
-                duAn,
-                cumChiTiet,
-                clusterStr,
-                user.tenNv,
-                vn.dateTimeStr,
-                ghiChu || existing.ghiChu,
-              ],
-            ],
-          },
-        ],
-        ["Phân bổ Cụm máy"]
-      );
-    } else {
-      await appendRow("Phân bổ Cụm máy", [
-        id,
-        duAn,
-        cumChiTiet,
-        clusterStr,
-        user.tenNv,
-        vn.dateTimeStr,
-        ghiChu || "Phân bổ từ Web App",
-      ]);
-    }
-
-    await appendAuditLog({
-      nghiepVu: "Phân bổ Cụm máy",
-      khuVuc: cumChiTiet,
-      doiTuong: clusterStr,
+    const res = await upsertClusterAllocations({
       duAn,
-      chiTiet: id,
-      trangThaiMoi: clusterStr,
-      nguoiThucHien: user.tenNv,
+      statueNames: [cumChiTiet],
+      clusters,
+      nguoiGan: user.tenNv,
       ghiChu,
     });
 
     return NextResponse.json({
       ok: true,
-      message: `Đã lưu phân bổ ${id} → ${clusterStr}`,
+      message: `Đã lưu phân bổ ${duAn} | ${cumChiTiet} → ${res.clusterStr}`,
     });
   } catch (err) {
     return NextResponse.json(
