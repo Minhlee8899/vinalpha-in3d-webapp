@@ -209,19 +209,13 @@ export function AiSettingsPanel() {
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
             >
               <option value="gemini-3.5-flash-lite">
-                gemini-3.5-flash-lite (Khuyên dùng — mới nhất, nhanh, Vision &amp; Free Tier)
+                gemini-3.5-flash-lite (Khuyên dùng — nhanh nhất, Vision &amp; Free Tier)
               </option>
               <option value="gemini-3.5-flash">
                 gemini-3.5-flash (Cân bằng phân tích sâu &amp; Vision)
               </option>
-              <option value="gemini-3-flash-preview">
-                gemini-3-flash-preview (Phiên bản thử nghiệm 3.0 Flash)
-              </option>
-              <option value="gemini-2.5-flash-lite">
-                gemini-2.5-flash-lite (Dự phòng nhẹ)
-              </option>
-              <option value="gemini-2.5-pro">
-                gemini-2.5-pro (Phân tích chuyên sâu)
+              <option value="gemini-3.8-flash">
+                gemini-3.8-flash (Mạnh nhất cho báo cáo &amp; phân tích điều hành)
               </option>
             </select>
           </div>
