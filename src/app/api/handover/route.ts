@@ -12,6 +12,7 @@ import {
 } from "@/lib/factory";
 import { appendAuditLog, appendRow, batchUpdateCells, getVnNowParts } from "@/lib/sheets";
 import {
+  canHauKyAccessStatue,
   canSlicerModifyStatueFiles,
   loadLiveUserTeamContext,
 } from "@/lib/teams";
@@ -71,10 +72,14 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       tab?: ClusterTab;
       runId?: string;
+      duAn?: string;
+      cumChiTiet?: string;
+      tenFile?: string;
       decision?:
         | "send_to_hauky"
         | "hauky_confirm"
         | "hauky_return"
+        | "hauky_return_after_accept"
         | "slicer_approve_return"
         | "slicer_reject_return"
         | "accept"
@@ -83,11 +88,9 @@ export async function POST(req: NextRequest) {
       chieuCaoCat?: number;
       lyDo?: string;
     };
-    const tab = body.tab as ClusterTab;
-    const runId = String(body.runId || "").trim();
     const rawDecision = body.decision;
 
-    if (!CLUSTER_TABS.includes(tab) || !runId || !rawDecision) {
+    if (!rawDecision) {
       return NextResponse.json({ error: "Thiếu thông tin duyệt bàn giao" }, { status: 400 });
     }
 
@@ -106,8 +109,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Tài khoản của bạn đã bị khóa" }, { status: 403 });
     }
 
-    const run = snapshot.runs.find((r) => r.tab === tab && r.id === runId);
-    if (!run) {
+    let tab = body.tab as ClusterTab;
+    let runId = String(body.runId || "").trim();
+    let run =
+      CLUSTER_TABS.includes(tab) && runId
+        ? snapshot.runs.find((r) => r.tab === tab && r.id === runId)
+        : undefined;
+
+    if (!run && decision === "hauky_return_after_accept") {
+      const targetDuAn = String(body.duAn || "").trim();
+      const targetCum = String(body.cumChiTiet || "").trim();
+      const targetFile = String(body.tenFile || "").trim();
+      for (let i = snapshot.runs.length - 1; i >= 0; i--) {
+        const candidate = snapshot.runs[i];
+        if (
+          candidate.duAn === targetDuAn &&
+          candidate.cumChiTiet === targetCum &&
+          candidate.tenFile === targetFile &&
+          (candidate.trangThai === "Hoàn thành" || candidate.trangThai === "Đạt")
+        ) {
+          run = candidate;
+          tab = candidate.tab;
+          runId = candidate.id;
+          break;
+        }
+      }
+    }
+
+    if (!run || !CLUSTER_TABS.includes(tab) || !runId) {
       return NextResponse.json({ error: "Không tìm thấy phiếu bàn giao" }, { status: 404 });
     }
 
@@ -130,7 +159,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             error:
-              "Bước này do bộ phận In 3D bàn giao sang Hậu kỳ; Trưởng ca Hậu kỳ sẽ xác nhận ở tab Chờ Hậu kỳ nhận",
+              "Bước này do bộ phận In 3D bàn giao sang Hậu kỳ; Trưởng nhóm Hậu kỳ sẽ xác nhận ở tab Chờ Hậu kỳ nhận",
           },
           { status: 403 }
         );
@@ -178,8 +207,18 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             error:
-              "Chỉ Trưởng ca Hậu kỳ hoặc TBP / Quản lý mới được xác nhận đã nhận bàn giao",
+              "Chỉ Trưởng nhóm Hậu kỳ hoặc TBP / Quản lý mới được xác nhận đã nhận bàn giao",
           },
+          { status: 403 }
+        );
+      }
+      const hkPerm = canHauKyAccessStatue(
+        ctx,
+        alloc || { cumChiTiet: run.cumChiTiet }
+      );
+      if (!hkPerm.ok) {
+        return NextResponse.json(
+          { error: hkPerm.error || "Bạn không phụ trách tượng này" },
           { status: 403 }
         );
       }
@@ -226,7 +265,7 @@ export async function POST(req: NextRequest) {
         khoiLuong: Number((run.klTongGram / 1000).toFixed(3)),
         trangThaiMoi: "Hoàn thành",
         nguoiThucHien: ctx.tenNv,
-        ghiChu: `Trưởng ca Hậu kỳ xác nhận nhận đủ (${run.id})`,
+        ghiChu: `Trưởng nhóm Hậu kỳ xác nhận nhận đủ (${run.id})`,
       });
       return NextResponse.json({
         ok: true,
@@ -234,20 +273,34 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (decision === "hauky_return") {
+    if (
+      decision === "hauky_return" ||
+      decision === "hauky_return_after_accept"
+    ) {
       if (!canHauKyAct) {
         return NextResponse.json(
           {
             error:
-              "Chỉ Trưởng ca Hậu kỳ hoặc TBP / Quản lý mới được yêu cầu trả về",
+              "Chỉ Trưởng nhóm Hậu kỳ hoặc TBP / Quản lý mới được yêu cầu trả về",
           },
           { status: 403 }
         );
       }
-      if (
-        run.trangThai !== "Chờ Hậu kỳ nhận" &&
-        run.trangThai !== "Chờ bàn giao"
-      ) {
+      const hkPerm = canHauKyAccessStatue(
+        ctx,
+        alloc || { cumChiTiet: run.cumChiTiet }
+      );
+      if (!hkPerm.ok) {
+        return NextResponse.json(
+          { error: hkPerm.error || "Bạn không phụ trách tượng này" },
+          { status: 403 }
+        );
+      }
+      const allowedFromCurrent =
+        decision === "hauky_return_after_accept"
+          ? run.trangThai === "Hoàn thành" || run.trangThai === "Đạt"
+          : run.trangThai === "Chờ Hậu kỳ nhận" || run.trangThai === "Chờ bàn giao";
+      if (!allowedFromCurrent) {
         return NextResponse.json(
           { error: `Mẫu đang ở trạng thái "${run.trangThai}"` },
           { status: 409 }
@@ -255,13 +308,17 @@ export async function POST(req: NextRequest) {
       }
       const pa = body.phuongAnReject === "Cắt" ? "Cắt" : "Bỏ";
       const cao = Number(body.chieuCaoCat || 0);
-      const lyDo = String(body.lyDo || "").trim();
-      if (!lyDo) {
+      const lyDoRaw = String(body.lyDo || "").trim();
+      if (!lyDoRaw) {
         return NextResponse.json(
           { error: "Vui lòng nhập lý do trả về" },
           { status: 400 }
         );
       }
+      const lyDo =
+        decision === "hauky_return_after_accept"
+          ? `(Sau nhận) ${lyDoRaw}`
+          : lyDoRaw;
       if (pa === "Cắt" && cao <= 0) {
         return NextResponse.json(
           { error: "Chọn Cắt khi trả về cần nhập Chiều cao cắt (mm) > 0" },
@@ -293,10 +350,17 @@ export async function POST(req: NextRequest) {
           range: `'Dự án'!D${projMatch.rowNum}`,
           values: [["Chờ Slicing duyệt trả về"]],
         });
+        updates.push({
+          range: `'Dự án'!G${projMatch.rowNum}`,
+          values: [["Chưa hoàn thành"]],
+        });
       }
       await batchUpdateCells(updates, [tab, "Dự án"]);
       await appendAuditLog({
-        nghiepVu: "Hậu kỳ yêu cầu trả về",
+        nghiepVu:
+          decision === "hauky_return_after_accept"
+            ? "Hậu kỳ báo lỗi trả về (Sau nhận)"
+            : "Hậu kỳ yêu cầu trả về",
         khuVuc: tab,
         doiTuong: run.tenMay,
         duAn: run.duAn,

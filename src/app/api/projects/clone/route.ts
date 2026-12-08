@@ -32,6 +32,8 @@ export async function POST(req: NextRequest) {
       toDoi?: string;
       slicerMaNv?: string;
       slicerTenNv?: string;
+      hauKyMaNv?: string;
+      hauKyTenNv?: string;
     };
     const duAn = String(body.duAn || "").trim();
     const sourceCum = String(body.sourceCum || "").trim();
@@ -54,7 +56,8 @@ export async function POST(req: NextRequest) {
     const hasAllocationPatch =
       validClusters.length > 0 ||
       Boolean(body.toDoi?.trim()) ||
-      Boolean(body.slicerMaNv?.trim());
+      Boolean(body.slicerMaNv?.trim()) ||
+      Boolean(body.hauKyMaNv?.trim());
 
     if (!duAn || !sourceCum || !targetCum) {
       return NextResponse.json(
@@ -144,6 +147,8 @@ export async function POST(req: NextRequest) {
           toDoi: body.toDoi,
           slicerMaNv: body.slicerMaNv,
           slicerTenNv: body.slicerTenNv,
+          hauKyMaNv: body.hauKyMaNv,
+          hauKyTenNv: body.hauKyTenNv,
         })
       : { updatedCount: 0, clusterStr: "" };
 

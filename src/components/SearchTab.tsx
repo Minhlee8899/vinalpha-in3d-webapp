@@ -37,6 +37,7 @@ interface SearchTabProps {
   allocations?: AllocationRow[];
   teams?: TeamInfo[];
   slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  hauKyAccounts?: Array<{ maNv: string; tenNv: string }>;
   teamContext?: UserTeamContext | null;
   stats?: DashboardStats | null;
   clusterPlasticBalances?: ClusterPlasticBalance[];
@@ -94,6 +95,7 @@ export function SearchTab({
   allocations,
   teams = [],
   slicerAccounts = [],
+  hauKyAccounts = [],
   teamContext = null,
   stats = null,
   clusterPlasticBalances = [],
@@ -660,6 +662,7 @@ export function SearchTab({
         allocations={allocations}
         teams={teams}
         slicerAccounts={slicerAccounts}
+        hauKyAccounts={hauKyAccounts}
         teamContext={teamContext}
         isBoss={isBoss}
         canManage={canManage}

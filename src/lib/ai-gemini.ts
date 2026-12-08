@@ -920,6 +920,7 @@ export async function buildTelegramAiSection(
       { maNv: "AI-REPORT", tenNv: "AI Điều hành", vaiTro: "Trưởng Bộ phận" },
       false
     );
+    if (!bootstrap.aiInsights) return "";
     const summaryPayload = buildFactoryAiSummaryPayload({
       machines: bootstrap.machines,
       insights: bootstrap.aiInsights,

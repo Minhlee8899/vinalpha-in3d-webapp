@@ -48,6 +48,7 @@ interface ProjectsManagerViewProps {
   allocations?: AllocationRow[];
   teams?: TeamInfo[];
   slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  hauKyAccounts?: Array<{ maNv: string; tenNv: string }>;
   teamContext?: UserTeamContext | null;
   stats?: DashboardStats | null;
   clusterPlasticBalances?: ClusterPlasticBalance[];
@@ -100,6 +101,7 @@ export function ProjectsManagerView({
   allocations = [],
   teams = [],
   slicerAccounts = [],
+  hauKyAccounts = [],
   teamContext = null,
   stats = null,
   clusterPlasticBalances = [],
@@ -141,6 +143,7 @@ export function ProjectsManagerView({
   const [stGhiChu, setStGhiChu] = useState("");
   const [stToDoi, setStToDoi] = useState("");
   const [stSlicerMa, setStSlicerMa] = useState("");
+  const [stHauKyMa, setStHauKyMa] = useState("");
   const [stClusters, setStClusters] = useState<ClusterTab[]>([]);
   const [stAddPlasticKg, setStAddPlasticKg] = useState("");
   const [stMaVtNhua, setStMaVtNhua] = useState("NHUA-1KG");
@@ -156,6 +159,7 @@ export function ProjectsManagerView({
   const [cloneClusters, setCloneClusters] = useState<ClusterTab[]>([]);
   const [cloneToDoi, setCloneToDoi] = useState("");
   const [cloneSlicerMa, setCloneSlicerMa] = useState("");
+  const [cloneHauKyMa, setCloneHauKyMa] = useState("");
 
   // Edit single file state
   const [editTenFile, setEditTenFile] = useState("");
@@ -293,6 +297,7 @@ export function ProjectsManagerView({
     setMsg(null);
     try {
       const cloneSlicerObj = slicerAccounts.find((s) => s.maNv === cloneSlicerMa);
+      const cloneHauKyObj = hauKyAccounts.find((h) => h.maNv === cloneHauKyMa);
       const res = await fetch("/api/projects/clone", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -311,6 +316,11 @@ export function ProjectsManagerView({
             isBoss && cloneSlicerMa
               ? cloneSlicerObj?.tenNv || cloneSlicerMa
               : undefined,
+          hauKyMaNv: isBoss && cloneHauKyMa ? cloneHauKyMa : undefined,
+          hauKyTenNv:
+            isBoss && cloneHauKyMa
+              ? cloneHauKyObj?.tenNv || cloneHauKyMa
+              : undefined,
         }),
       });
       const json = await res.json();
@@ -322,6 +332,7 @@ export function ProjectsManagerView({
       setCloneClusters([]);
       setCloneToDoi("");
       setCloneSlicerMa("");
+      setCloneHauKyMa("");
       setMsg({ type: "ok", text: json.message || "Đã nhân bản cụm tượng" });
       await onAfterMutate();
     } catch (err) {
@@ -338,6 +349,7 @@ export function ProjectsManagerView({
     setStGhiChu(c.ghiChu || "");
     setStToDoi(c.alloc?.toDoi || "");
     setStSlicerMa(c.alloc?.slicerMaNv || "");
+    setStHauKyMa(c.alloc?.hauKyMaNv || "");
     setStClusters(c.alloc ? [...c.alloc.allowedClusters] : []);
     setStAddPlasticKg("");
     setStMaVtNhua(defaultPlasticMaterialCode(materials));
@@ -355,6 +367,7 @@ export function ProjectsManagerView({
     setMsg(null);
     try {
       const slicerObj = slicerAccounts.find((s) => s.maNv === stSlicerMa);
+      const hauKyObj = hauKyAccounts.find((h) => h.maNv === stHauKyMa);
       const res = await fetch("/api/projects", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -368,6 +381,8 @@ export function ProjectsManagerView({
           toDoi: stToDoi,
           slicerMaNv: stSlicerMa,
           slicerTenNv: slicerObj?.tenNv || stSlicerMa,
+          hauKyMaNv: stHauKyMa,
+          hauKyTenNv: hauKyObj?.tenNv || stHauKyMa,
           addPlasticKg: addKg > 0 ? addKg : 0,
           maVtNhua: stMaVtNhua,
         }),
@@ -595,6 +610,11 @@ export function ProjectsManagerView({
                       {c.alloc?.slicerTenNv && (
                         <span className="rounded-full bg-purple-50 border border-purple-200 px-2 py-0.5 text-purple-800">
                           SL: {c.alloc.slicerTenNv}
+                        </span>
+                      )}
+                      {c.alloc?.hauKyTenNv && (
+                        <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-teal-800">
+                          HK: {c.alloc.hauKyTenNv}
                         </span>
                       )}
                     </div>
@@ -939,6 +959,7 @@ export function ProjectsManagerView({
         allocations={allocations}
         teams={teams}
         slicerAccounts={slicerAccounts}
+        hauKyAccounts={hauKyAccounts}
         teamContext={teamContext}
         isBoss={isBoss}
         canManage={canManage}
@@ -1052,10 +1073,13 @@ export function ProjectsManagerView({
                   <TeamAndSlicerFieldset
                     teams={teams}
                     slicerAccounts={slicerAccounts}
+                    hauKyAccounts={hauKyAccounts}
                     toDoi={cloneToDoi}
                     onToDoiChange={setCloneToDoi}
                     slicerMaNv={cloneSlicerMa}
                     onSlicerChange={setCloneSlicerMa}
+                    hauKyMaNv={cloneHauKyMa}
+                    onHauKyChange={setCloneHauKyMa}
                     onAutoFillClusters={(cls) => setCloneClusters(cls)}
                     canEdit={isBoss}
                   />
@@ -1243,10 +1267,13 @@ export function ProjectsManagerView({
             <TeamAndSlicerFieldset
               teams={teams}
               slicerAccounts={slicerAccounts}
+              hauKyAccounts={hauKyAccounts}
               toDoi={stToDoi}
               onToDoiChange={setStToDoi}
               slicerMaNv={stSlicerMa}
               onSlicerChange={setStSlicerMa}
+              hauKyMaNv={stHauKyMa}
+              onHauKyChange={setStHauKyMa}
               onAutoFillClusters={(cls) => setStClusters(cls)}
               canEdit={isBoss}
             />

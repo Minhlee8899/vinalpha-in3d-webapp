@@ -88,6 +88,7 @@ export function HandoverTab({
   standaloneMode = false,
   onChangeSubTab,
   bgItems,
+  receivedItems = [],
   reprintItems,
   completedFiles,
   sliceItems,
@@ -97,6 +98,7 @@ export function HandoverTab({
   allocations,
   teams = [],
   slicerAccounts = [],
+  hauKyAccounts = [],
   teamContext = null,
   isBoss = false,
   canManageReprint,
@@ -111,6 +113,7 @@ export function HandoverTab({
   standaloneMode?: boolean;
   onChangeSubTab: (s: "bg" | "reprint" | "slice") => void;
   bgItems: HandoverItem[];
+  receivedItems?: HandoverItem[];
   reprintItems: ReprintItem[];
   completedFiles: CompletedFile[];
   sliceItems: SliceItem[];
@@ -120,6 +123,7 @@ export function HandoverTab({
   allocations?: AllocationRow[];
   teams?: TeamInfo[];
   slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  hauKyAccounts?: Array<{ maNv: string; tenNv: string }>;
   teamContext?: UserTeamContext | null;
   isBoss?: boolean;
   canManageReprint: boolean;
@@ -132,7 +136,10 @@ export function HandoverTab({
 }) {
   const [query, setQuery] = useState("");
   const [bgStage, setBgStage] = useState<
-    "Chờ bàn giao" | "Chờ Hậu kỳ nhận" | "Chờ Slicing duyệt trả về"
+    | "Chờ bàn giao"
+    | "Chờ Hậu kỳ nhận"
+    | "Chờ Slicing duyệt trả về"
+    | "Hoàn thành"
   >(isPostProcessLead ? "Chờ Hậu kỳ nhận" : "Chờ bàn giao");
   const [selectedBgGroup, setSelectedBgGroup] = useState<{
     duAn: string;
@@ -188,12 +195,15 @@ export function HandoverTab({
       else if (st === "Chờ Slicing duyệt trả về") choSlice++;
       else choBg++;
     }
-    return { choBg, choHk, choSlice };
-  }, [bgItems]);
+    return { choBg, choHk, choSlice, hoanThanh: receivedItems.length };
+  }, [bgItems, receivedItems]);
 
   const bgStageItems = useMemo(() => {
+    if (bgStage === "Hoàn thành") {
+      return receivedItems;
+    }
     return bgItems.filter((x) => (x.trangThai || "Chờ bàn giao") === bgStage);
-  }, [bgItems, bgStage]);
+  }, [bgItems, receivedItems, bgStage]);
 
   const bgGroupedByProject = useMemo(() => {
     const projMap = new Map<
@@ -394,6 +404,7 @@ export function HandoverTab({
     if (!rejectTarget) return;
     setBusy(true);
     setMsg(null);
+    const isAfterAccept = rejectTarget.trangThai === "Hoàn thành";
     try {
       const res = await fetch("/api/handover", {
         method: "POST",
@@ -401,7 +412,12 @@ export function HandoverTab({
         body: JSON.stringify({
           tab: rejectTarget.tab,
           runId: rejectTarget.id,
-          decision: "hauky_return",
+          duAn: rejectTarget.duAn,
+          cumChiTiet: rejectTarget.cumChiTiet,
+          tenFile: rejectTarget.tenFile,
+          decision: isAfterAccept
+            ? "hauky_return_after_accept"
+            : "hauky_return",
           phuongAnReject: rejectPa,
           chieuCaoCat: rejectPa === "Cắt" ? Number(rejectCao) : 0,
           lyDo: rejectReason,
@@ -597,26 +613,48 @@ export function HandoverTab({
         <div className="space-y-3">
           {/* 3 Stage Tabs */}
           <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">
-            {[
-              {
-                key: "Chờ bàn giao" as const,
-                label: "In 3D → HK",
-                count: bgStageCounts.choBg,
-                activeCls: "bg-orange-600 text-white",
-              },
-              {
-                key: "Chờ Hậu kỳ nhận" as const,
-                label: "Chờ Hậu kỳ nhận",
-                count: bgStageCounts.choHk,
-                activeCls: "bg-indigo-600 text-white",
-              },
-              {
-                key: "Chờ Slicing duyệt trả về" as const,
-                label: "Slicing duyệt trả",
-                count: bgStageCounts.choSlice,
-                activeCls: "bg-rose-600 text-white",
-              },
-            ].map((st) => {
+            {(isPostProcessLead && !isBoss
+              ? [
+                  {
+                    key: "Chờ Hậu kỳ nhận" as const,
+                    label: "Chờ Hậu kỳ nhận",
+                    count: bgStageCounts.choHk,
+                    activeCls: "bg-indigo-600 text-white",
+                  },
+                  {
+                    key: "Chờ Slicing duyệt trả về" as const,
+                    label: "Chờ Slicing duyệt",
+                    count: bgStageCounts.choSlice,
+                    activeCls: "bg-rose-600 text-white",
+                  },
+                  {
+                    key: "Hoàn thành" as const,
+                    label: "Đã nhận (Lỗi trả)",
+                    count: bgStageCounts.hoanThanh,
+                    activeCls: "bg-emerald-600 text-white",
+                  },
+                ]
+              : [
+                  {
+                    key: "Chờ bàn giao" as const,
+                    label: "In 3D → HK",
+                    count: bgStageCounts.choBg,
+                    activeCls: "bg-orange-600 text-white",
+                  },
+                  {
+                    key: "Chờ Hậu kỳ nhận" as const,
+                    label: "Chờ Hậu kỳ nhận",
+                    count: bgStageCounts.choHk,
+                    activeCls: "bg-indigo-600 text-white",
+                  },
+                  {
+                    key: "Chờ Slicing duyệt trả về" as const,
+                    label: "Slicing duyệt trả",
+                    count: bgStageCounts.choSlice,
+                    activeCls: "bg-rose-600 text-white",
+                  },
+                ]
+            ).map((st) => {
               const active = bgStage === st.key;
               return (
                 <button
@@ -650,7 +688,9 @@ export function HandoverTab({
               {bgStage === "Chờ bàn giao"
                 ? "Không có mẫu nào đang chờ In 3D bàn giao sang Hậu kỳ."
                 : bgStage === "Chờ Hậu kỳ nhận"
-                ? "Không có mẫu nào đang chờ Trưởng ca Hậu kỳ xác nhận đã nhận."
+                ? "Không có mẫu nào đang chờ Trưởng nhóm Hậu kỳ xác nhận đã nhận."
+                : bgStage === "Hoàn thành"
+                ? "Chưa có mẫu đã nhận nào thuộc tượng bạn phụ trách."
                 : "Không có yêu cầu trả về nào đang chờ KS Slicing xác nhận."}
             </div>
           ) : !selectedBgGroup && !query.trim() ? (
@@ -842,7 +882,11 @@ export function HandoverTab({
                               {item.tenFile}
                             </div>
                             <div className="text-xs font-bold text-slate-600">
-                              {item.tenMay} ({item.tab}) •{" "}
+                              {!isPostProcessLead && item.tenMay ? (
+                                <>
+                                  {item.tenMay} ({item.tab}) •{" "}
+                                </>
+                              ) : null}
                               <span className="text-orange-700">
                                 {item.klTongGram}g
                               </span>
@@ -914,9 +958,21 @@ export function HandoverTab({
                                 </>
                               ) : (
                                 <div className="flex-1 rounded-xl border border-indigo-200 bg-indigo-50 py-2 text-center text-[11px] font-bold text-indigo-800">
-                                  Đã giao — chờ Trưởng ca Hậu kỳ xác nhận đã nhận
+                                  Đã giao — chờ Trưởng nhóm Hậu kỳ xác nhận đã nhận
                                 </div>
                               ))}
+
+                            {item.trangThai === "Hoàn thành" && canConfirmHauKy && (
+                              <button
+                                type="button"
+                                onClick={() => setRejectTarget(item)}
+                                disabled={busy}
+                                className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 disabled:opacity-60"
+                              >
+                                <XCircle className="h-4 w-4" />
+                                Đã nhận xong — Báo lỗi trả về
+                              </button>
+                            )}
 
                             {item.trangThai === "Chờ Slicing duyệt trả về" &&
                               (canSlicerApproveReturnItem(item) ? (
@@ -1419,6 +1475,7 @@ export function HandoverTab({
         allocations={allocations}
         teams={teams}
         slicerAccounts={slicerAccounts}
+        hauKyAccounts={hauKyAccounts}
         teamContext={teamContext}
         isBoss={isBoss}
         canManage={canManageReprint}

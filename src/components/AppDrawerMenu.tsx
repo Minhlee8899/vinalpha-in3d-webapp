@@ -56,6 +56,7 @@ interface AppDrawerMenuProps {
   open: boolean;
   activeRoute: AppViewRoute;
   user: AuthUser;
+  isPostProcessLead?: boolean;
   counts: {
     handover: number;
     slicing: number;
@@ -77,6 +78,7 @@ export function AppDrawerMenu({
   open,
   activeRoute,
   user,
+  isPostProcessLead = false,
   counts,
   onClose,
   onSelectRoute,
@@ -94,7 +96,27 @@ export function AppDrawerMenu({
       badge?: number;
       badgeColor?: string;
     }>;
-  }> = [
+  }> = isPostProcessLead
+    ? [
+        {
+          title: "Trưởng nhóm Hậu kỳ",
+          items: [
+            {
+              route: "handover",
+              label: "Bàn giao Hậu kỳ",
+              icon: CheckSquare,
+              badge: counts.handover,
+              badgeColor: "bg-indigo-600 text-white",
+            },
+            {
+              route: "projects",
+              label: "Tiến độ Tượng phụ trách",
+              icon: FolderKanban,
+            },
+          ],
+        },
+      ]
+    : [
     {
       title: "Vận hành chính",
       items: [
@@ -237,7 +259,7 @@ export function AppDrawerMenu({
 
         {/* Scrollable Menu List */}
         <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-4">
-          {onOpenQr && (
+          {!isPostProcessLead && onOpenQr && (
             <div className="px-1">
               <button
                 type="button"

@@ -54,6 +54,8 @@ export async function POST(req: NextRequest) {
       toDoi?: string;
       slicerMaNv?: string;
       slicerTenNv?: string;
+      hauKyMaNv?: string;
+      hauKyTenNv?: string;
     };
 
     const duAn = String(body.duAn || "").trim();
@@ -111,7 +113,8 @@ export async function POST(req: NextRequest) {
       hasAllocationPatch =
         validClusters.length > 0 ||
         Boolean(body.toDoi?.trim()) ||
-        Boolean(body.slicerMaNv?.trim());
+        Boolean(body.slicerMaNv?.trim()) ||
+        Boolean(body.hauKyMaNv?.trim());
     } else {
       // Kỹ sư Slicing: STRICTLY add files to an existing assigned statue only
       if (parsedItems.length === 0) {
@@ -349,6 +352,8 @@ export async function POST(req: NextRequest) {
             toDoi: body.toDoi,
             slicerMaNv: body.slicerMaNv,
             slicerTenNv: body.slicerTenNv,
+            hauKyMaNv: body.hauKyMaNv,
+            hauKyTenNv: body.hauKyTenNv,
           })
         : { updatedCount: 0, clusterStr: "" };
 
@@ -468,6 +473,8 @@ export async function PATCH(req: NextRequest) {
       toDoi?: string;
       slicerMaNv?: string;
       slicerTenNv?: string;
+      hauKyMaNv?: string;
+      hauKyTenNv?: string;
       addPlasticKg?: number | string;
       maVtNhua?: string;
     };
@@ -536,6 +543,8 @@ export async function PATCH(req: NextRequest) {
         toDoi: body.toDoi,
         slicerMaNv: body.slicerMaNv,
         slicerTenNv: body.slicerTenNv,
+        hauKyMaNv: body.hauKyMaNv,
+        hauKyTenNv: body.hauKyTenNv,
       });
 
       const addKg = Number(body.addPlasticKg || 0);

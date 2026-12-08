@@ -7,6 +7,7 @@ import {
   BarChart3,
   CheckSquare,
   Cpu,
+  FolderKanban,
   LayoutDashboard,
   Menu,
   QrCode,
@@ -29,7 +30,9 @@ import {
 } from "@/components/HandoverTab";
 import { SearchTab } from "@/components/SearchTab";
 import { ProjectsManagerView } from "@/components/ProjectsManagerView";
+import { HauKyProgressView } from "@/components/HauKyProgressView";
 import { StatueSummaryModal } from "@/components/StatueSummaryCard";
+import { isPostProcessLeadRole } from "@/lib/team-rules";
 import { FloorMapView } from "@/components/FloorMapView";
 import { ReportsView, type ReportSubTab } from "@/components/ReportsView";
 import { AiHubView } from "@/components/AiHubView";
@@ -71,6 +74,7 @@ interface FactoryBootstrap {
   machines: MachineInfo[];
   printOptionsByCluster: Record<ClusterTab, PrintOptionsTree>;
   handoverItems: HandoverItem[];
+  receivedHandoverItems?: HandoverItem[];
   reprintRequests: ReprintItem[];
   completedFiles: CompletedFile[];
   slicingItems: SliceItem[];
@@ -369,7 +373,7 @@ export default function HomePage() {
       .filter(
         (a) =>
           a.trangThai !== "Khóa" &&
-          (/slic/i.test(a.vaiTro) || /trưởng|quản lý|tbp/i.test(a.vaiTro))
+          (/slic/i.test(a.vaiTro) || /trưởng bộ phận|quản lý|tbp/i.test(a.vaiTro))
       )
       .sort((a, b) => {
         const aIsSlicer = /slic/i.test(a.vaiTro) ? 0 : 1;
@@ -377,6 +381,14 @@ export default function HomePage() {
         if (aIsSlicer !== bIsSlicer) return aIsSlicer - bIsSlicer;
         return a.tenNv.localeCompare(b.tenNv, "vi");
       })
+      .map((a) => ({ maNv: a.maNv, tenNv: a.tenNv }));
+  }, [factory?.accounts]);
+
+  const hauKyAccounts = useMemo(() => {
+    if (!factory?.accounts) return [];
+    return factory.accounts
+      .filter((a) => a.trangThai !== "Khóa" && isPostProcessLeadRole(a.vaiTro))
+      .sort((a, b) => a.tenNv.localeCompare(b.tenNv, "vi"))
       .map((a) => ({ maNv: a.maNv, tenNv: a.tenNv }));
   }, [factory?.accounts]);
 
@@ -464,48 +476,65 @@ export default function HomePage() {
         user.vaiTro.trim()
       )
   );
+  const isHauKyRestricted = Boolean(
+    !effectiveIsBoss &&
+      (factory?.teamContext?.isPostProcessLead || isPostProcessLeadRole(user.vaiTro))
+  );
+  const effectiveRoute: AppViewRoute = isHauKyRestricted
+    ? activeRoute === "projects"
+      ? "projects"
+      : "handover"
+    : activeRoute;
+
   const openErrorsCount = factory?.stats.openErrorsCount || 0;
-  const handoverCount = factory?.handoverItems.length || 0;
+  const hauKyWaitingCount =
+    factory?.handoverItems.filter((h) => h.trangThai === "Chờ Hậu kỳ nhận").length ||
+    0;
+  const handoverCount = isHauKyRestricted
+    ? hauKyWaitingCount
+    : factory?.handoverItems.length || 0;
   const slicingCount = factory?.slicingItems.length || 0;
-  const drawerAlertDot = pendingAccountsCount > 0 || slicingCount > 0;
+  const drawerAlertDot =
+    !isHauKyRestricted && (pendingAccountsCount > 0 || slicingCount > 0);
 
   const isHandoverFamily =
-    activeRoute === "handover" ||
-    activeRoute === "reprint" ||
-    activeRoute === "slicing";
+    effectiveRoute === "handover" ||
+    (!isHauKyRestricted &&
+      (effectiveRoute === "reprint" || effectiveRoute === "slicing"));
   const handoverSubTab =
-    activeRoute === "reprint"
+    !isHauKyRestricted && effectiveRoute === "reprint"
       ? "reprint"
-      : activeRoute === "slicing"
+      : !isHauKyRestricted && effectiveRoute === "slicing"
       ? "slice"
       : "bg";
 
   const isAdminFamily =
-    activeRoute === "errors" ||
-    activeRoute === "stock" ||
-    activeRoute === "inventory_tx" ||
-    activeRoute === "allocations" ||
-    activeRoute === "unallocated" ||
-    activeRoute === "teams" ||
-    activeRoute === "accounts" ||
-    activeRoute === "audit" ||
-    activeRoute === "settings";
+    !isHauKyRestricted &&
+    (effectiveRoute === "errors" ||
+      effectiveRoute === "stock" ||
+      effectiveRoute === "inventory_tx" ||
+      effectiveRoute === "allocations" ||
+      effectiveRoute === "unallocated" ||
+      effectiveRoute === "teams" ||
+      effectiveRoute === "accounts" ||
+      effectiveRoute === "audit" ||
+      effectiveRoute === "settings");
   const adminSubTab: AdminSubTab =
-    activeRoute === "stock"
+    effectiveRoute === "stock"
       ? "stock"
-      : activeRoute === "inventory_tx"
+      : effectiveRoute === "inventory_tx"
       ? "inventory_tx"
-      : activeRoute === "allocations"
+      : effectiveRoute === "allocations"
       ? "allocations"
-      : activeRoute === "unallocated"
+      : effectiveRoute === "unallocated"
       ? "unallocated"
-      : activeRoute === "teams"
+      : effectiveRoute === "teams"
       ? "teams"
-      : activeRoute === "accounts"
+      : effectiveRoute === "accounts"
       ? "accounts"
-      : activeRoute === "audit"
+      : effectiveRoute === "audit"
       ? "audit"
-      : activeRoute === "settings"
+      : effectiveRoute === "settings"
       ? "settings"
       : "errors";
 
@@ -529,7 +558,9 @@ export default function HomePage() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="truncate text-sm font-extrabold text-slate-900">
-                  {ROUTE_TITLES[activeRoute]}
+                  {isHauKyRestricted && effectiveRoute === "projects"
+                    ? "Tiến độ Tượng phụ trách"
+                    : ROUTE_TITLES[effectiveRoute]}
                 </h1>
                 <LiveClockBadge />
               </div>
@@ -540,19 +571,21 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveRoute("ai")}
-              className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold shadow-sm ${
-                activeRoute === "ai"
-                  ? "border-violet-600 bg-violet-600 text-white"
-                  : "border-violet-200 bg-violet-50 text-violet-700"
-              }`}
-              title="Trợ lý AI Xưởng"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">AI</span>
-            </button>
+            {!isHauKyRestricted && (
+              <button
+                type="button"
+                onClick={() => setActiveRoute("ai")}
+                className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold shadow-sm ${
+                  effectiveRoute === "ai"
+                    ? "border-violet-600 bg-violet-600 text-white"
+                    : "border-violet-200 bg-violet-50 text-violet-700"
+                }`}
+                title="Trợ lý AI Xưởng"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">AI</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -565,14 +598,16 @@ export default function HomePage() {
               />
             </button>
 
-            <button
-              type="button"
-              onClick={() => setQrOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-sm active:bg-blue-700"
-            >
-              <QrCode className="h-4 w-4" />
-              <span>Quét QR</span>
-            </button>
+            {!isHauKyRestricted && (
+              <button
+                type="button"
+                onClick={() => setQrOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-sm active:bg-blue-700"
+              >
+                <QrCode className="h-4 w-4" />
+                <span>Quét QR</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -595,7 +630,7 @@ export default function HomePage() {
           </div>
         )}
 
-        {activeRoute === "dashboard" && (
+        {!isHauKyRestricted && effectiveRoute === "dashboard" && (
           <DashboardTab
             stats={factory?.stats || null}
             aiInsights={factory?.aiAlertsEnabled ? factory?.aiInsights : undefined}
@@ -608,7 +643,7 @@ export default function HomePage() {
           />
         )}
 
-        {activeRoute === "ai" && (
+        {!isHauKyRestricted && effectiveRoute === "ai" && (
           <AiHubView
             insights={factory?.aiInsights}
             machines={factory?.machines || []}
@@ -620,9 +655,10 @@ export default function HomePage() {
           />
         )}
 
-        {(activeRoute === "reports" ||
-          activeRoute === "report_projects" ||
-          activeRoute === "report_errors") && (
+        {!isHauKyRestricted &&
+          (effectiveRoute === "reports" ||
+            effectiveRoute === "report_projects" ||
+            effectiveRoute === "report_errors") && (
           <ReportsView
             activeTab={reportSubTab}
             onChangeTab={(t: ReportSubTab) => {
@@ -640,7 +676,7 @@ export default function HomePage() {
           />
         )}
 
-        {activeRoute === "clusters" && (
+        {!isHauKyRestricted && effectiveRoute === "clusters" && (
           <MachinesTab
             machines={factory?.machines || []}
             clusterOverview={factory?.stats.clusterOverview}
@@ -661,6 +697,7 @@ export default function HomePage() {
               )
             }
             bgItems={factory?.handoverItems || []}
+            receivedItems={factory?.receivedHandoverItems || []}
             reprintItems={factory?.reprintRequests || []}
             completedFiles={factory?.completedFiles || []}
             sliceItems={factory?.slicingItems || []}
@@ -670,6 +707,7 @@ export default function HomePage() {
             allocations={factory?.allocations || []}
             teams={factory?.teams || []}
             slicerAccounts={slicerAccounts}
+            hauKyAccounts={hauKyAccounts}
             teamContext={factory?.teamContext || null}
             isBoss={effectiveIsBoss}
             canManageReprint={Boolean(factory?.permissions.canManage)}
@@ -677,19 +715,16 @@ export default function HomePage() {
             canConfirmHauKy={Boolean(
               effectiveIsBoss ||
                 factory?.permissions.canConfirmHauKy ||
-                user.vaiTro.trim() === "Trưởng ca Hậu kỳ"
+                isPostProcessLeadRole(user.vaiTro)
             )}
-            isPostProcessLead={Boolean(
-              factory?.teamContext?.isPostProcessLead ||
-                user.vaiTro.trim() === "Trưởng ca Hậu kỳ"
-            )}
+            isPostProcessLead={isHauKyRestricted}
             prefillReprint={prefillReprint}
             onClearPrefill={() => setPrefillReprint(null)}
             onAfterMutate={() => syncFactory(true)}
           />
         )}
 
-        {activeRoute === "search" && (
+        {!isHauKyRestricted && effectiveRoute === "search" && (
           <SearchTab
             projectFiles={factory?.projectFiles || []}
             projectNames={factory?.projectNames || []}
@@ -697,6 +732,7 @@ export default function HomePage() {
             allocations={factory?.allocations || []}
             teams={factory?.teams || []}
             slicerAccounts={slicerAccounts}
+            hauKyAccounts={hauKyAccounts}
             teamContext={factory?.teamContext || null}
             stats={factory?.stats || null}
             clusterPlasticBalances={factory?.clusterPlasticBalances || []}
@@ -712,38 +748,47 @@ export default function HomePage() {
           />
         )}
 
-        {activeRoute === "projects" && (
-          <ProjectsManagerView
-            projectFiles={factory?.projectFiles || []}
-            projectNames={factory?.projectNames || []}
-            materials={factory?.materials || []}
-            allocations={factory?.allocations || []}
-            teams={factory?.teams || []}
-            slicerAccounts={slicerAccounts}
-            teamContext={factory?.teamContext || null}
-            stats={factory?.stats || null}
-            clusterPlasticBalances={factory?.clusterPlasticBalances || []}
-            focusTarget={projectFocusTarget}
-            isBoss={effectiveIsBoss}
-            canEdit={Boolean(factory?.permissions.canSlice)}
-            canManage={Boolean(factory?.permissions.canManage)}
-            onSelectStatue={setSelectedStatue}
-            onTriggerReprint={(prefill) => {
-              setPrefillReprint(prefill);
-              setActiveRoute("reprint");
-            }}
-            onAfterMutate={() => syncFactory(true)}
-          />
-        )}
+        {effectiveRoute === "projects" &&
+          (isHauKyRestricted ? (
+            <HauKyProgressView
+              projectFiles={factory?.projectFiles || []}
+              allocations={factory?.allocations || []}
+              onAfterMutate={() => syncFactory(true)}
+            />
+          ) : (
+            <ProjectsManagerView
+              projectFiles={factory?.projectFiles || []}
+              projectNames={factory?.projectNames || []}
+              materials={factory?.materials || []}
+              allocations={factory?.allocations || []}
+              teams={factory?.teams || []}
+              slicerAccounts={slicerAccounts}
+              hauKyAccounts={hauKyAccounts}
+              teamContext={factory?.teamContext || null}
+              stats={factory?.stats || null}
+              clusterPlasticBalances={factory?.clusterPlasticBalances || []}
+              focusTarget={projectFocusTarget}
+              isBoss={effectiveIsBoss}
+              canEdit={Boolean(factory?.permissions.canSlice)}
+              canManage={Boolean(factory?.permissions.canManage)}
+              onSelectStatue={setSelectedStatue}
+              onTriggerReprint={(prefill) => {
+                setPrefillReprint(prefill);
+                setActiveRoute("reprint");
+              }}
+              onAfterMutate={() => syncFactory(true)}
+            />
+          ))}
 
-        {(activeRoute === "map" ||
-          activeRoute === "running" ||
-          activeRoute === "qr_list") && (
+        {!isHauKyRestricted &&
+          (effectiveRoute === "map" ||
+            effectiveRoute === "running" ||
+            effectiveRoute === "qr_list") && (
           <FloorMapView
             mode={
-              activeRoute === "running"
+              effectiveRoute === "running"
                 ? "running"
-                : activeRoute === "qr_list"
+                : effectiveRoute === "qr_list"
                 ? "qr_list"
                 : "map"
             }
@@ -794,89 +839,130 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* Primary 6-Tab Bottom Bar */}
+      {/* Bottom Navigation Bar */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto grid max-w-2xl grid-cols-6 px-1 py-1.5">
-          {[
-            {
-              key: "dashboard" as AppViewRoute,
-              label: "Dashboard",
-              icon: LayoutDashboard,
-              badge: 0,
-            },
-            {
-              key: "clusters" as AppViewRoute,
-              label: "Chọn Cụm",
-              icon: Cpu,
-              badge: 0,
-            },
-            {
-              key: "handover" as AppViewRoute,
-              label: "Bàn giao",
-              icon: CheckSquare,
-              badge: handoverCount,
-            },
-            {
-              key: "errors" as AppViewRoute,
-              label: "Máy lỗi",
-              icon: AlertTriangle,
-              badge: openErrorsCount,
-            },
-            {
-              key: "search" as AppViewRoute,
-              label: "Tra cứu",
-              icon: Search,
-              badge: 0,
-            },
-            {
-              key: "reports" as AppViewRoute,
-              label: "Báo cáo",
-              icon: BarChart3,
-              badge: 0,
-            },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.key === "reports"
-                ? activeRoute === "reports" ||
-                  activeRoute === "report_projects" ||
-                  activeRoute === "report_errors"
-                : activeRoute === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => {
-                  if (item.key === "clusters") {
-                    setInitialMachineFilterStatus("");
-                  }
-                  if (item.key === "reports") {
-                    setReportSubTab("daily");
-                  }
-                  setActiveRoute(item.key);
-                }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
-                  active ? "text-blue-600" : "text-slate-500"
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="truncate">{item.label}</span>
-                {item.badge > 0 && (
-                  <span className="absolute right-2 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {isHauKyRestricted ? (
+          <div className="mx-auto grid max-w-2xl grid-cols-2 px-2 py-1.5">
+            {[
+              {
+                key: "handover" as AppViewRoute,
+                label: "Bàn giao",
+                icon: CheckSquare,
+                badge: handoverCount,
+              },
+              {
+                key: "projects" as AppViewRoute,
+                label: "Tiến độ Tượng",
+                icon: FolderKanban,
+                badge: 0,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = effectiveRoute === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setActiveRoute(item.key)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
+                    active ? "text-indigo-700" : "text-slate-500"
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span>{item.label}</span>
+                  {item.badge > 0 && (
+                    <span className="absolute right-8 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="mx-auto grid max-w-2xl grid-cols-6 px-1 py-1.5">
+            {[
+              {
+                key: "dashboard" as AppViewRoute,
+                label: "Dashboard",
+                icon: LayoutDashboard,
+                badge: 0,
+              },
+              {
+                key: "clusters" as AppViewRoute,
+                label: "Chọn Cụm",
+                icon: Cpu,
+                badge: 0,
+              },
+              {
+                key: "handover" as AppViewRoute,
+                label: "Bàn giao",
+                icon: CheckSquare,
+                badge: handoverCount,
+              },
+              {
+                key: "errors" as AppViewRoute,
+                label: "Máy lỗi",
+                icon: AlertTriangle,
+                badge: openErrorsCount,
+              },
+              {
+                key: "search" as AppViewRoute,
+                label: "Tra cứu",
+                icon: Search,
+                badge: 0,
+              },
+              {
+                key: "reports" as AppViewRoute,
+                label: "Báo cáo",
+                icon: BarChart3,
+                badge: 0,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active =
+                item.key === "reports"
+                  ? effectiveRoute === "reports" ||
+                    effectiveRoute === "report_projects" ||
+                    effectiveRoute === "report_errors"
+                  : effectiveRoute === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    if (item.key === "clusters") {
+                      setInitialMachineFilterStatus("");
+                    }
+                    if (item.key === "reports") {
+                      setReportSubTab("daily");
+                    }
+                    setActiveRoute(item.key);
+                  }}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
+                    active ? "text-blue-600" : "text-slate-500"
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span className="truncate">{item.label}</span>
+                  {item.badge > 0 && (
+                    <span className="absolute right-2 top-0.5 rounded-full bg-red-600 px-1.5 text-[9px] font-extrabold text-white">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </nav>
 
       {/* AppSheet Drawer Menu (☰) */}
       <AppDrawerMenu
         open={drawerOpen}
-        activeRoute={activeRoute}
+        activeRoute={effectiveRoute}
         user={user}
+        isPostProcessLead={isHauKyRestricted}
         counts={{
           handover: handoverCount,
           slicing: slicingCount,
@@ -899,54 +985,58 @@ export default function HomePage() {
           else if (r === "report_errors") setReportSubTab("errors");
           setActiveRoute(r);
         }}
-        onOpenQr={() => setQrOpen(true)}
+        onOpenQr={isHauKyRestricted ? undefined : () => setQrOpen(true)}
         onLogout={() => void handleLogout()}
       />
 
-      {/* Global Machine Action Drawer (opens over any screen) */}
-      <MachineActionDrawer
-        selectedMachine={selectedMachine}
-        printOptionsByCluster={factory?.printOptionsByCluster}
-        projectNames={factory?.projectNames}
-        projectFiles={factory?.projectFiles}
-        allocations={factory?.allocations}
-        clusterPlasticBalances={factory?.clusterPlasticBalances}
-        aiInsights={factory?.aiAlertsEnabled ? factory?.aiInsights : undefined}
-        teamContext={factory?.teamContext || null}
-        canFix={factory?.permissions.canTech}
-        canManage={factory?.permissions.canManage}
-        currentUserMaNv={user.maNv}
-        onClose={() => setSelectedMachine(null)}
-        onRefresh={() => syncFactory(true)}
-      />
+      {!isHauKyRestricted && (
+        <>
+          {/* Global Machine Action Drawer (opens over any screen) */}
+          <MachineActionDrawer
+            selectedMachine={selectedMachine}
+            printOptionsByCluster={factory?.printOptionsByCluster}
+            projectNames={factory?.projectNames}
+            projectFiles={factory?.projectFiles}
+            allocations={factory?.allocations}
+            clusterPlasticBalances={factory?.clusterPlasticBalances}
+            aiInsights={factory?.aiAlertsEnabled ? factory?.aiInsights : undefined}
+            teamContext={factory?.teamContext || null}
+            canFix={factory?.permissions.canTech}
+            canManage={factory?.permissions.canManage}
+            currentUserMaNv={user.maNv}
+            onClose={() => setSelectedMachine(null)}
+            onRefresh={() => syncFactory(true)}
+          />
 
-      {/* Global Statue 8-Metric Summary Modal */}
-      <StatueSummaryModal
-        target={selectedStatue}
-        stats={factory?.stats || null}
-        projectFiles={factory?.projectFiles || []}
-        clusterPlasticBalances={factory?.clusterPlasticBalances || []}
-        onClose={() => setSelectedStatue(null)}
-        onOpenFiles={(t) => {
-          setProjectFocusTarget({
-            duAn: t.duAn,
-            cumChiTiet: t.cumChiTiet,
-            seq: Date.now(),
-          });
-          setActiveRoute("projects");
-        }}
-      />
+          {/* Global Statue 8-Metric Summary Modal */}
+          <StatueSummaryModal
+            target={selectedStatue}
+            stats={factory?.stats || null}
+            projectFiles={factory?.projectFiles || []}
+            clusterPlasticBalances={factory?.clusterPlasticBalances || []}
+            onClose={() => setSelectedStatue(null)}
+            onOpenFiles={(t) => {
+              setProjectFocusTarget({
+                duAn: t.duAn,
+                cumChiTiet: t.cumChiTiet,
+                seq: Date.now(),
+              });
+              setActiveRoute("projects");
+            }}
+          />
 
-      {/* QR Scanner Modal */}
-      <QrScannerModal
-        open={qrOpen}
-        machines={factory?.machines}
-        onClose={() => setQrOpen(false)}
-        onMachineFound={(machine) => {
-          setQrOpen(false);
-          setSelectedMachine(machine);
-        }}
-      />
+          {/* QR Scanner Modal */}
+          <QrScannerModal
+            open={qrOpen}
+            machines={factory?.machines}
+            onClose={() => setQrOpen(false)}
+            onMachineFound={(machine) => {
+              setQrOpen(false);
+              setSelectedMachine(machine);
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

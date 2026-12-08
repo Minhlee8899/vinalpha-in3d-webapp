@@ -26,6 +26,11 @@ export interface UserTeamContext {
   allowedClusters: ClusterTab[] | null;
 }
 
+export function isPostProcessLeadRole(vaiTro: string): boolean {
+  const r = vaiTro.trim();
+  return r === "Trưởng nhóm Hậu kỳ" || r === "Trưởng ca Hậu kỳ";
+}
+
 export function normalizeClusterList(raw: string | undefined): ClusterTab[] {
   const out: ClusterTab[] = [];
   for (const part of String(raw || "").split(",")) {
@@ -44,7 +49,16 @@ export function canUserAccessCluster(
   if (ctx.isLocked) {
     return { ok: false, error: "Tài khoản của bạn đã bị khóa" };
   }
-  if (ctx.isBoss || !ctx.allowedClusters) {
+  if (ctx.isBoss) {
+    return { ok: true };
+  }
+  if (ctx.isPostProcessLead) {
+    return {
+      ok: false,
+      error: "Tài khoản Trưởng nhóm Hậu kỳ không có quyền thao tác phòng máy",
+    };
+  }
+  if (!ctx.allowedClusters) {
     return { ok: true };
   }
   if (!ctx.allowedClusters.includes(cluster)) {
@@ -63,8 +77,17 @@ export function canUserOperateStatue(
   if (ctx.isLocked) {
     return { ok: false, error: "Tài khoản của bạn đã bị khóa" };
   }
+  if (ctx.isBoss) {
+    return { ok: true };
+  }
+  if (ctx.isPostProcessLead) {
+    return {
+      ok: false,
+      error: "Tài khoản Trưởng nhóm Hậu kỳ không có quyền thao tác in trên máy",
+    };
+  }
   const team = String(alloc?.toDoi || "").trim();
-  if (ctx.isBoss || !team) {
+  if (!team) {
     return { ok: true };
   }
   const matched = ctx.teamNames.some(
@@ -129,4 +152,43 @@ export function canSlicerModifyStatueFiles(
     }
   }
   return { ok: true };
+}
+
+export function canHauKyAccessStatue(
+  ctx: UserTeamContext,
+  alloc:
+    | {
+        cumChiTiet?: string;
+        hauKyMaNv?: string;
+        hauKyTenNv?: string;
+      }
+    | undefined
+): { ok: boolean; error?: string } {
+  if (ctx.isLocked) {
+    return { ok: false, error: "Tài khoản của bạn đã bị khóa" };
+  }
+  if (ctx.isBoss) {
+    return { ok: true };
+  }
+  if (!ctx.isPostProcessLead) {
+    return {
+      ok: false,
+      error: "Chỉ Trưởng nhóm Hậu kỳ hoặc TBP / Quản lý mới được thao tác bước Hậu kỳ",
+    };
+  }
+  const hkMa = String(alloc?.hauKyMaNv || "").trim();
+  const hkTen = String(alloc?.hauKyTenNv || "").trim();
+  if (!hkMa) {
+    return {
+      ok: false,
+      error: `Tượng "${alloc?.cumChiTiet || ""}" chưa được giao cho Đội Hậu kỳ của bạn`,
+    };
+  }
+  if (hkMa === ctx.maNv) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    error: `Tượng "${alloc?.cumChiTiet || ""}" đã giao cho Trưởng nhóm Hậu kỳ ${hkTen || hkMa}`,
+  };
 }

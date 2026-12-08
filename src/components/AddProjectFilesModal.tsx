@@ -20,19 +20,25 @@ import type { MaterialItem } from "./AdminTab";
 export function TeamAndSlicerFieldset({
   teams = [],
   slicerAccounts = [],
+  hauKyAccounts = [],
   toDoi,
   onToDoiChange,
   slicerMaNv,
   onSlicerChange,
+  hauKyMaNv = "",
+  onHauKyChange,
   onAutoFillClusters,
   canEdit = true,
 }: {
   teams?: TeamInfo[];
   slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  hauKyAccounts?: Array<{ maNv: string; tenNv: string }>;
   toDoi: string;
   onToDoiChange: (val: string) => void;
   slicerMaNv: string;
   onSlicerChange: (maNv: string) => void;
+  hauKyMaNv?: string;
+  onHauKyChange?: (maNv: string) => void;
   onAutoFillClusters?: (clusters: ClusterTab[]) => void;
   canEdit?: boolean;
 }) {
@@ -41,7 +47,7 @@ export function TeamAndSlicerFieldset({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
           <Users className="h-3.5 w-3.5 text-indigo-600" />
-          Giao Tổ đội &amp; KS Slicing phụ trách
+          Giao Tổ đội, KS Slicing &amp; Đội Hậu kỳ
         </div>
         <span className="rounded-full border border-indigo-200 bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700">
           {toDoi ? toDoi : "Chung"}
@@ -97,6 +103,26 @@ export function TeamAndSlicerFieldset({
           </select>
         </div>
       </div>
+      {onHauKyChange && (
+        <div>
+          <label className="mb-1 block text-[11px] font-bold text-slate-600">
+            Đội / Trưởng nhóm Hậu kỳ nhận mẫu
+          </label>
+          <select
+            disabled={!canEdit}
+            value={hauKyMaNv}
+            onChange={(e) => onHauKyChange(e.target.value)}
+            className="w-full rounded-xl border border-teal-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900 disabled:opacity-60"
+          >
+            <option value="">-- Chọn Trưởng nhóm Hậu kỳ --</option>
+            {hauKyAccounts.map((hk) => (
+              <option key={hk.maNv} value={hk.maNv}>
+                {hk.tenNv} ({hk.maNv})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </div>
   );
 }
@@ -324,6 +350,7 @@ interface AddProjectFilesModalProps {
   allocations?: AllocationRow[];
   teams?: TeamInfo[];
   slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  hauKyAccounts?: Array<{ maNv: string; tenNv: string }>;
   teamContext?: UserTeamContext | null;
   isBoss?: boolean;
   canManage?: boolean;
@@ -363,6 +390,7 @@ export function AddProjectFilesModal({
   allocations,
   teams = [],
   slicerAccounts = [],
+  hauKyAccounts = [],
   teamContext = null,
   isBoss = false,
   canManage = false,
@@ -387,6 +415,7 @@ export function AddProjectFilesModal({
   const [clustersTouched, setClustersTouched] = useState(false);
   const [selectedToDoi, setSelectedToDoi] = useState("");
   const [selectedSlicerMa, setSelectedSlicerMa] = useState("");
+  const [selectedHauKyMa, setSelectedHauKyMa] = useState("");
   const [teamTouched, setTeamTouched] = useState(false);
   const [ghiChu, setGhiChu] = useState("");
   const [busy, setBusy] = useState(false);
@@ -497,6 +526,7 @@ export function AddProjectFilesModal({
     setClustersTouched(false);
     setSelectedToDoi("");
     setSelectedSlicerMa("");
+    setSelectedHauKyMa("");
     setTeamTouched(false);
     setGhiChu("");
     setErr(null);
@@ -550,6 +580,7 @@ export function AddProjectFilesModal({
     setSelectedClusters(existingAlloc ? [...existingAlloc.allowedClusters] : []);
     setSelectedToDoi(existingAlloc?.toDoi || "");
     setSelectedSlicerMa(existingAlloc?.slicerMaNv || "");
+    setSelectedHauKyMa(existingAlloc?.hauKyMaNv || "");
   }, [open, activeDuAn, activeCum, existingAlloc]);
 
   useEffect(() => {
@@ -641,8 +672,12 @@ export function AddProjectFilesModal({
     const shouldSendTeam =
       bossAllowed &&
       (teamTouched ||
-        (!existingAlloc && (Boolean(selectedToDoi) || Boolean(selectedSlicerMa))));
+        (!existingAlloc &&
+          (Boolean(selectedToDoi) ||
+            Boolean(selectedSlicerMa) ||
+            Boolean(selectedHauKyMa))));
     const slicerObj = slicerAccounts.find((s) => s.maNv === selectedSlicerMa);
+    const hauKyObj = hauKyAccounts.find((h) => h.maNv === selectedHauKyMa);
 
     setBusy(true);
     setErr(null);
@@ -667,6 +702,10 @@ export function AddProjectFilesModal({
                 slicerMaNv: shouldSendTeam ? selectedSlicerMa : undefined,
                 slicerTenNv: shouldSendTeam
                   ? slicerObj?.tenNv || selectedSlicerMa
+                  : undefined,
+                hauKyMaNv: shouldSendTeam ? selectedHauKyMa : undefined,
+                hauKyTenNv: shouldSendTeam
+                  ? hauKyObj?.tenNv || selectedHauKyMa
                   : undefined,
                 ghiChu,
               }
@@ -980,10 +1019,11 @@ export function AddProjectFilesModal({
                 statueCount={Number(copies || 1)}
               />
 
-              {/* Giao Tổ đội & KS Slicing */}
+              {/* Giao Tổ đội, KS Slicing & Đội Hậu kỳ */}
               <TeamAndSlicerFieldset
                 teams={teams}
                 slicerAccounts={slicerAccounts}
+                hauKyAccounts={hauKyAccounts}
                 toDoi={selectedToDoi}
                 onToDoiChange={(val) => {
                   setTeamTouched(true);
@@ -993,6 +1033,11 @@ export function AddProjectFilesModal({
                 onSlicerChange={(ma) => {
                   setTeamTouched(true);
                   setSelectedSlicerMa(ma);
+                }}
+                hauKyMaNv={selectedHauKyMa}
+                onHauKyChange={(ma) => {
+                  setTeamTouched(true);
+                  setSelectedHauKyMa(ma);
                 }}
                 onAutoFillClusters={(cls) => {
                   setClustersTouched(true);

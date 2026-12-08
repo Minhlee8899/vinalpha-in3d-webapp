@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isPostProcessLeadRole, isTopBossRole } from "@/lib/auth";
 import {
   buildPrintOptionsByCluster,
   ClusterTab,
@@ -11,6 +11,12 @@ import { loadLiveUserTeamContext } from "@/lib/teams";
 export async function GET(req: NextRequest) {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+  if (isPostProcessLeadRole(user.vaiTro) && !isTopBossRole(user.vaiTro)) {
+    return NextResponse.json(
+      { error: "Trưởng nhóm Hậu kỳ không có quyền xem lệnh in phòng máy" },
+      { status: 403 }
+    );
+  }
 
   const cumParam = (req.nextUrl.searchParams.get("cum") || "Cụm A").trim() as ClusterTab;
   const clusterTab: ClusterTab = CLUSTER_TABS.includes(cumParam) ? cumParam : "Cụm A";

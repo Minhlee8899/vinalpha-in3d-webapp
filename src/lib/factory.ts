@@ -27,6 +27,7 @@ import { resolveWorkDayAndShift, SHIFT_ORDER } from "./shift";
 import { parseFlexibleWeightNumber } from "./slice-weights";
 import {
   buildUserTeamContext,
+  canHauKyAccessStatue,
   canUserAccessCluster,
   canUserOperateStatue,
   loadTeamsSafe,
@@ -419,6 +420,8 @@ export interface AllocationRow {
   toDoi: string;
   slicerMaNv: string;
   slicerTenNv: string;
+  hauKyMaNv?: string;
+  hauKyTenNv?: string;
 }
 
 export type PrintOptionsTree = Record<
@@ -574,6 +577,8 @@ export function parseAllocationRows(rows: string[][]): AllocationRow[] {
     }
     const rawSlicer = (r[8] || "").trim();
     const slicerParts = rawSlicer.split("|").map((s) => s.trim());
+    const rawHauKy = (r[9] || "").trim();
+    const hauKyParts = rawHauKy.split("|").map((s) => s.trim());
     out.push({
       rowNum: i + 1,
       id: (r[0] || "").trim() || `${duAn} | ${cumChiTiet}`,
@@ -586,6 +591,8 @@ export function parseAllocationRows(rows: string[][]): AllocationRow[] {
       toDoi: (r[7] || "").trim(),
       slicerMaNv: slicerParts[0] || "",
       slicerTenNv: slicerParts[1] || slicerParts[0] || "",
+      hauKyMaNv: hauKyParts[0] || "",
+      hauKyTenNv: hauKyParts[1] || hauKyParts[0] || "",
     });
   }
   return out;
@@ -1735,6 +1742,155 @@ export async function buildFactoryBootstrap(
   ).sort((a, b) => a.localeCompare(b, "vi"));
   const allocations = parseAllocationRows(snapshot.data["Phân bổ Cụm máy"] || []);
   const vnNow = getVnNowParts();
+
+  const receivedSeen = new Set<string>();
+  const completedProjKeys = new Set(
+    snapshot.projectRows
+      .filter((p) => p.trangThai === "Hoàn thành" && p.tenFile)
+      .map(
+        (p) =>
+          `${p.duAn.trim().toLowerCase()}||${p.cumChiTiet
+            .trim()
+            .toLowerCase()}||${p.tenFile.trim().toLowerCase()}`
+      )
+  );
+  const receivedHandoverItems = [];
+  for (let i = snapshot.runs.length - 1; i >= 0; i--) {
+    const r = snapshot.runs[i];
+    if (r.trangThai !== "Hoàn thành" && r.trangThai !== "Đạt") continue;
+    const k = `${r.duAn.trim().toLowerCase()}||${r.cumChiTiet
+      .trim()
+      .toLowerCase()}||${r.tenFile.trim().toLowerCase()}`;
+    if (!completedProjKeys.has(k) || receivedSeen.has(k)) continue;
+    receivedSeen.add(k);
+    receivedHandoverItems.push({
+      tab: r.tab,
+      rowNum: r.rowNum,
+      id: r.id,
+      tenMay: r.tenMay,
+      duAn: r.duAn,
+      cumChiTiet: r.cumChiTiet,
+      tenFile: r.tenFile,
+      klTongGram: r.klTongGram,
+      nvCapNhat: r.nvCapNhat || r.tenNv,
+      capNhatLuc: r.capNhatLuc || `${r.ngay} ${r.gio}`,
+      anhMau: r.anhMau,
+      anhBienBan: r.anhBienBan,
+      trangThai: "Hoàn thành",
+    });
+  }
+
+  const isRestrictedHauKy = Boolean(
+    teamContext.isPostProcessLead && !teamContext.isBoss
+  );
+  if (isRestrictedHauKy) {
+    const assignedAllocations = allocations.filter(
+      (a) => canHauKyAccessStatue(teamContext, a).ok
+    );
+    const assignedKeys = new Set(
+      assignedAllocations.map(
+        (a) =>
+          `${a.duAn.trim().toLowerCase()}||${a.cumChiTiet
+            .trim()
+            .toLowerCase()}`
+      )
+    );
+    const isAssigned = (duAn: string, cumChiTiet: string) =>
+      assignedKeys.has(
+        `${duAn.trim().toLowerCase()}||${cumChiTiet.trim().toLowerCase()}`
+      );
+
+    const scopedProjectFiles = projectFiles
+      .filter((pf) => isAssigned(pf.duAn, pf.cumChiTiet))
+      .map((pf) => ({
+        ...pf,
+        mayIn: "",
+        nvDangIn: "",
+      }));
+    const scopedHandoverItems = handoverItems
+      .filter((h) => isAssigned(h.duAn, h.cumChiTiet))
+      .map((h) => ({ ...h, tenMay: "" }));
+    const scopedReceivedItems = receivedHandoverItems
+      .filter((h) => isAssigned(h.duAn, h.cumChiTiet))
+      .map((h) => ({ ...h, tenMay: "" }));
+    const scopedCompletedFiles = completedFiles.filter((c) =>
+      isAssigned(c.duAn, c.cumChiTiet)
+    );
+    const scopedReprintRequests = reprintRequests.filter((r) =>
+      isAssigned(r.duAn, r.cumChiTiet)
+    );
+    const scopedProjectNames = Array.from(
+      new Set(assignedAllocations.map((a) => a.duAn).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+    const scopedProjectsStats = stats.projects
+      .map((p) => {
+        const clusters = (p.clusters || []).filter((c) =>
+          isAssigned(p.duAn, c.cumChiTiet)
+        );
+        return { ...p, clusters };
+      })
+      .filter((p) => p.clusters.length > 0);
+
+    return {
+      user: {
+        maNv: teamContext.maNv,
+        tenNv: teamContext.tenNv,
+        vaiTro: teamContext.vaiTro,
+      },
+      permissions: {
+        canManage: false,
+        canTech: false,
+        canSlice: false,
+        isBoss: false,
+        canCreateOrEditProject: false,
+        canFillProjectFiles: false,
+        canConfirmHauKy: true,
+      },
+      teams: [],
+      teamContext,
+      stats: {
+        ...stats,
+        machineCounts: { total: 0, printing: 0, maintenance: 0, error: 0, idle: 0 },
+        projects: scopedProjectsStats,
+        clusterOverview: [],
+        errorGroups: [],
+        openErrorsCount: 0,
+        lowStockCount: 0,
+      },
+      machines: [],
+      printOptionsByCluster: {
+        "Cụm A": {},
+        "Cụm B": {},
+        "Cụm C": {},
+        "Cụm D": {},
+        "Cụm E": {},
+        IEMAI: {},
+      },
+      handoverItems: scopedHandoverItems,
+      receivedHandoverItems: scopedReceivedItems,
+      reprintRequests: scopedReprintRequests,
+      completedFiles: scopedCompletedFiles,
+      slicingItems: [],
+      errorItems: [],
+      materials: [],
+      transactions: [],
+      projectNames: scopedProjectNames,
+      machineNames: [],
+      accounts: [],
+      unactivatedStaff: [],
+      roles: ROLE_OPTIONS,
+      allocations: assignedAllocations,
+      projectFiles: scopedProjectFiles,
+      dailyReports: [],
+      dailyPlasticDays: [],
+      clusterPlasticBalances: [],
+      projectPlasticPools: [],
+      aiInsights: undefined,
+      aiAlertsEnabled: false,
+      fetchedAt: vnNow.dateTimeStr,
+    };
+  }
+
   const aiInsights = computeFactoryAiInsights({
     vnTodayDateStr: vnNow.workDateStr,
     machines: snapshot.machines,
@@ -1768,6 +1924,7 @@ export async function buildFactoryBootstrap(
     machines: snapshot.machines,
     printOptionsByCluster,
     handoverItems,
+    receivedHandoverItems,
     reprintRequests,
     completedFiles,
     slicingItems,

@@ -25,6 +25,8 @@ export async function POST(req: NextRequest) {
       toDoi?: string;
       slicerMaNv?: string;
       slicerTenNv?: string;
+      hauKyMaNv?: string;
+      hauKyTenNv?: string;
     };
     const duAn = String(body.duAn || "").trim();
     const cumChiTiet = String(body.cumChiTiet || "").trim();
@@ -34,11 +36,16 @@ export async function POST(req: NextRequest) {
     const ghiChu = String(body.ghiChu || "").trim();
 
     if (
-      (body.toDoi !== undefined || body.slicerMaNv !== undefined) &&
+      (body.toDoi !== undefined ||
+        body.slicerMaNv !== undefined ||
+        body.hauKyMaNv !== undefined) &&
       !ctx.isBoss
     ) {
       return NextResponse.json(
-        { error: "Chỉ TBP / Quản lý mới được giao Tượng cho Tổ đội & KS Slicing" },
+        {
+          error:
+            "Chỉ TBP / Quản lý mới được giao Tượng cho Tổ đội, KS Slicing & Đội Hậu kỳ",
+        },
         { status: 403 }
       );
     }
@@ -52,10 +59,11 @@ export async function POST(req: NextRequest) {
     if (
       clusters.length === 0 &&
       body.toDoi === undefined &&
-      body.slicerMaNv === undefined
+      body.slicerMaNv === undefined &&
+      body.hauKyMaNv === undefined
     ) {
       return NextResponse.json(
-        { error: "Vui lòng chọn ít nhất 1 cụm máy hoặc Tổ đội / KS Slicing" },
+        { error: "Vui lòng chọn ít nhất 1 cụm máy hoặc Tổ đội / Slicing / Hậu kỳ" },
         { status: 400 }
       );
     }
@@ -69,13 +77,15 @@ export async function POST(req: NextRequest) {
       toDoi: body.toDoi,
       slicerMaNv: body.slicerMaNv,
       slicerTenNv: body.slicerTenNv,
+      hauKyMaNv: body.hauKyMaNv,
+      hauKyTenNv: body.hauKyTenNv,
     });
 
     return NextResponse.json({
       ok: true,
       message: `Đã lưu phân bổ ${duAn} | ${cumChiTiet} → ${res.clusterStr}${
         body.toDoi ? ` • Tổ: ${body.toDoi}` : ""
-      }`,
+      }${body.hauKyTenNv ? ` • HK: ${body.hauKyTenNv}` : ""}`,
     });
   } catch (err) {
     return NextResponse.json(

@@ -5,14 +5,14 @@ import {
   isTopBossRole,
 } from "@/lib/auth";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
-import { loadFactorySnapshot } from "@/lib/factory";
+import { loadFactorySnapshot, parseAllocationRows } from "@/lib/factory";
 import {
   appendAuditLog,
   batchUpdateCells,
   type CellValue,
   getVnNowParts,
 } from "@/lib/sheets";
-import { loadLiveUserTeamContext } from "@/lib/teams";
+import { canHauKyAccessStatue, loadLiveUserTeamContext } from "@/lib/teams";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Bước bàn giao sang Hậu kỳ do bộ phận In 3D thao tác; Trưởng ca Hậu kỳ xác nhận ở tab Chờ Hậu kỳ nhận",
+            "Bước bàn giao sang Hậu kỳ do bộ phận In 3D thao tác; Trưởng nhóm Hậu kỳ xác nhận ở tab Chờ Hậu kỳ nhận",
         },
         { status: 403 }
       );
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Chỉ Trưởng ca Hậu kỳ hoặc TBP / Quản lý mới được xác nhận đã nhận bàn giao",
+            "Chỉ Trưởng nhóm Hậu kỳ hoặc TBP / Quản lý mới được xác nhận đã nhận bàn giao",
         },
         { status: 403 }
       );
@@ -71,6 +71,13 @@ export async function POST(req: NextRequest) {
       mode === "hauky_confirm" ? "Chờ Hậu kỳ nhận" : "Chờ bàn giao";
     const targetStatus =
       mode === "hauky_confirm" ? "Hoàn thành" : "Chờ Hậu kỳ nhận";
+
+    const allocRows = parseAllocationRows(
+      snapshot.data["Phân bổ Cụm máy"] || []
+    );
+    const allocMap = new Map(
+      allocRows.map((a) => [`${a.duAn} | ${a.cumChiTiet}`, a])
+    );
 
     const vn = getVnNowParts();
     const updates: Array<{ range: string; values: CellValue[][] }> = [];
@@ -83,6 +90,12 @@ export async function POST(req: NextRequest) {
         (r) => r.tab === reqItem.tab && r.id === reqItem.runId
       );
       if (!run || run.trangThai !== requiredStatus) continue;
+      if (mode === "hauky_confirm" && !ctx.isBoss) {
+        const alloc = allocMap.get(`${run.duAn} | ${run.cumChiTiet}`);
+        if (!canHauKyAccessStatue(ctx, alloc || { cumChiTiet: run.cumChiTiet }).ok) {
+          continue;
+        }
+      }
 
       touchedTabs.add(reqItem.tab);
       acceptedNames.push(run.tenFile || run.id);

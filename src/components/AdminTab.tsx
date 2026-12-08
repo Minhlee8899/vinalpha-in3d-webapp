@@ -212,11 +212,13 @@ export function AdminTab({
   const [allocDrafts, setAllocDrafts] = useState<Record<string, ClusterTab[]>>({});
   const [allocTeamDrafts, setAllocTeamDrafts] = useState<Record<string, string>>({});
   const [allocSlicerDrafts, setAllocSlicerDrafts] = useState<Record<string, string>>({});
+  const [allocHauKyDrafts, setAllocHauKyDrafts] = useState<Record<string, string>>({});
   const [newAllocDuAn, setNewAllocDuAn] = useState(projectNames[0] || "");
   const [newAllocCum, setNewAllocCum] = useState("");
   const [newAllocClusters, setNewAllocClusters] = useState<ClusterTab[]>([...CLUSTER_TABS]);
   const [newAllocToDoi, setNewAllocToDoi] = useState("");
   const [newAllocSlicerMa, setNewAllocSlicerMa] = useState("");
+  const [newAllocHauKyMa, setNewAllocHauKyMa] = useState("");
   const [hideCompletedAlloc, setHideCompletedAlloc] = useState(true);
   const [allocQuery, setAllocQuery] = useState("");
 
@@ -408,7 +410,7 @@ export function AdminTab({
     cumChiTiet: string,
     clusters: ClusterTab[],
     key: string,
-    extra?: { toDoi?: string; slicerMaNv?: string }
+    extra?: { toDoi?: string; slicerMaNv?: string; hauKyMaNv?: string }
   ) {
     if (clusters.length === 0) {
       setBanner({ type: "err", text: "Chọn ít nhất 1 cụm máy được phép in" });
@@ -420,11 +422,18 @@ export function AdminTab({
       const slicerAcc = extra?.slicerMaNv
         ? accounts.find((a) => a.maNv === extra.slicerMaNv)
         : undefined;
+      const hauKyAcc = extra?.hauKyMaNv
+        ? accounts.find((a) => a.maNv === extra.hauKyMaNv)
+        : undefined;
       const payload: Record<string, unknown> = { duAn, cumChiTiet, clusters };
       if (extra?.toDoi !== undefined) payload.toDoi = extra.toDoi;
       if (extra?.slicerMaNv !== undefined) {
         payload.slicerMaNv = extra.slicerMaNv;
         payload.slicerTenNv = slicerAcc?.tenNv || extra.slicerMaNv;
+      }
+      if (extra?.hauKyMaNv !== undefined) {
+        payload.hauKyMaNv = extra.hauKyMaNv;
+        payload.hauKyTenNv = hauKyAcc?.tenNv || extra.hauKyMaNv;
       }
       const res = await fetch("/api/allocations", {
         method: "POST",
@@ -454,10 +463,17 @@ export function AdminTab({
         delete next[draftKey];
         return next;
       });
+      setAllocHauKyDrafts((prev) => {
+        if (!(draftKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[draftKey];
+        return next;
+      });
       if (key === "alloc-new") {
         setNewAllocCum("");
         setNewAllocToDoi("");
         setNewAllocSlicerMa("");
+        setNewAllocHauKyMa("");
       }
     } catch (err) {
       setBanner({
@@ -692,6 +708,10 @@ export function AdminTab({
       a.vaiTro === "Trưởng Bộ phận In 3D" ||
       a.vaiTro === "Quản lý" ||
       a.vaiTro === "Trưởng ca"
+  );
+  const hauKyAccounts = allActiveStaff.filter(
+    (a) =>
+      a.vaiTro === "Trưởng nhóm Hậu kỳ" || a.vaiTro === "Trưởng ca Hậu kỳ"
   );
   const unassignedStaff = allActiveStaff.filter((s) => {
     if (s.toDoi.trim()) return false;
@@ -1681,6 +1701,18 @@ export function AdminTab({
                       </option>
                     ))}
                   </select>
+                  <select
+                    value={newAllocHauKyMa}
+                    onChange={(e) => setNewAllocHauKyMa(e.target.value)}
+                    className="col-span-2 rounded-xl border border-teal-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">-- Đội / Trưởng nhóm Hậu kỳ nhận mẫu --</option>
+                    {hauKyAccounts.map((hk) => (
+                      <option key={hk.maNv} value={hk.maNv}>
+                        {hk.tenNv} ({hk.maNv})
+                      </option>
+                    ))}
+                  </select>
                 </div>
               )}
               <div className="flex flex-wrap gap-1.5">
@@ -1716,7 +1748,11 @@ export function AdminTab({
                     newAllocClusters,
                     "alloc-new",
                     isBoss
-                      ? { toDoi: newAllocToDoi, slicerMaNv: newAllocSlicerMa }
+                      ? {
+                          toDoi: newAllocToDoi,
+                          slicerMaNv: newAllocSlicerMa,
+                          hauKyMaNv: newAllocHauKyMa,
+                        }
                       : undefined
                   )
                 }
@@ -1795,6 +1831,7 @@ export function AdminTab({
                 const currentClusters = allocDrafts[key] || [...CLUSTER_TABS];
                 const currentToDoi = allocTeamDrafts[key] ?? "";
                 const currentSlicer = allocSlicerDrafts[key] ?? "";
+                const currentHauKy = allocHauKyDrafts[key] ?? "";
                 return (
                   <div
                     key={key}
@@ -1872,6 +1909,23 @@ export function AdminTab({
                             </option>
                           ))}
                         </select>
+                        <select
+                          value={currentHauKy}
+                          onChange={(e) =>
+                            setAllocHauKyDrafts((prev) => ({
+                              ...prev,
+                              [key]: e.target.value,
+                            }))
+                          }
+                          className="col-span-2 rounded-xl border border-teal-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-900"
+                        >
+                          <option value="">-- Chọn Đội / Trưởng nhóm Hậu kỳ --</option>
+                          {hauKyAccounts.map((hk) => (
+                            <option key={hk.maNv} value={hk.maNv}>
+                              {hk.tenNv}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     )}
                     <div className="flex flex-wrap gap-1.5">
@@ -1915,6 +1969,7 @@ export function AdminTab({
                               ? {
                                   toDoi: currentToDoi,
                                   slicerMaNv: currentSlicer,
+                                  hauKyMaNv: currentHauKy,
                                 }
                               : undefined
                           )
@@ -1977,11 +2032,14 @@ export function AdminTab({
                 const currentClusters = allocDrafts[key] || a.allowedClusters;
                 const currentToDoi = allocTeamDrafts[key] ?? (a.toDoi || "");
                 const currentSlicer = allocSlicerDrafts[key] ?? (a.slicerMaNv || "");
+                const currentHauKy = allocHauKyDrafts[key] ?? (a.hauKyMaNv || "");
                 const dirty =
                   Boolean(allocDrafts[key]) ||
                   (key in allocTeamDrafts && allocTeamDrafts[key] !== (a.toDoi || "")) ||
                   (key in allocSlicerDrafts &&
-                    allocSlicerDrafts[key] !== (a.slicerMaNv || ""));
+                    allocSlicerDrafts[key] !== (a.slicerMaNv || "")) ||
+                  (key in allocHauKyDrafts &&
+                    allocHauKyDrafts[key] !== (a.hauKyMaNv || ""));
                 return (
                   <div
                     key={`${a.rowNum}-${key}`}
@@ -2017,7 +2075,7 @@ export function AdminTab({
                         <div className="text-[11px] text-slate-500">
                           Cập nhật: {a.capNhatLuc || "—"} • {a.nguoiGan || "—"}
                         </div>
-                        {(a.toDoi || a.slicerTenNv) && (
+                        {(a.toDoi || a.slicerTenNv || a.hauKyTenNv) && (
                           <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-bold">
                             {a.toDoi && (
                               <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-indigo-800">
@@ -2027,6 +2085,11 @@ export function AdminTab({
                             {a.slicerTenNv && (
                               <span className="rounded-full bg-purple-50 border border-purple-200 px-2 py-0.5 text-purple-800">
                                 Slicing: {a.slicerTenNv}
+                              </span>
+                            )}
+                            {a.hauKyTenNv && (
+                              <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-teal-800">
+                                HK: {a.hauKyTenNv}
                               </span>
                             )}
                           </div>
@@ -2097,6 +2160,23 @@ export function AdminTab({
                             </option>
                           ))}
                         </select>
+                        <select
+                          value={currentHauKy}
+                          onChange={(e) =>
+                            setAllocHauKyDrafts((prev) => ({
+                              ...prev,
+                              [key]: e.target.value,
+                            }))
+                          }
+                          className="col-span-2 rounded-xl border border-teal-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-900"
+                        >
+                          <option value="">-- Đội / Trưởng nhóm Hậu kỳ --</option>
+                          {hauKyAccounts.map((hk) => (
+                            <option key={hk.maNv} value={hk.maNv}>
+                              {hk.tenNv}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     )}
                     <div className="flex flex-wrap gap-1.5">
@@ -2140,6 +2220,7 @@ export function AdminTab({
                               ? {
                                   toDoi: currentToDoi,
                                   slicerMaNv: currentSlicer,
+                                  hauKyMaNv: currentHauKy,
                                 }
                               : undefined
                           )
