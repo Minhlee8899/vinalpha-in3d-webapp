@@ -34,6 +34,7 @@ export interface AiConfig {
   enableVision: boolean;
   enableTelegramAi: boolean;
   enableVoiceAi: boolean;
+  enableUiAlerts: boolean;
   source: "sheet" | "env" | "none";
   updatedAt?: string;
   updatedBy?: string;
@@ -67,8 +68,9 @@ function envFallbackAiConfig(): AiConfig {
     apiKey: key,
     model: normalizeModel(process.env.GEMINI_MODEL),
     enableVision: true,
-    enableTelegramAi: true,
+    enableTelegramAi: false,
     enableVoiceAi: true,
+    enableUiAlerts: false,
     source: key ? "env" : "none",
   };
 }
@@ -111,6 +113,10 @@ export async function getAiConfig(bypassCache = false): Promise<AiConfig> {
         base.enableTelegramAi
       ),
       enableVoiceAi: parseBool(kv.get("ENABLE_VOICE_AI"), base.enableVoiceAi),
+      enableUiAlerts: parseBool(
+        kv.get("ENABLE_UI_ALERTS"),
+        base.enableUiAlerts
+      ),
       source,
       updatedAt: updatedAt || undefined,
       updatedBy: updatedBy || undefined,
@@ -131,6 +137,7 @@ export async function saveAiConfig(
     enableVision: boolean;
     enableTelegramAi: boolean;
     enableVoiceAi: boolean;
+    enableUiAlerts: boolean;
   }>,
   updatedBy: string
 ): Promise<AiConfig> {
@@ -162,6 +169,10 @@ export async function saveAiConfig(
     patch.enableVoiceAi !== undefined
       ? Boolean(patch.enableVoiceAi)
       : existing.enableVoiceAi;
+  const nextUiAlerts =
+    patch.enableUiAlerts !== undefined
+      ? Boolean(patch.enableUiAlerts)
+      : existing.enableUiAlerts;
 
   await ensureTabExists(AI_CONFIG_TAB, [
     "Key",
@@ -177,6 +188,7 @@ export async function saveAiConfig(
     ["ENABLE_VISION", String(nextVision), vn.dateTimeStr, updatedBy],
     ["ENABLE_TELEGRAM_AI", String(nextTg), vn.dateTimeStr, updatedBy],
     ["ENABLE_VOICE_AI", String(nextVoice), vn.dateTimeStr, updatedBy],
+    ["ENABLE_UI_ALERTS", String(nextUiAlerts), vn.dateTimeStr, updatedBy],
   ]);
 
   const envKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -187,6 +199,7 @@ export async function saveAiConfig(
     enableVision: nextVision,
     enableTelegramAi: nextTg,
     enableVoiceAi: nextVoice,
+    enableUiAlerts: nextUiAlerts,
     source: sheetOnlyKey ? "sheet" : envKey ? "env" : "none",
     updatedAt: vn.dateTimeStr,
     updatedBy,
@@ -900,6 +913,8 @@ export async function buildTelegramAiSection(
   reportType: "shift" | "daily" | "weekly"
 ): Promise<string> {
   try {
+    const cfg = await getAiConfig();
+    if (!cfg.enableTelegramAi) return "";
     const { buildFactoryBootstrap } = await import("./factory");
     const bootstrap = await buildFactoryBootstrap(
       { maNv: "AI-REPORT", tenNv: "AI Điều hành", vaiTro: "Trưởng Bộ phận" },

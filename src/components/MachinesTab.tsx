@@ -1053,12 +1053,13 @@ export function MachineActionDrawer({
       c.tenMay === selectedMachine.tenMay
   );
   const bestDispatch =
-    selectedMachine.status === "Rảnh" || selectedMachine.status === "Bảo trì"
+    aiInsights &&
+    (selectedMachine.status === "Rảnh" || selectedMachine.status === "Bảo trì")
       ? pickBestDispatchForMachine(
           selectedMachine,
           optionsTree,
           projectFiles,
-          aiInsights?.chronicMachines || []
+          aiInsights.chronicMachines || []
         )
       : null;
 

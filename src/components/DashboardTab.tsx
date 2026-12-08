@@ -84,6 +84,7 @@ export interface DashboardStats {
 export function DashboardTab({
   stats,
   aiInsights,
+  showAiAlerts = false,
   sectionMode = "all",
   onOpenQr,
   onOpenAi,
@@ -92,6 +93,7 @@ export function DashboardTab({
 }: {
   stats: DashboardStats | null;
   aiInsights?: FactoryAiInsights | null;
+  showAiAlerts?: boolean;
   sectionMode?: "all" | "projects" | "errors";
   onOpenQr: () => void;
   onOpenAi?: () => void;
@@ -139,7 +141,7 @@ export function DashboardTab({
         </span>
       </button>
 
-      {onOpenAi && aiInsights && (
+      {showAiAlerts && onOpenAi && aiInsights && (
         <button
           type="button"
           onClick={onOpenAi}

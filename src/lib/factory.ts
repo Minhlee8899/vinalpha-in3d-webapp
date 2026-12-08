@@ -21,6 +21,7 @@ import {
   parseViNumber,
 } from "./sheets";
 import { computeFactoryAiInsights } from "./ai-analytics";
+import { getAiConfig } from "./ai-gemini";
 import { resolveWorkDayAndShift, SHIFT_ORDER } from "./shift";
 import { parseFlexibleWeightNumber } from "./slice-weights";
 import {
@@ -1172,9 +1173,10 @@ export async function buildFactoryBootstrap(
   user: { maNv: string; tenNv: string; vaiTro: string },
   bypassCache = false
 ) {
-  const [snapshot, teams] = await Promise.all([
+  const [snapshot, teams, aiCfg] = await Promise.all([
     loadFactorySnapshot(bypassCache, ["Tài khoản Web", "Nhân viên"]),
     loadTeamsSafe(bypassCache),
+    getAiConfig(bypassCache),
   ]);
   const webRows = snapshot.data["Tài khoản Web"] || [];
   const teamContext = buildUserTeamContext(user, webRows, teams);
@@ -1729,6 +1731,7 @@ export async function buildFactoryBootstrap(
     clusterPlasticBalances,
     projectPlasticPools,
     aiInsights,
+    aiAlertsEnabled: Boolean(aiCfg.enableUiAlerts),
     fetchedAt: vnNow.dateTimeStr,
   };
 }

@@ -20,6 +20,7 @@ export async function GET() {
     enableVision: cfg.enableVision,
     enableTelegramAi: cfg.enableTelegramAi,
     enableVoiceAi: cfg.enableVoiceAi,
+    enableUiAlerts: cfg.enableUiAlerts,
     updatedAt: cfg.updatedAt || "",
     updatedBy: cfg.updatedBy || "",
   });
@@ -44,6 +45,7 @@ export async function POST(req: NextRequest) {
       enableVision?: boolean;
       enableTelegramAi?: boolean;
       enableVoiceAi?: boolean;
+      enableUiAlerts?: boolean;
     };
 
     if (body.action === "test") {
@@ -64,6 +66,7 @@ export async function POST(req: NextRequest) {
         enableVision: body.enableVision,
         enableTelegramAi: body.enableTelegramAi,
         enableVoiceAi: body.enableVoiceAi,
+        enableUiAlerts: body.enableUiAlerts,
       },
       user.tenNv
     );
@@ -77,6 +80,7 @@ export async function POST(req: NextRequest) {
       enableVision: saved.enableVision,
       enableTelegramAi: saved.enableTelegramAi,
       enableVoiceAi: saved.enableVoiceAi,
+      enableUiAlerts: saved.enableUiAlerts,
       updatedAt: saved.updatedAt || "",
       updatedBy: saved.updatedBy || "",
       message: saved.apiKey

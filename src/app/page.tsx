@@ -90,10 +90,11 @@ interface FactoryBootstrap {
   clusterPlasticBalances?: ClusterPlasticBalance[];
   projectPlasticPools?: ProjectPlasticPool[];
   aiInsights?: FactoryAiInsights;
+  aiAlertsEnabled?: boolean;
   fetchedAt: string;
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v9";
+const CACHE_KEY = "vinalpha_factory_cache_v10";
 
 const ROUTE_TITLES: Record<AppViewRoute, string> = {
   dashboard: "Dashboard",
@@ -596,7 +597,8 @@ export default function HomePage() {
         {activeRoute === "dashboard" && (
           <DashboardTab
             stats={factory?.stats || null}
-            aiInsights={factory?.aiInsights}
+            aiInsights={factory?.aiAlertsEnabled ? factory?.aiInsights : undefined}
+            showAiAlerts={Boolean(factory?.aiAlertsEnabled)}
             sectionMode="all"
             onOpenQr={() => setQrOpen(true)}
             onOpenAi={() => setActiveRoute("ai")}
@@ -874,9 +876,10 @@ export default function HomePage() {
           pendingAccounts: pendingAccountsCount,
           unallocated: unallocatedCount,
           printing: factory?.stats.machineCounts.printing || 0,
-          aiAlerts:
-            (factory?.aiInsights?.summaryStats.criticalMachineCount || 0) +
-            (factory?.aiInsights?.summaryStats.plasticAlertCount || 0),
+          aiAlerts: factory?.aiAlertsEnabled
+            ? (factory?.aiInsights?.summaryStats.criticalMachineCount || 0) +
+              (factory?.aiInsights?.summaryStats.plasticAlertCount || 0)
+            : 0,
         }}
         onClose={() => setDrawerOpen(false)}
         onSelectRoute={(r) => {
@@ -898,7 +901,7 @@ export default function HomePage() {
         projectFiles={factory?.projectFiles}
         allocations={factory?.allocations}
         clusterPlasticBalances={factory?.clusterPlasticBalances}
-        aiInsights={factory?.aiInsights}
+        aiInsights={factory?.aiAlertsEnabled ? factory?.aiInsights : undefined}
         teamContext={factory?.teamContext || null}
         canFix={factory?.permissions.canTech}
         canManage={factory?.permissions.canManage}

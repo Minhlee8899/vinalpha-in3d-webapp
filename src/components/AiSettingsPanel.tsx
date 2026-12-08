@@ -21,8 +21,9 @@ export function AiSettingsPanel() {
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [model, setModel] = useState("gemini-3.5-flash-lite");
   const [enableVision, setEnableVision] = useState(true);
-  const [enableTelegramAi, setEnableTelegramAi] = useState(true);
+  const [enableTelegramAi, setEnableTelegramAi] = useState(false);
   const [enableVoiceAi, setEnableVoiceAi] = useState(true);
+  const [enableUiAlerts, setEnableUiAlerts] = useState(false);
   const [updatedInfo, setUpdatedInfo] = useState("");
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
@@ -41,6 +42,7 @@ export function AiSettingsPanel() {
         setEnableVision(Boolean(json.enableVision));
         setEnableTelegramAi(Boolean(json.enableTelegramAi));
         setEnableVoiceAi(Boolean(json.enableVoiceAi));
+        setEnableUiAlerts(Boolean(json.enableUiAlerts));
         if (json.updatedAt) {
           setUpdatedInfo(
             `${json.updatedAt}${json.updatedBy ? ` • ${json.updatedBy}` : ""}`
@@ -73,6 +75,7 @@ export function AiSettingsPanel() {
           enableVision,
           enableTelegramAi,
           enableVoiceAi,
+          enableUiAlerts,
         }),
       });
       const json = await res.json();
@@ -227,6 +230,14 @@ export function AiSettingsPanel() {
                 type="checkbox"
                 checked={enableVision}
                 onChange={(e) => setEnableVision(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 font-semibold text-slate-800">
+              <span>Hiện thông báo &amp; cảnh báo tự động của Trợ lý AI trên màn hình</span>
+              <input
+                type="checkbox"
+                checked={enableUiAlerts}
+                onChange={(e) => setEnableUiAlerts(e.target.checked)}
               />
             </label>
             <label className="flex items-center justify-between gap-2 font-semibold text-slate-800">
