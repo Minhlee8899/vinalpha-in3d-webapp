@@ -1542,20 +1542,28 @@ export async function buildFactoryBootstrap(
 
   // Accounts
   const nvRows = snapshot.data["Nhân viên"] || [];
+  const teamNamesForMa = (ma: string, fallbackCol: string) => {
+    const fromTeams = teams
+      .filter((t) => t.memberMaNvs.includes(ma) || t.slicerMaNv === ma)
+      .map((t) => t.tenTo);
+    if (fromTeams.length > 0) return fromTeams.join(", ");
+    return fallbackCol;
+  };
   const accounts = [];
   for (let i = 1; i < webRows.length; i++) {
     const r = webRows[i];
     if (!r || !r[0]) continue;
+    const ma = (r[0] || "").trim();
     accounts.push({
       rowNum: i + 1,
-      maNv: (r[0] || "").trim(),
+      maNv: ma,
       tenNv: (r[1] || "").trim(),
       vaiTro: (r[2] || "").trim(),
       trangThai: (r[4] || "").trim(),
       ngayTao: (r[5] || "").trim(),
       nguoiDuyet: (r[6] || "").trim(),
       ghiChu: (r[7] || "").trim(),
-      toDoi: (r[8] || "").trim(),
+      toDoi: teamNamesForMa(ma, (r[8] || "").trim()),
     });
   }
   const webIdSet = new Set(accounts.map((a) => a.maNv));
@@ -1568,6 +1576,7 @@ export async function buildFactoryBootstrap(
       maNv: ma,
       tenNv: (r[1] || "").trim(),
       vaiTro: (r[3] || "").trim(),
+      toDoi: teamNamesForMa(ma, (r[5] || "").trim()),
     });
   }
 

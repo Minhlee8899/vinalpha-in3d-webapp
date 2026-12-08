@@ -7,32 +7,55 @@ import {
   ensureTabMinColumns,
   getVnNowParts,
 } from "@/lib/sheets";
-import { getCurrentUser, hashPin, isManagerRole, isTopBossRole, ROLE_OPTIONS } from "@/lib/auth";
-import { loadTeamsSafe, saveTeamsList } from "@/lib/teams";
+import {
+  getCurrentUser,
+  hashPin,
+  isManagerRole,
+  isTopBossRole,
+  ROLE_OPTIONS,
+} from "@/lib/auth";
+import {
+  loadLiveUserTeamContext,
+  loadTeamsSafe,
+  saveTeamsList,
+  syncStaffTeamColumns,
+} from "@/lib/teams";
 
 export async function GET() {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
 
   try {
-    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true);
+    const [data, teams] = await Promise.all([
+      batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true),
+      loadTeamsSafe(true),
+    ]);
     const webRows = data["Tài khoản Web"] || [];
     const nvRows = data["Nhân viên"] || [];
+
+    const teamNamesForMa = (ma: string, fallbackCol: string) => {
+      const fromTeams = teams
+        .filter((t) => t.memberMaNvs.includes(ma) || t.slicerMaNv === ma)
+        .map((t) => t.tenTo);
+      if (fromTeams.length > 0) return fromTeams.join(", ");
+      return fallbackCol;
+    };
 
     const accounts = [];
     for (let i = 1; i < webRows.length; i++) {
       const r = webRows[i];
       if (!r || !r[0]) continue;
+      const maNv = (r[0] || "").trim();
       accounts.push({
         rowNum: i + 1,
-        maNv: (r[0] || "").trim(),
+        maNv,
         tenNv: (r[1] || "").trim(),
         vaiTro: (r[2] || "").trim(),
         trangThai: (r[4] || "").trim(),
         ngayTao: (r[5] || "").trim(),
         nguoiDuyet: (r[6] || "").trim(),
         ghiChu: (r[7] || "").trim(),
-        toDoi: (r[8] || "").trim(),
+        toDoi: teamNamesForMa(maNv, (r[8] || "").trim()),
       });
     }
 
@@ -46,6 +69,7 @@ export async function GET() {
         maNv: ma,
         tenNv: (r[1] || "").trim(),
         vaiTro: (r[3] || "").trim(),
+        toDoi: teamNamesForMa(ma, (r[5] || "").trim()),
       });
     }
 
@@ -58,6 +82,151 @@ export async function GET() {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Lỗi tải tài khoản" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const user = getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+
+  try {
+    const { ctx, teams } = await loadLiveUserTeamContext(user, true);
+    if (!ctx.isBoss) {
+      return NextResponse.json(
+        { error: "Chỉ TBP / Quản lý mới được thêm nhân viên mới" },
+        { status: 403 }
+      );
+    }
+
+    const body = (await req.json()) as {
+      maNv?: string;
+      tenNv?: string;
+      vaiTro?: string;
+      toDoi?: string;
+      pin?: string;
+      ghiChu?: string;
+    };
+
+    const maNv = String(body.maNv || "").trim();
+    const tenNv = String(body.tenNv || "").trim();
+    const vaiTro = String(body.vaiTro || "Nhân viên vận hành").trim();
+    const toDoi = String(body.toDoi || "").trim();
+    const pin = String(body.pin || "").trim();
+    const ghiChu = String(body.ghiChu || "").trim();
+
+    if (!maNv || !tenNv) {
+      return NextResponse.json(
+        { error: "Vui lòng nhập đầy đủ Mã nhân viên và Họ tên" },
+        { status: 400 }
+      );
+    }
+    if (!ROLE_OPTIONS.includes(vaiTro)) {
+      return NextResponse.json({ error: "Vai trò không hợp lệ" }, { status: 400 });
+    }
+    if (pin !== "" && !/^\d{4,8}$/.test(pin)) {
+      return NextResponse.json(
+        { error: "PIN ban đầu phải từ 4-8 chữ số (hoặc để trống để NV tự đặt khi đăng nhập)" },
+        { status: 400 }
+      );
+    }
+
+    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true);
+    const webRows = data["Tài khoản Web"] || [];
+    const nvRows = data["Nhân viên"] || [];
+
+    const existsInWeb = webRows.some(
+      (r, idx) => idx > 0 && (r?.[0] || "").trim().toLowerCase() === maNv.toLowerCase()
+    );
+    if (existsInWeb) {
+      return NextResponse.json(
+        { error: `Mã nhân viên "${maNv}" đã tồn tại trên hệ thống` },
+        { status: 409 }
+      );
+    }
+
+    await ensureTabMinColumns("Tài khoản Web", 9, [
+      { colLetter: "I", colIndex0: 8, title: "Tổ đội" },
+    ]);
+    await ensureTabMinColumns("Nhân viên", 6, [
+      { colLetter: "F", colIndex0: 5, title: "Tổ đội" },
+    ]);
+
+    const vn = getVnNowParts();
+    await appendRow("Tài khoản Web", [
+      maNv,
+      tenNv,
+      vaiTro,
+      pin ? hashPin(pin) : "",
+      "Hoạt động",
+      vn.dateTimeStr,
+      ctx.tenNv,
+      ghiChu || "TBP thêm trực tiếp trên Web",
+      toDoi,
+    ]);
+
+    const nvIdx = nvRows.findIndex(
+      (r, idx) => idx > 0 && (r?.[0] || "").trim().toLowerCase() === maNv.toLowerCase()
+    );
+    if (nvIdx > 0) {
+      await batchUpdateCells(
+        [
+          {
+            range: `'Nhân viên'!B${nvIdx + 1}:F${nvIdx + 1}`,
+            values: [[tenNv, nvRows[nvIdx][2] || "", vaiTro, nvRows[nvIdx][4] || "", toDoi]],
+          },
+        ],
+        ["Nhân viên"]
+      );
+    } else {
+      await appendRow("Nhân viên", [
+        maNv,
+        tenNv,
+        ghiChu || "Thêm từ Web",
+        vaiTro,
+        "",
+        toDoi,
+      ]);
+    }
+
+    if (toDoi) {
+      const targetTeam = teams.find(
+        (t) => t.tenTo.trim().toLowerCase() === toDoi.toLowerCase()
+      );
+      if (targetTeam) {
+        const nextTeams = teams.map((t) =>
+          t.id === targetTeam.id
+            ? {
+                ...t,
+                memberMaNvs: Array.from(new Set([...t.memberMaNvs, maNv])),
+                updatedAt: vn.dateTimeStr,
+              }
+            : t
+        );
+        await saveTeamsList(nextTeams);
+        await syncStaffTeamColumns(nextTeams);
+      }
+    }
+
+    await appendAuditLog({
+      nghiepVu: "Thêm Nhân viên mới",
+      khuVuc: "Nhân sự",
+      doiTuong: `${tenNv} (${maNv})`,
+      trangThaiMoi: toDoi ? `${vaiTro} • ${toDoi}` : vaiTro,
+      nguoiThucHien: ctx.tenNv,
+      ghiChu: pin ? "Đã cấp PIN sẵn" : "Chưa đặt PIN (NV tự đặt lần đầu)",
+    });
+
+    return NextResponse.json({
+      ok: true,
+      message: `Đã thêm nhân viên "${tenNv}" (${maNv})${
+        toDoi ? ` vào ${toDoi}` : ""
+      }`,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Lỗi thêm nhân viên" },
       { status: 500 }
     );
   }
@@ -103,11 +272,50 @@ export async function PATCH(req: NextRequest) {
         break;
       }
     }
+    const vn = getVnNowParts();
+
+    if (action === "set_team") {
+      const targetTeamName = String(body.toDoi || "").trim();
+      const nvIdx = nvRows.findIndex((r, idx) => idx > 0 && (r[0] || "").trim() === maNv);
+      if (rowIdx < 0 && nvIdx < 0) {
+        return NextResponse.json({ error: "Không tìm thấy nhân viên" }, { status: 404 });
+      }
+      const staffName =
+        (curRow[1] || (nvIdx >= 0 ? nvRows[nvIdx][1] : "") || maNv).trim();
+      const teams = await loadTeamsSafe(true);
+      const selectedTeamNames = new Set(
+        targetTeamName
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const updatedTeams = teams.map((t) => {
+        const shouldContain = selectedTeamNames.has(t.tenTo.trim().toLowerCase());
+        const nextMembers = shouldContain
+          ? Array.from(new Set([...t.memberMaNvs, maNv]))
+          : t.memberMaNvs.filter((m) => m !== maNv);
+        return {
+          ...t,
+          memberMaNvs: nextMembers,
+          updatedAt: vn.dateTimeStr,
+        };
+      });
+      await saveTeamsList(updatedTeams);
+      await syncStaffTeamColumns(updatedTeams);
+      await appendAuditLog({
+        nghiepVu: "Xếp Tổ đội nhân sự",
+        khuVuc: "Nhân sự",
+        doiTuong: `${staffName} (${maNv})`,
+        trangThaiMoi: targetTeamName || "Chưa xếp tổ",
+        nguoiThucHien: user.tenNv,
+      });
+      return NextResponse.json({ ok: true });
+    }
+
     if (rowIdx < 0) {
       return NextResponse.json({ error: "Không tìm thấy tài khoản" }, { status: 404 });
     }
 
-    const vn = getVnNowParts();
     const updates: Array<{ range: string; values: (string | number | boolean)[][] }> = [];
     const tenNv = (curRow[1] || "").trim();
     const currentRole = (curRow[2] || "").trim();
@@ -177,41 +385,6 @@ export async function PATCH(req: NextRequest) {
           values: [[vaiTro]],
         });
       }
-    } else if (action === "set_team") {
-      await ensureTabMinColumns("Tài khoản Web", 9, [
-        { colLetter: "I", colIndex0: 8, title: "Tổ đội" },
-      ]);
-      const targetTeamName = String(body.toDoi || "").trim();
-      updates.push({
-        range: `'Tài khoản Web'!I${rowIdx}`,
-        values: [[targetTeamName]],
-      });
-      const teams = await loadTeamsSafe(true);
-      const selectedTeamNames = new Set(
-        targetTeamName
-          .split(",")
-          .map((s) => s.trim().toLowerCase())
-          .filter(Boolean)
-      );
-      const updatedTeams = teams.map((t) => {
-        const shouldContain = selectedTeamNames.has(t.tenTo.trim().toLowerCase());
-        const nextMembers = shouldContain
-          ? Array.from(new Set([...t.memberMaNvs, maNv]))
-          : t.memberMaNvs.filter((m) => m !== maNv);
-        return {
-          ...t,
-          memberMaNvs: nextMembers,
-          updatedAt: vn.dateTimeStr,
-        };
-      });
-      await saveTeamsList(updatedTeams);
-      await appendAuditLog({
-        nghiepVu: "Xếp Tổ đội nhân sự",
-        khuVuc: "Nhân sự",
-        doiTuong: `${tenNv} (${maNv})`,
-        trangThaiMoi: targetTeamName || "Chưa xếp tổ",
-        nguoiThucHien: user.tenNv,
-      });
     }
 
     if (updates.length > 0) {

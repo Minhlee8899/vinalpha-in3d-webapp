@@ -44,6 +44,7 @@ export type AdminSubTab =
   | "inventory_tx"
   | "allocations"
   | "unallocated"
+  | "teams"
   | "accounts"
   | "audit"
   | "settings";
@@ -87,6 +88,7 @@ export interface UnactivatedStaffItem {
   maNv: string;
   tenNv: string;
   vaiTro: string;
+  toDoi?: string;
 }
 
 interface AuditLogItem {
@@ -226,6 +228,20 @@ export function AdminTab({
   const [teamSlicerInput, setTeamSlicerInput] = useState("");
   const [teamMembersInput, setTeamMembersInput] = useState<string[]>([]);
   const [teamNoteInput, setTeamNoteInput] = useState("");
+  const [teamMemberQuery, setTeamMemberQuery] = useState("");
+  const [teamMemberOnlyUnassigned, setTeamMemberOnlyUnassigned] = useState(false);
+  const [quickAddMemberByTeam, setQuickAddMemberByTeam] = useState<Record<string, string>>({});
+  const [unassignedDraftByMa, setUnassignedDraftByMa] = useState<Record<string, string>>({});
+
+  // Staff list filter + Add new employee modal/form state
+  const [staffTeamFilter, setStaffTeamFilter] = useState("ALL");
+  const [staffQuery, setStaffQuery] = useState("");
+  const [showAddStaffForm, setShowAddStaffForm] = useState(false);
+  const [newStaffMaNv, setNewStaffMaNv] = useState("");
+  const [newStaffTenNv, setNewStaffTenNv] = useState("");
+  const [newStaffVaiTro, setNewStaffVaiTro] = useState("Nhân viên vận hành");
+  const [newStaffToDoi, setNewStaffToDoi] = useState("");
+  const [newStaffPin, setNewStaffPin] = useState("");
 
   // Audit log (fetched on demand)
   const [auditItems, setAuditItems] = useState<AuditLogItem[]>([]);
@@ -552,13 +568,118 @@ export function AdminTab({
     }
   }
 
+  async function handleQuickTeamMember(
+    team: TeamInfo,
+    targetMaNv: string,
+    action: "add_member" | "remove_member"
+  ) {
+    if (!targetMaNv) return;
+    setBusyKey(`team-${action}-${team.id}-${targetMaNv}`);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/teams", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          id: team.id,
+          tenTo: team.tenTo,
+          maNv: targetMaNv,
+          exclusive: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không cập nhật được thành viên tổ");
+      setBanner({ type: "ok", text: data.message || "Đã cập nhật thành viên tổ" });
+      if (action === "add_member") {
+        setQuickAddMemberByTeam((prev) => ({ ...prev, [team.id]: "" }));
+        setUnassignedDraftByMa((prev) => {
+          const next = { ...prev };
+          delete next[targetMaNv];
+          return next;
+        });
+      }
+      await onAfterMutate();
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi cập nhật thành viên tổ",
+      });
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleCreateStaff(e: React.FormEvent) {
+    e.preventDefault();
+    setBusyKey("staff-create");
+    setBanner(null);
+    try {
+      const res = await fetch("/api/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          maNv: newStaffMaNv.trim(),
+          tenNv: newStaffTenNv.trim(),
+          vaiTro: newStaffVaiTro,
+          toDoi: newStaffToDoi,
+          pin: newStaffPin.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không thêm được nhân viên mới");
+      setBanner({ type: "ok", text: data.message || "Đã thêm nhân viên mới" });
+      setNewStaffMaNv("");
+      setNewStaffTenNv("");
+      setNewStaffVaiTro("Nhân viên vận hành");
+      setNewStaffToDoi("");
+      setNewStaffPin("");
+      setShowAddStaffForm(false);
+      await onAfterMutate();
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi thêm nhân viên",
+      });
+    } finally {
+      setBusyKey("");
+    }
+  }
+
   const openErrors = errorItems.filter((e) => !RESOLVED_STATES.has(e.trangThaiXuLy));
   const displayedErrors = showAllErrors ? errorItems : openErrors;
   const pendingAccountsCount = accounts.filter((a) => a.trangThai === "Chờ duyệt").length;
-  const slicerAccounts = accounts.filter(
-    (a) => a.vaiTro === "Kỹ sư slicing" && a.trangThai !== "Đã khóa"
-  );
   const activeAccounts = accounts.filter((a) => a.trangThai !== "Đã khóa");
+  const allActiveStaff = [
+    ...activeAccounts.map((a) => ({
+      maNv: a.maNv,
+      tenNv: a.tenNv,
+      vaiTro: a.vaiTro,
+      toDoi: a.toDoi || "",
+      activated: true,
+    })),
+    ...unactivatedStaff.map((s) => ({
+      maNv: s.maNv,
+      tenNv: s.tenNv,
+      vaiTro: s.vaiTro,
+      toDoi: s.toDoi || "",
+      activated: false,
+    })),
+  ].sort((a, b) => a.tenNv.localeCompare(b.tenNv, "vi"));
+  const slicerAccounts = allActiveStaff.filter(
+    (a) =>
+      a.vaiTro === "Kỹ sư slicing" ||
+      a.vaiTro === "Trưởng Bộ phận In 3D" ||
+      a.vaiTro === "Quản lý" ||
+      a.vaiTro === "Trưởng ca"
+  );
+  const unassignedStaff = allActiveStaff.filter((s) => {
+    if (s.toDoi.trim()) return false;
+    return !teams.some(
+      (t) => t.memberMaNvs.includes(s.maNv) || t.slicerMaNv === s.maNv
+    );
+  });
+  const staffByMa = new Map(allActiveStaff.map((s) => [s.maNv, s]));
 
   const clusterProgressMap = new Map<
     string,
@@ -2169,216 +2290,675 @@ export function AdminTab({
         </div>
       )}
 
-      {/* SUBTAB 4: ACCOUNTS */}
-      {subTab === "accounts" && (
+      {/* SUBTAB 4 & 4B: CHIA TỔ ĐỘI & NHÂN VIÊN */}
+      {(subTab === "accounts" || subTab === "teams") && (
         <div className="space-y-4">
           {!canManage && (
             <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
               <ShieldAlert className="h-4 w-4 shrink-0" />
-              Chỉ Trưởng bộ phận / Trưởng ca mới có quyền duyệt, khóa hoặc reset PIN tài khoản khác.
+              Chỉ TBP / Quản lý mới được tạo, chia Tổ đội hoặc thêm nhân viên; Trưởng ca được duyệt/khóa/reset PIN.
             </div>
           )}
 
-          {/* MÔ HÌNH TỔ ĐỘI (Cụm máy + KS Slicing + Thành viên) */}
-          <div className="space-y-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 shadow-sm">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-indigo-950">
-                <Users className="h-4 w-4 text-indigo-700" />
-                Mô hình Tổ đội ({teams.length} tổ)
-              </div>
-              {editTeamId && isBoss && (
-                <button
-                  type="button"
-                  onClick={resetTeamForm}
-                  className="text-[11px] font-bold text-slate-600 underline"
-                >
-                  Hủy sửa
-                </button>
+          {/* Thanh chuyển nhanh giữa Chia Tổ đội & Danh sách Nhân viên */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-200 p-1">
+            <button
+              type="button"
+              onClick={() => onChangeSubTab("teams")}
+              className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold transition ${
+                subTab === "teams"
+                  ? "bg-white text-indigo-700 shadow-sm"
+                  : "text-slate-600"
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              Chia Tổ đội ({teams.length} tổ)
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeSubTab("accounts")}
+              className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold transition ${
+                subTab === "accounts"
+                  ? "bg-white text-blue-700 shadow-sm"
+                  : "text-slate-600"
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              Nhân viên ({accounts.length + unactivatedStaff.length})
+              {pendingAccountsCount > 0 && (
+                <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                  {pendingAccountsCount}
+                </span>
               )}
-            </div>
+            </button>
+          </div>
 
-            {teams.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-indigo-200 bg-white px-3 py-3 text-center text-xs text-slate-500">
-                Chưa tạo Tổ đội nào. TBP / Quản lý có thể lập Tổ đội bên dưới để giao Cụm máy và gắn KS Slicing.
+          {subTab === "teams" && (
+            <div className="space-y-4">
+              {/* TÓM TẮT NHANH */}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-2xl border border-indigo-200 bg-white p-2.5 shadow-sm">
+                  <div className="text-lg font-extrabold text-indigo-700">
+                    {teams.length}
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-600">Tổ đội</div>
+                </div>
+                <div className="rounded-2xl border border-emerald-200 bg-white p-2.5 shadow-sm">
+                  <div className="text-lg font-extrabold text-emerald-700">
+                    {allActiveStaff.length - unassignedStaff.length}
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-600">Đã xếp tổ</div>
+                </div>
+                <div className="rounded-2xl border border-amber-200 bg-white p-2.5 shadow-sm">
+                  <div className="text-lg font-extrabold text-amber-700">
+                    {unassignedStaff.length}
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-600">Chưa có tổ</div>
+                </div>
               </div>
-            ) : (
-              <div className="space-y-2">
-                {teams.map((t) => (
-                  <div
-                    key={t.id}
-                    className="rounded-xl border border-indigo-200 bg-white p-3 space-y-1.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-extrabold text-slate-900">
-                          {t.tenTo}{" "}
-                          <span className="text-[11px] font-bold text-indigo-600">
-                            ({t.id})
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-600">
-                          Cụm máy:{" "}
-                          <b className="text-blue-700">
-                            {t.allowedClusters.join(", ") || "—"}
-                          </b>{" "}
-                          • KS Slicing:{" "}
-                          <b className="text-purple-700">
-                            {t.slicerTenNv || t.slicerMaNv || "Chưa gắn"}
-                          </b>
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          Thành viên ({t.memberMaNvs.length}):{" "}
-                          {t.memberMaNvs.length > 0
-                            ? t.memberMaNvs
-                                .map((ma) => {
-                                  const a = accounts.find((x) => x.maNv === ma);
-                                  return a ? a.tenNv : ma;
-                                })
-                                .join(", ")
-                            : "Chưa có thành viên"}
-                        </div>
-                      </div>
-                      {isBoss && (
-                        <div className="flex shrink-0 gap-1.5">
+
+              {/* FORM TẠO / SỬA TỔ ĐỘI */}
+              {isBoss && (
+                <form
+                  onSubmit={handleSaveTeam}
+                  className="space-y-3 rounded-2xl border border-indigo-200 bg-white p-3.5 shadow-sm"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold uppercase tracking-wide text-indigo-900">
+                      {editTeamId ? `Sửa Tổ đội (${editTeamId})` : "+ Tạo & Chia Tổ đội mới"}
+                    </div>
+                    {editTeamId && (
+                      <button
+                        type="button"
+                        onClick={resetTeamForm}
+                        className="text-[11px] font-bold text-slate-600 underline"
+                      >
+                        Hủy sửa
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Gợi ý nhanh tên tổ */}
+                  {!editTeamId && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-slate-500">
+                        Gợi ý nhanh:
+                      </span>
+                      {[
+                        { label: "Tổ 1", cluster: "Cụm A" as ClusterTab },
+                        { label: "Tổ 2", cluster: "Cụm B" as ClusterTab },
+                        { label: "Tổ 3", cluster: "Cụm C" as ClusterTab },
+                        { label: "Tổ 4", cluster: "Cụm D" as ClusterTab },
+                        { label: "Tổ IEMAI", cluster: "IEMAI" as ClusterTab },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setTeamNameInput(`${preset.label} - ${preset.cluster}`);
+                            setTeamClustersInput([preset.cluster]);
+                          }}
+                          className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800 active:bg-indigo-100"
+                        >
+                          + {preset.label} ({preset.cluster})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      required
+                      value={teamNameInput}
+                      onChange={(e) => setTeamNameInput(e.target.value)}
+                      placeholder="Tên tổ đội (VD: Tổ 1 - Cụm A)"
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-900"
+                    />
+                    <select
+                      value={teamSlicerInput}
+                      onChange={(e) => setTeamSlicerInput(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                    >
+                      <option value="">-- Gắn KS Slicing phụ trách --</option>
+                      {slicerAccounts.map((s) => (
+                        <option key={s.maNv} value={s.maNv}>
+                          {s.tenNv} ({s.maNv}) — {s.vaiTro}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-[11px] font-bold text-slate-600">
+                      Cụm máy phụ trách *
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CLUSTER_TABS.map((c) => {
+                        const on = teamClustersInput.includes(c);
+                        return (
                           <button
+                            key={c}
                             type="button"
-                            onClick={() => startEditTeam(t)}
-                            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700"
+                            onClick={() =>
+                              setTeamClustersInput((prev) =>
+                                on ? prev.filter((x) => x !== c) : [...prev, c]
+                              )
+                            }
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                              on
+                                ? "border-indigo-600 bg-indigo-600 text-white"
+                                : "border-slate-200 bg-slate-50 text-slate-600"
+                            }`}
                           >
-                            Sửa
+                            {c}
                           </button>
-                          <button
-                            type="button"
-                            disabled={busyKey === `team-del-${t.id}`}
-                            onClick={() => void handleDeleteTeam(t)}
-                            className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700"
-                          >
-                            Xóa
-                          </button>
-                        </div>
-                      )}
+                        );
+                      })}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
 
-            {isBoss && (
-              <form
-                onSubmit={handleSaveTeam}
-                className="space-y-2.5 rounded-xl border border-indigo-200 bg-white p-3"
-              >
-                <div className="text-xs font-extrabold text-indigo-900">
-                  {editTeamId ? `Sửa Tổ đội (${editTeamId})` : "+ Tạo Tổ đội mới"}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-600">
+                        Chọn thành viên vào tổ ({teamMembersInput.length} đã chọn)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTeamMemberOnlyUnassigned((v) => !v)}
+                        className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
+                          teamMemberOnlyUnassigned
+                            ? "border-amber-500 bg-amber-50 text-amber-800"
+                            : "border-slate-200 bg-slate-50 text-slate-600"
+                        }`}
+                      >
+                        {teamMemberOnlyUnassigned ? "Đang lọc: Chưa có tổ" : "Chỉ hiện người chưa có tổ"}
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={teamMemberQuery}
+                        onChange={(e) => setTeamMemberQuery(e.target.value)}
+                        placeholder="Tìm tên, mã NV hoặc vai trò..."
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
+                      {allActiveStaff
+                        .filter((a) => {
+                          if (
+                            teamMemberOnlyUnassigned &&
+                            a.toDoi &&
+                            !teamMembersInput.includes(a.maNv)
+                          ) {
+                            return false;
+                          }
+                          const q = teamMemberQuery.trim().toLowerCase();
+                          if (!q) return true;
+                          return `${a.tenNv} ${a.maNv} ${a.vaiTro} ${a.toDoi}`
+                            .toLowerCase()
+                            .includes(q);
+                        })
+                        .map((a) => {
+                          const picked = teamMembersInput.includes(a.maNv);
+                          return (
+                            <button
+                              key={a.maNv}
+                              type="button"
+                              onClick={() =>
+                                setTeamMembersInput((prev) =>
+                                  picked
+                                    ? prev.filter((x) => x !== a.maNv)
+                                    : [...prev, a.maNv]
+                                )
+                              }
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-bold ${
+                                picked
+                                  ? "border-emerald-600 bg-emerald-50 text-emerald-900"
+                                  : "border-slate-200 bg-white text-slate-700"
+                              }`}
+                            >
+                              <div className="min-w-0 truncate">
+                                <span>{picked ? "✓ " : "+ "}</span>
+                                <span>{a.tenNv}</span>{" "}
+                                <span className="text-slate-500">({a.maNv})</span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1 text-[10px]">
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
+                                  {a.vaiTro}
+                                </span>
+                                {a.toDoi && (
+                                  <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-800">
+                                    {a.toDoi}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+
                   <input
                     type="text"
-                    required
-                    value={teamNameInput}
-                    onChange={(e) => setTeamNameInput(e.target.value)}
-                    placeholder="Tên tổ đội (VD: Tổ 1 - Cụm A)"
-                    className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-900"
+                    value={teamNoteInput}
+                    onChange={(e) => setTeamNoteInput(e.target.value)}
+                    placeholder="Ghi chú tổ đội (tuỳ chọn)..."
+                    className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
                   />
-                  <select
-                    value={teamSlicerInput}
-                    onChange={(e) => setTeamSlicerInput(e.target.value)}
-                    className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
+
+                  <button
+                    type="submit"
+                    disabled={busyKey === "team-save"}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white shadow-sm active:bg-indigo-700"
                   >
-                    <option value="">-- Gắn KS Slicing --</option>
-                    {slicerAccounts.map((s) => (
-                      <option key={s.maNv} value={s.maNv}>
-                        {s.tenNv} ({s.maNv})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <Save className="h-3.5 w-3.5" />
+                    {busyKey === "team-save"
+                      ? "Đang lưu Tổ đội..."
+                      : editTeamId
+                      ? "Lưu thay đổi Tổ đội"
+                      : "Tạo & Lưu Tổ đội"}
+                  </button>
+                </form>
+              )}
 
-                <div>
-                  <div className="mb-1 text-[11px] font-bold text-slate-600">
-                    Cụm máy phụ trách *
+              {/* DANH SÁCH TỔ ĐÃ CHIA */}
+              <div className="space-y-2.5">
+                <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                  Các Tổ đội hiện có ({teams.length})
+                </div>
+                {teams.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-indigo-200 bg-white px-4 py-6 text-center text-xs text-slate-500">
+                    Chưa có Tổ đội nào. Dùng form phía trên để tạo Tổ 1, Tổ 2... và chia nhân sự vào từng tổ.
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {CLUSTER_TABS.map((c) => {
-                      const on = teamClustersInput.includes(c);
+                ) : (
+                  teams.map((t) => {
+                    const addCandidate = quickAddMemberByTeam[t.id] || "";
+                    const eligibleToAdd = allActiveStaff.filter(
+                      (s) => !t.memberMaNvs.includes(s.maNv)
+                    );
+                    return (
+                      <div
+                        key={t.id}
+                        className="rounded-2xl border border-indigo-200 bg-white p-3.5 shadow-sm space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-extrabold text-slate-900">
+                              {t.tenTo}{" "}
+                              <span className="text-[11px] font-bold text-indigo-600">
+                                ({t.id})
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-600">
+                              Cụm máy:{" "}
+                              <b className="text-blue-700">
+                                {t.allowedClusters.join(", ") || "—"}
+                              </b>{" "}
+                              • KS Slicing:{" "}
+                              <b className="text-purple-700">
+                                {t.slicerTenNv || t.slicerMaNv || "Chưa gắn"}
+                              </b>
+                            </div>
+                          </div>
+                          {isBoss && (
+                            <div className="flex shrink-0 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => startEditTeam(t)}
+                                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700"
+                              >
+                                Sửa
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyKey === `team-del-${t.id}`}
+                                onClick={() => void handleDeleteTeam(t)}
+                                className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700"
+                              >
+                                Xóa
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Danh sách thành viên dạng chip có nút gỡ × */}
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-bold text-slate-500">
+                            Thành viên trong tổ ({t.memberMaNvs.length}):
+                          </div>
+                          {t.memberMaNvs.length === 0 ? (
+                            <div className="text-[11px] italic text-slate-400">
+                              Chưa có nhân viên nào trong tổ này
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {t.memberMaNvs.map((ma) => {
+                                const info = staffByMa.get(ma);
+                                const label = info ? `${info.tenNv} (${ma})` : ma;
+                                return (
+                                  <span
+                                    key={ma}
+                                    className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900"
+                                  >
+                                    <span>{label}</span>
+                                    {info?.vaiTro && (
+                                      <span className="text-[9px] font-semibold text-emerald-700">
+                                        • {info.vaiTro}
+                                      </span>
+                                    )}
+                                    {isBoss && (
+                                      <button
+                                        type="button"
+                                        title={`Gỡ ${label} khỏi ${t.tenTo}`}
+                                        disabled={
+                                          busyKey === `team-remove_member-${t.id}-${ma}`
+                                        }
+                                        onClick={() =>
+                                          void handleQuickTeamMember(t, ma, "remove_member")
+                                        }
+                                        className="ml-0.5 rounded-full px-1 text-red-600 hover:bg-red-100"
+                                      >
+                                        ×
+                                      </button>
+                                    )}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Thêm nhanh nhân viên vào tổ này */}
+                        {isBoss && eligibleToAdd.length > 0 && (
+                          <div className="flex gap-1.5 border-t border-slate-100 pt-2">
+                            <select
+                              value={addCandidate}
+                              onChange={(e) =>
+                                setQuickAddMemberByTeam((prev) => ({
+                                  ...prev,
+                                  [t.id]: e.target.value,
+                                }))
+                              }
+                              className="flex-1 rounded-xl border border-indigo-200 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                            >
+                              <option value="">+ Chọn nhân viên để thêm vào {t.tenTo}...</option>
+                              {eligibleToAdd.map((s) => (
+                                <option key={s.maNv} value={s.maNv}>
+                                  {s.tenNv} ({s.maNv}) — {s.vaiTro}
+                                  {s.toDoi ? ` [${s.toDoi}]` : " [Chưa có tổ]"}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={
+                                !addCandidate ||
+                                busyKey === `team-add_member-${t.id}-${addCandidate}`
+                              }
+                              onClick={() =>
+                                void handleQuickTeamMember(t, addCandidate, "add_member")
+                              }
+                              className="shrink-0 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                            >
+                              Thêm vào tổ
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* NHÂN VIÊN CHƯA CHIA VÀO TỔ */}
+              <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50/50 p-3.5 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-amber-900">
+                    Nhân viên chưa chia vào tổ ({unassignedStaff.length})
+                  </span>
+                </div>
+                {unassignedStaff.length === 0 ? (
+                  <div className="rounded-xl bg-white px-3 py-3 text-center text-xs font-bold text-emerald-700">
+                    Toàn bộ nhân viên đều đã được chia vào Tổ đội.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {unassignedStaff.map((s) => {
+                      const pickedTeamId = unassignedDraftByMa[s.maNv] || teams[0]?.id || "";
+                      const pickedTeam = teams.find((t) => t.id === pickedTeamId);
                       return (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() =>
-                            setTeamClustersInput((prev) =>
-                              on ? prev.filter((x) => x !== c) : [...prev, c]
-                            )
-                          }
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
-                            on
-                              ? "border-indigo-600 bg-indigo-600 text-white"
-                              : "border-slate-200 bg-slate-50 text-slate-600"
-                          }`}
+                        <div
+                          key={s.maNv}
+                          className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-white p-2.5 sm:flex-row sm:items-center sm:justify-between"
                         >
-                          {c}
-                        </button>
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-slate-900">
+                              {s.tenNv} <span className="text-blue-700">({s.maNv})</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {s.vaiTro} {!s.activated ? "• Chưa đặt PIN Web" : ""}
+                            </div>
+                          </div>
+                          {isBoss && teams.length > 0 && (
+                            <div className="flex shrink-0 gap-1.5">
+                              <select
+                                value={pickedTeamId}
+                                onChange={(e) =>
+                                  setUnassignedDraftByMa((prev) => ({
+                                    ...prev,
+                                    [s.maNv]: e.target.value,
+                                  }))
+                                }
+                                className="rounded-xl border border-indigo-200 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                              >
+                                {teams.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.tenTo}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={
+                                  !pickedTeam ||
+                                  busyKey ===
+                                    `team-add_member-${pickedTeam?.id}-${s.maNv}`
+                                }
+                                onClick={() => {
+                                  if (pickedTeam) {
+                                    void handleQuickTeamMember(
+                                      pickedTeam,
+                                      s.maNv,
+                                      "add_member"
+                                    );
+                                  }
+                                }}
+                                className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                              >
+                                Gán vào tổ
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
-                </div>
+                )}
+              </div>
+            </div>
+          )}
 
-                <div>
-                  <div className="mb-1 text-[11px] font-bold text-slate-600">
-                    Thành viên trong Tổ đội ({teamMembersInput.length} đã chọn)
+          {subTab === "accounts" && (
+            <div className="space-y-4">
+              {/* NÚT + FORM THÊM NHÂN VIÊN MỚI */}
+              {isBoss && (
+                <div className="space-y-2.5 rounded-2xl border border-blue-200 bg-blue-50/40 p-3.5 shadow-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold uppercase tracking-wide text-blue-950">
+                      Quản lý &amp; Thêm Nhân viên
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddStaffForm((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm active:bg-blue-700"
+                    >
+                      <PlusCircle className="h-3.5 w-3.5" />
+                      {showAddStaffForm ? "Đóng form" : "+ Thêm Nhân viên mới"}
+                    </button>
                   </div>
-                  <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
-                    {activeAccounts.map((a) => {
-                      const picked = teamMembersInput.includes(a.maNv);
-                      return (
-                        <button
-                          key={a.maNv}
-                          type="button"
-                          onClick={() =>
-                            setTeamMembersInput((prev) =>
-                              picked
-                                ? prev.filter((x) => x !== a.maNv)
-                                : [...prev, a.maNv]
-                            )
-                          }
-                          className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
-                            picked
-                              ? "border-emerald-600 bg-emerald-600 text-white"
-                              : "border-slate-200 bg-white text-slate-700"
-                          }`}
+
+                  {showAddStaffForm && (
+                    <form
+                      onSubmit={handleCreateStaff}
+                      className="space-y-2.5 rounded-xl border border-blue-200 bg-white p-3"
+                    >
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={newStaffMaNv}
+                          onChange={(e) => setNewStaffMaNv(e.target.value)}
+                          placeholder="Mã NV (VD: 4359999)"
+                          className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-900"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={newStaffTenNv}
+                          onChange={(e) => setNewStaffTenNv(e.target.value)}
+                          placeholder="Họ và tên nhân viên"
+                          className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-900"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <select
+                          value={newStaffVaiTro}
+                          onChange={(e) => setNewStaffVaiTro(e.target.value)}
+                          className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
                         >
-                          {a.tenNv}
-                        </button>
-                      );
-                    })}
-                  </div>
+                          {roles.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={newStaffToDoi}
+                          onChange={(e) => setNewStaffToDoi(e.target.value)}
+                          className="rounded-xl border border-indigo-200 bg-indigo-50/40 px-2.5 py-2 text-xs font-semibold text-slate-900"
+                        >
+                          <option value="">-- Xếp vào Tổ đội (tuỳ chọn) --</option>
+                          {teams.map((t) => (
+                            <option key={t.id} value={t.tenTo}>
+                              {t.tenTo} ({t.allowedClusters.join(", ")})
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={newStaffPin}
+                          onChange={(e) => setNewStaffPin(e.target.value)}
+                          placeholder="PIN (4-8 số, bỏ trống = NV tự đặt)"
+                          className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs text-slate-900"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={busyKey === "staff-create"}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 py-2 text-xs font-bold text-white"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {busyKey === "staff-create"
+                          ? "Đang lưu nhân viên..."
+                          : "Lưu Nhân viên mới"}
+                      </button>
+                    </form>
+                  )}
                 </div>
+              )}
 
-                <input
-                  type="text"
-                  value={teamNoteInput}
-                  onChange={(e) => setTeamNoteInput(e.target.value)}
-                  placeholder="Ghi chú tổ đội (tuỳ chọn)..."
-                  className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900"
-                />
-
-                <button
-                  type="submit"
-                  disabled={busyKey === "team-save"}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2 text-xs font-bold text-white"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {busyKey === "team-save" ? "Đang lưu Tổ đội..." : "Lưu Tổ đội"}
-                </button>
-              </form>
-            )}
-          </div>
+              {/* LỌC THEO TỔ ĐỘI + TÌM TÊN */}
+              <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={staffQuery}
+                    onChange={(e) => setStaffQuery(e.target.value)}
+                    placeholder="Tìm tên, mã NV, vai trò hoặc tên tổ..."
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setStaffTeamFilter("ALL")}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                      staffTeamFilter === "ALL"
+                        ? "bg-slate-900 text-white"
+                        : "border border-slate-200 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    Tất cả
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStaffTeamFilter("UNASSIGNED")}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                      staffTeamFilter === "UNASSIGNED"
+                        ? "bg-amber-600 text-white"
+                        : "border border-amber-200 bg-amber-50 text-amber-800"
+                    }`}
+                  >
+                    Chưa xếp tổ ({unassignedStaff.length})
+                  </button>
+                  {teams.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setStaffTeamFilter(t.tenTo)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                        staffTeamFilter === t.tenTo
+                          ? "bg-indigo-600 text-white"
+                          : "border border-indigo-200 bg-indigo-50 text-indigo-800"
+                      }`}
+                    >
+                      {t.tenTo} ({t.memberMaNvs.length})
+                    </button>
+                  ))}
+                </div>
+              </div>
 
           <div className="space-y-2.5">
             <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
               Tài khoản Web ({accounts.length})
             </div>
-            {accounts.map((acc) => {
+            {accounts
+              .filter((acc) => {
+                if (staffTeamFilter === "UNASSIGNED" && (acc.toDoi || "").trim()) {
+                  return false;
+                }
+                if (
+                  staffTeamFilter !== "ALL" &&
+                  staffTeamFilter !== "UNASSIGNED" &&
+                  !(acc.toDoi || "")
+                    .split(",")
+                    .map((s) => s.trim().toLowerCase())
+                    .includes(staffTeamFilter.toLowerCase())
+                ) {
+                  return false;
+                }
+                const q = staffQuery.trim().toLowerCase();
+                if (!q) return true;
+                return `${acc.tenNv} ${acc.maNv} ${acc.vaiTro} ${acc.toDoi || ""}`
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .map((acc) => {
               const isPending = acc.trangThai === "Chờ duyệt";
               const isLocked = acc.trangThai === "Đã khóa";
               const draftRole = roleDrafts[acc.maNv] ?? acc.vaiTro;
@@ -2456,41 +3036,51 @@ export function AdminTab({
                         </div>
                       )}
 
-                      {isBoss && teams.length > 0 && (
-                        <div className="flex gap-2">
-                          <select
-                            value={draftTeam}
-                            onChange={(e) =>
-                              setTeamDrafts((prev) => ({
-                                ...prev,
-                                [acc.maNv]: e.target.value,
-                              }))
-                            }
-                            className="flex-1 rounded-xl border border-indigo-200 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-900"
-                          >
-                            <option value="">-- Chưa xếp Tổ đội --</option>
-                            {teams.map((t) => (
-                              <option key={t.id} value={t.tenTo}>
-                                {t.tenTo} ({t.allowedClusters.join(", ")})
-                              </option>
-                            ))}
-                          </select>
-                          {draftTeam !== (acc.toDoi || "") && (
-                            <button
-                              type="button"
-                              disabled={busyKey === `acc-set_team-${acc.maNv}`}
-                              onClick={() =>
-                                void handleAccountAction(acc.maNv, "set_team", {
-                                  toDoi: draftTeam,
-                                })
+                      {isBoss &&
+                        (teams.length > 0 ? (
+                          <div className="flex gap-2">
+                            <select
+                              value={draftTeam}
+                              onChange={(e) =>
+                                setTeamDrafts((prev) => ({
+                                  ...prev,
+                                  [acc.maNv]: e.target.value,
+                                }))
                               }
-                              className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                              className="flex-1 rounded-xl border border-indigo-200 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-900"
                             >
-                              Lưu Tổ đội
-                            </button>
-                          )}
-                        </div>
-                      )}
+                              <option value="">-- Chưa xếp Tổ đội --</option>
+                              {teams.map((t) => (
+                                <option key={t.id} value={t.tenTo}>
+                                  {t.tenTo} ({t.allowedClusters.join(", ")})
+                                </option>
+                              ))}
+                            </select>
+                            {draftTeam !== (acc.toDoi || "") && (
+                              <button
+                                type="button"
+                                disabled={busyKey === `acc-set_team-${acc.maNv}`}
+                                onClick={() =>
+                                  void handleAccountAction(acc.maNv, "set_team", {
+                                    toDoi: draftTeam,
+                                  })
+                                }
+                                className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                              >
+                                Lưu Tổ đội
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onChangeSubTab("teams")}
+                            className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-[11px] font-bold text-indigo-800"
+                          >
+                            <Users className="h-3.5 w-3.5" />
+                            + Tạo Tổ đội để xếp nhân sự này
+                          </button>
+                        ))}
 
                       <div className="flex flex-wrap gap-2">
                         {isPending && (
@@ -2557,19 +3147,84 @@ export function AdminTab({
                 Nhân viên đã có trên Sheet chưa đặt PIN ({unactivatedStaff.length})
               </div>
               <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white shadow-sm">
-                {unactivatedStaff.map((s) => (
-                  <div
-                    key={s.maNv}
-                    className="flex items-center justify-between px-3.5 py-2.5 text-xs"
-                  >
-                    <div>
-                      <span className="font-bold text-slate-900">{s.tenNv}</span>{" "}
-                      <span className="font-semibold text-blue-700">({s.maNv})</span>
-                    </div>
-                    <span className="text-slate-500">{s.vaiTro}</span>
-                  </div>
-                ))}
+                {unactivatedStaff
+                  .filter((s) => {
+                    if (staffTeamFilter === "UNASSIGNED" && (s.toDoi || "").trim()) {
+                      return false;
+                    }
+                    if (
+                      staffTeamFilter !== "ALL" &&
+                      staffTeamFilter !== "UNASSIGNED" &&
+                      !(s.toDoi || "")
+                        .split(",")
+                        .map((x) => x.trim().toLowerCase())
+                        .includes(staffTeamFilter.toLowerCase())
+                    ) {
+                      return false;
+                    }
+                    const q = staffQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return `${s.tenNv} ${s.maNv} ${s.vaiTro} ${s.toDoi || ""}`
+                      .toLowerCase()
+                      .includes(q);
+                  })
+                  .map((s) => {
+                    const draftTeam = teamDrafts[s.maNv] ?? (s.toDoi || "");
+                    return (
+                      <div key={s.maNv} className="space-y-2 px-3.5 py-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="font-bold text-slate-900">{s.tenNv}</span>{" "}
+                            <span className="font-semibold text-blue-700">({s.maNv})</span>
+                            <div className="text-[11px] text-slate-500">
+                              {s.vaiTro} • Tổ đội:{" "}
+                              <b className="text-indigo-700">
+                                {s.toDoi || "Chưa xếp tổ"}
+                              </b>
+                            </div>
+                          </div>
+                        </div>
+                        {isBoss && teams.length > 0 && (
+                          <div className="flex gap-2">
+                            <select
+                              value={draftTeam}
+                              onChange={(e) =>
+                                setTeamDrafts((prev) => ({
+                                  ...prev,
+                                  [s.maNv]: e.target.value,
+                                }))
+                              }
+                              className="flex-1 rounded-xl border border-indigo-200 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                            >
+                              <option value="">-- Chưa xếp Tổ đội --</option>
+                              {teams.map((t) => (
+                                <option key={t.id} value={t.tenTo}>
+                                  {t.tenTo} ({t.allowedClusters.join(", ")})
+                                </option>
+                              ))}
+                            </select>
+                            {draftTeam !== (s.toDoi || "") && (
+                              <button
+                                type="button"
+                                disabled={busyKey === `acc-set_team-${s.maNv}`}
+                                onClick={() =>
+                                  void handleAccountAction(s.maNv, "set_team", {
+                                    toDoi: draftTeam,
+                                  })
+                                }
+                                className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                              >
+                                Lưu Tổ đội
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
               </div>
+            </div>
+          )}
             </div>
           )}
         </div>

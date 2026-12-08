@@ -1,9 +1,14 @@
 import { isManagerRole, isTopBossRole } from "./auth";
 import type { ClusterTab } from "./constants";
 import {
+  batchGetTabs,
+  batchUpdateCells,
+  type CellValue,
   ensureTabExists,
+  ensureTabMinColumns,
   getTabRows,
   getVnNowParts,
+  invalidateCache,
   overwriteTabRows,
 } from "./sheets";
 import {
@@ -100,6 +105,77 @@ export async function saveTeamsList(teams: TeamInfo[]): Promise<void> {
   }
   await overwriteTabRows(TEAMS_TAB, rows);
   teamsCache = { data: teams, expiresAt: Date.now() + 5000 };
+}
+
+/**
+ * Synchronizes "Tổ đội" column on both "Tài khoản Web" (Col I) and "Nhân viên" (Col F)
+ * directly from the authoritative teams list so every staff member's squad is mirrored cleanly.
+ */
+export async function syncStaffTeamColumns(teams: TeamInfo[]): Promise<void> {
+  const teamsByMa = new Map<string, string[]>();
+  const addTeamForMa = (ma: string, tenTo: string) => {
+    const cleanMa = ma.trim();
+    if (!cleanMa || !tenTo.trim()) return;
+    const arr = teamsByMa.get(cleanMa) || [];
+    if (!arr.some((x) => x.toLowerCase() === tenTo.trim().toLowerCase())) {
+      arr.push(tenTo.trim());
+    }
+    teamsByMa.set(cleanMa, arr);
+  };
+
+  for (const t of teams) {
+    for (const ma of t.memberMaNvs) {
+      addTeamForMa(ma, t.tenTo);
+    }
+    if (t.slicerMaNv) {
+      addTeamForMa(t.slicerMaNv, t.tenTo);
+    }
+  }
+
+  await ensureTabMinColumns("Tài khoản Web", 9, [
+    { colLetter: "I", colIndex0: 8, title: "Tổ đội" },
+  ]);
+  await ensureTabMinColumns("Nhân viên", 6, [
+    { colLetter: "F", colIndex0: 5, title: "Tổ đội" },
+  ]);
+
+  const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true);
+  const webRows = data["Tài khoản Web"] || [];
+  const nvRows = data["Nhân viên"] || [];
+
+  const updates: Array<{ range: string; values: CellValue[][] }> = [];
+  for (let i = 1; i < webRows.length; i++) {
+    const r = webRows[i];
+    const ma = (r?.[0] || "").trim();
+    if (!ma) continue;
+    const nextStr = (teamsByMa.get(ma) || []).join(", ");
+    const prevStr = (r?.[8] || "").trim();
+    if (prevStr !== nextStr) {
+      updates.push({
+        range: `'Tài khoản Web'!I${i + 1}`,
+        values: [[nextStr]],
+      });
+    }
+  }
+
+  for (let i = 1; i < nvRows.length; i++) {
+    const r = nvRows[i];
+    const ma = (r?.[0] || "").trim();
+    if (!ma) continue;
+    const nextStr = (teamsByMa.get(ma) || []).join(", ");
+    const prevStr = (r?.[5] || "").trim();
+    if (prevStr !== nextStr) {
+      updates.push({
+        range: `'Nhân viên'!F${i + 1}`,
+        values: [[nextStr]],
+      });
+    }
+  }
+
+  if (updates.length > 0) {
+    await batchUpdateCells(updates, ["Tài khoản Web", "Nhân viên"]);
+  }
+  invalidateCache(["Tài khoản Web", "Nhân viên", TEAMS_TAB]);
 }
 
 export function buildUserTeamContext(

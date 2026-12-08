@@ -3,8 +3,6 @@ import { getCurrentUser } from "@/lib/auth";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import {
   appendAuditLog,
-  batchUpdateCells,
-  ensureTabMinColumns,
   getVnNowParts,
   invalidateCache,
 } from "@/lib/sheets";
@@ -12,6 +10,7 @@ import {
   loadLiveUserTeamContext,
   loadTeamsSafe,
   saveTeamsList,
+  syncStaffTeamColumns,
   type TeamInfo,
 } from "@/lib/teams";
 
@@ -35,18 +34,20 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
 
   try {
-    const { ctx, teams, webRows } = await loadLiveUserTeamContext(user, true);
+    const { ctx, teams } = await loadLiveUserTeamContext(user, true);
     if (!ctx.isBoss) {
       return NextResponse.json(
-        { error: "Chỉ TBP / Quản lý mới được tạo, sửa hoặc xóa Tổ đội" },
+        { error: "Chỉ TBP / Quản lý mới được tạo, sửa, xóa hoặc chia Tổ đội" },
         { status: 403 }
       );
     }
 
     const body = (await req.json()) as {
-      action?: "upsert" | "delete";
+      action?: "upsert" | "delete" | "add_member" | "remove_member";
       id?: string;
       tenTo?: string;
+      maNv?: string;
+      exclusive?: boolean;
       allowedClusters?: ClusterTab[];
       slicerMaNv?: string;
       slicerTenNv?: string;
@@ -70,33 +71,8 @@ export async function POST(req: NextRequest) {
       }
       const nextTeams = teams.filter((t) => t.id !== target.id);
       await saveTeamsList(nextTeams);
-
-      // Strip deleted team from Tài khoản Web col I
-      const webUpdates: Array<{ range: string; values: (string | number | boolean)[][] }> = [];
-      for (let i = 1; i < webRows.length; i++) {
-        const r = webRows[i];
-        const rawCol = (r?.[8] || "").trim();
-        if (!rawCol) continue;
-        const parts = rawCol
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (!parts.some((p) => p.toLowerCase() === target.tenTo.toLowerCase())) continue;
-        const nextVal = parts
-          .filter((p) => p.toLowerCase() !== target.tenTo.toLowerCase())
-          .join(", ");
-        webUpdates.push({
-          range: `'Tài khoản Web'!I${i + 1}`,
-          values: [[nextVal]],
-        });
-      }
-      if (webUpdates.length > 0) {
-        await ensureTabMinColumns("Tài khoản Web", 9, [
-          { colLetter: "I", colIndex0: 8, title: "Tổ đội" },
-        ]);
-        await batchUpdateCells(webUpdates, ["Tài khoản Web"]);
-      }
-      invalidateCache(["Tài khoản Web", "Tổ đội"]);
+      await syncStaffTeamColumns(nextTeams);
+      invalidateCache(["Tài khoản Web", "Nhân viên", "Tổ đội"]);
 
       await appendAuditLog({
         nghiepVu: "Xóa Tổ đội",
@@ -110,6 +86,96 @@ export async function POST(req: NextRequest) {
         ok: true,
         teams: nextTeams,
         message: `Đã xóa Tổ đội "${target.tenTo}"`,
+      });
+    }
+
+    if (action === "add_member") {
+      const targetMaNv = String(body.maNv || "").trim();
+      const target = teams.find(
+        (t) =>
+          (teamId && t.id === teamId) ||
+          (tenTo && t.tenTo.toLowerCase() === tenTo.toLowerCase())
+      );
+      if (!target || !targetMaNv) {
+        return NextResponse.json(
+          { error: "Thiếu Tổ đội hoặc Mã NV cần thêm vào tổ" },
+          { status: 400 }
+        );
+      }
+      const exclusive = body.exclusive !== false;
+      const nextTeams = teams.map((t) => {
+        if (t.id === target.id) {
+          return {
+            ...t,
+            memberMaNvs: Array.from(new Set([...t.memberMaNvs, targetMaNv])),
+            updatedAt: vn.dateTimeStr,
+          };
+        }
+        if (exclusive && t.memberMaNvs.includes(targetMaNv)) {
+          return {
+            ...t,
+            memberMaNvs: t.memberMaNvs.filter((m) => m !== targetMaNv),
+            updatedAt: vn.dateTimeStr,
+          };
+        }
+        return t;
+      });
+      await saveTeamsList(nextTeams);
+      await syncStaffTeamColumns(nextTeams);
+
+      await appendAuditLog({
+        nghiepVu: "Thêm nhân viên vào Tổ đội",
+        khuVuc: "Nhân sự",
+        doiTuong: targetMaNv,
+        trangThaiMoi: target.tenTo,
+        nguoiThucHien: ctx.tenNv,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        teams: nextTeams,
+        message: `Đã thêm nhân viên (${targetMaNv}) vào "${target.tenTo}"`,
+      });
+    }
+
+    if (action === "remove_member") {
+      const targetMaNv = String(body.maNv || "").trim();
+      const target = teams.find(
+        (t) =>
+          (teamId && t.id === teamId) ||
+          (tenTo && t.tenTo.toLowerCase() === tenTo.toLowerCase())
+      );
+      if (!target || !targetMaNv) {
+        return NextResponse.json(
+          { error: "Thiếu Tổ đội hoặc Mã NV cần gỡ" },
+          { status: 400 }
+        );
+      }
+      const nextTeams = teams.map((t) => {
+        if (t.id !== target.id) return t;
+        return {
+          ...t,
+          memberMaNvs: t.memberMaNvs.filter((m) => m !== targetMaNv),
+          slicerMaNv: t.slicerMaNv === targetMaNv ? "" : t.slicerMaNv,
+          slicerTenNv: t.slicerMaNv === targetMaNv ? "" : t.slicerTenNv,
+          updatedAt: vn.dateTimeStr,
+        };
+      });
+      await saveTeamsList(nextTeams);
+      await syncStaffTeamColumns(nextTeams);
+
+      await appendAuditLog({
+        nghiepVu: "Gỡ nhân viên khỏi Tổ đội",
+        khuVuc: "Nhân sự",
+        doiTuong: targetMaNv,
+        trangThaiMoi: `Rời ${target.tenTo}`,
+        nguoiThucHien: ctx.tenNv,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        teams: nextTeams,
+        message: `Đã gỡ (${targetMaNv}) khỏi "${target.tenTo}"`,
       });
     }
 
@@ -145,7 +211,6 @@ export async function POST(req: NextRequest) {
         (teamId && t.id === teamId) ||
         t.tenTo.toLowerCase() === tenTo.toLowerCase()
     );
-    const oldTenTo = existingIdx >= 0 ? teams[existingIdx].tenTo : "";
 
     const nextTeam: TeamInfo = {
       id:
@@ -169,40 +234,8 @@ export async function POST(req: NextRequest) {
     }
 
     await saveTeamsList(nextTeams);
-
-    // Sync Tài khoản Web Col I cleanly for all accounts
-    const webUpdates: Array<{ range: string; values: (string | number | boolean)[][] }> = [];
-    for (let i = 1; i < webRows.length; i++) {
-      const r = webRows[i];
-      const ma = (r?.[0] || "").trim();
-      if (!ma) continue;
-      const existingTeams = String(r?.[8] || "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const filtered = existingTeams.filter(
-        (t) =>
-          t.toLowerCase() !== tenTo.toLowerCase() &&
-          (!oldTenTo || t.toLowerCase() !== oldTenTo.toLowerCase())
-      );
-      const shouldBeIn = memberSet.has(ma);
-      const targetList = shouldBeIn ? [...filtered, tenTo] : filtered;
-      const prevStr = existingTeams.join(", ");
-      const nextStr = targetList.join(", ");
-      if (prevStr !== nextStr) {
-        webUpdates.push({
-          range: `'Tài khoản Web'!I${i + 1}`,
-          values: [[nextStr]],
-        });
-      }
-    }
-    if (webUpdates.length > 0) {
-      await ensureTabMinColumns("Tài khoản Web", 9, [
-        { colLetter: "I", colIndex0: 8, title: "Tổ đội" },
-      ]);
-      await batchUpdateCells(webUpdates, ["Tài khoản Web"]);
-    }
-    invalidateCache(["Tài khoản Web", "Tổ đội"]);
+    await syncStaffTeamColumns(nextTeams);
+    invalidateCache(["Tài khoản Web", "Nhân viên", "Tổ đội"]);
 
     await appendAuditLog({
       nghiepVu: existingIdx >= 0 ? "Cập nhật Tổ đội" : "Tạo Tổ đội mới",

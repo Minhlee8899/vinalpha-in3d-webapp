@@ -93,7 +93,7 @@ interface FactoryBootstrap {
   fetchedAt: string;
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v7";
+const CACHE_KEY = "vinalpha_factory_cache_v8";
 
 const ROUTE_TITLES: Record<AppViewRoute, string> = {
   dashboard: "Dashboard",
@@ -116,7 +116,8 @@ const ROUTE_TITLES: Record<AppViewRoute, string> = {
   stock: "Kho vật tư",
   inventory_tx: "Phiếu Nhựa & Linh kiện",
   audit: "Sổ cái Biến động",
-  accounts: "Nhân viên",
+  teams: "Chia Tổ đội & Nhân viên",
+  accounts: "Nhân viên & Chia Tổ",
   settings: "Settings",
 };
 
@@ -455,6 +456,12 @@ export default function HomePage() {
 
   const pendingAccountsCount =
     factory?.accounts.filter((a) => a.trangThai === "Chờ duyệt").length || 0;
+  const effectiveIsBoss = Boolean(
+    factory?.permissions.isBoss ||
+      ["Trưởng Bộ phận In 3D", "Quản lý", "TBP", "Trưởng bộ phận"].includes(
+        user.vaiTro.trim()
+      )
+  );
   const openErrorsCount = factory?.stats.openErrorsCount || 0;
   const handoverCount = factory?.handoverItems.length || 0;
   const slicingCount = factory?.slicingItems.length || 0;
@@ -477,6 +484,7 @@ export default function HomePage() {
     activeRoute === "inventory_tx" ||
     activeRoute === "allocations" ||
     activeRoute === "unallocated" ||
+    activeRoute === "teams" ||
     activeRoute === "accounts" ||
     activeRoute === "audit" ||
     activeRoute === "settings";
@@ -489,6 +497,8 @@ export default function HomePage() {
       ? "allocations"
       : activeRoute === "unallocated"
       ? "unallocated"
+      : activeRoute === "teams"
+      ? "teams"
       : activeRoute === "accounts"
       ? "accounts"
       : activeRoute === "audit"
@@ -658,7 +668,7 @@ export default function HomePage() {
             teams={factory?.teams || []}
             slicerAccounts={slicerAccounts}
             teamContext={factory?.teamContext || null}
-            isBoss={Boolean(factory?.permissions.isBoss)}
+            isBoss={effectiveIsBoss}
             canManageReprint={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
             prefillReprint={prefillReprint}
@@ -678,7 +688,7 @@ export default function HomePage() {
             teamContext={factory?.teamContext || null}
             stats={factory?.stats || null}
             clusterPlasticBalances={factory?.clusterPlasticBalances || []}
-            isBoss={Boolean(factory?.permissions.isBoss)}
+            isBoss={effectiveIsBoss}
             canManage={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
             onSelectStatue={setSelectedStatue}
@@ -702,7 +712,7 @@ export default function HomePage() {
             stats={factory?.stats || null}
             clusterPlasticBalances={factory?.clusterPlasticBalances || []}
             focusTarget={projectFocusTarget}
-            isBoss={Boolean(factory?.permissions.isBoss)}
+            isBoss={effectiveIsBoss}
             canEdit={Boolean(factory?.permissions.canSlice)}
             canManage={Boolean(factory?.permissions.canManage)}
             onSelectStatue={setSelectedStatue}
@@ -743,6 +753,7 @@ export default function HomePage() {
                 setActiveRoute("inventory_tx");
               else if (s === "allocations") setActiveRoute("allocations");
               else if (s === "unallocated") setActiveRoute("unallocated");
+              else if (s === "teams") setActiveRoute("teams");
               else if (s === "accounts") setActiveRoute("accounts");
               else if (s === "audit") setActiveRoute("audit");
               else if (s === "settings") setActiveRoute("settings");
@@ -755,7 +766,7 @@ export default function HomePage() {
             machineNames={factory?.machineNames || []}
             accounts={factory?.accounts || []}
             teams={factory?.teams || []}
-            isBoss={Boolean(factory?.permissions.isBoss)}
+            isBoss={effectiveIsBoss}
             unactivatedStaff={factory?.unactivatedStaff || []}
             canManage={Boolean(factory?.permissions.canManage)}
             roles={factory?.roles || []}

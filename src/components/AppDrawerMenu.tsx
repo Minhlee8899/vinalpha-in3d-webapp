@@ -48,6 +48,7 @@ export type AppViewRoute =
   | "stock"
   | "inventory_tx"
   | "audit"
+  | "teams"
   | "accounts"
   | "settings";
 
@@ -149,6 +150,7 @@ export function AppDrawerMenu({
           badge: counts.unallocated,
           badgeColor: "bg-amber-600 text-white",
         },
+        { route: "teams", label: "Chia Tổ đội (Nhân viên)", icon: Users },
       ],
     },
     {
@@ -186,7 +188,7 @@ export function AppDrawerMenu({
         { route: "audit", label: "Sổ cái Biến động", icon: ClipboardList },
         {
           route: "accounts",
-          label: "Nhân viên",
+          label: "Nhân viên & Chia Tổ",
           icon: Users,
           badge: counts.pendingAccounts,
           badgeColor: "bg-red-600 text-white",
