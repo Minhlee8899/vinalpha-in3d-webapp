@@ -275,10 +275,10 @@ export default function HomePage() {
       if (cancelled) return;
       const delay =
         failStreakRef.current === 0
-          ? 2000
-          : failStreakRef.current === 1
           ? 5000
-          : 10000;
+          : failStreakRef.current === 1
+          ? 12000
+          : 25000;
       timerId = setTimeout(async () => {
         if (cancelled) return;
         if (document.visibilityState === "visible" && !qrOpenRef.current) {

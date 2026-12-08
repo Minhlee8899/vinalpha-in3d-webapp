@@ -17,7 +17,7 @@ let inflightToken: Promise<string> | null = null;
 
 const sheetCache = new Map<string, { data: string[][]; expiresAt: number }>();
 const inflightBatch = new Map<string, Promise<Record<string, string[][]>>>();
-const CACHE_TTL_MS = 2000;
+const CACHE_TTL_MS = 4000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

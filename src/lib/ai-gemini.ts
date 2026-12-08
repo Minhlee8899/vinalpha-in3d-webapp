@@ -15,9 +15,12 @@ import {
 } from "./sheets";
 
 export const AI_CONFIG_TAB = "Cấu hình AI";
+export const DEFAULT_AI_MODEL = "gemini-3.5-flash-lite";
 
 export type AiModelId =
-  | "gemini-2.5-flash"
+  | "gemini-3.5-flash-lite"
+  | "gemini-3.5-flash"
+  | "gemini-3-flash-preview"
   | "gemini-2.5-flash-lite"
   | "gemini-2.5-pro";
 
@@ -38,13 +41,15 @@ let aiCfgCache: { cfg: AiConfig; expiresAt: number } | null = null;
 function normalizeModel(raw: string | undefined): AiModelId {
   const s = String(raw || "").trim();
   if (
-    s === "gemini-2.5-flash" ||
+    s === "gemini-3.5-flash-lite" ||
+    s === "gemini-3.5-flash" ||
+    s === "gemini-3-flash-preview" ||
     s === "gemini-2.5-flash-lite" ||
     s === "gemini-2.5-pro"
   ) {
     return s;
   }
-  return "gemini-2.5-flash";
+  return DEFAULT_AI_MODEL;
 }
 
 function parseBool(val: string | undefined, fallback: boolean): boolean {
@@ -212,7 +217,7 @@ function stripJsonFences(raw: string): string {
   return fenced ? fenced[1].trim() : trimmed;
 }
 
-async function callGemini(params: {
+async function callGeminiOnce(params: {
   apiKey: string;
   model: string;
   systemInstruction?: string;
@@ -277,6 +282,36 @@ async function callGemini(params: {
     throw new Error("Gemini không trả về nội dung");
   }
   return text;
+}
+
+async function callGemini(params: {
+  apiKey: string;
+  model: string;
+  systemInstruction?: string;
+  contents: Array<{
+    role?: "user" | "model";
+    parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    >;
+  }>;
+  jsonMode?: boolean;
+  temperature?: number;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+}): Promise<string> {
+  try {
+    return await callGeminiOnce(params);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    const shouldFallback =
+      params.model !== DEFAULT_AI_MODEL &&
+      /no longer available|not found|404|not supported/i.test(msg);
+    if (shouldFallback) {
+      return await callGeminiOnce({ ...params, model: DEFAULT_AI_MODEL });
+    }
+    throw err;
+  }
 }
 
 export async function testGeminiConnection(

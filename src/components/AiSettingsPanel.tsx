@@ -19,7 +19,7 @@ export function AiSettingsPanel() {
   const [source, setSource] = useState<"sheet" | "env" | "none">("none");
   const [maskedKey, setMaskedKey] = useState("");
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [model, setModel] = useState("gemini-2.5-flash");
+  const [model, setModel] = useState("gemini-3.5-flash-lite");
   const [enableVision, setEnableVision] = useState(true);
   const [enableTelegramAi, setEnableTelegramAi] = useState(true);
   const [enableVoiceAi, setEnableVoiceAi] = useState(true);
@@ -37,7 +37,7 @@ export function AiSettingsPanel() {
         setConfigured(Boolean(json.configured));
         setSource(json.source || "none");
         setMaskedKey(json.maskedKey || "");
-        setModel(json.model || "gemini-2.5-flash");
+        setModel(json.model || "gemini-3.5-flash-lite");
         setEnableVision(Boolean(json.enableVision));
         setEnableTelegramAi(Boolean(json.enableTelegramAi));
         setEnableVoiceAi(Boolean(json.enableVoiceAi));
@@ -208,14 +208,20 @@ export function AiSettingsPanel() {
               onChange={(e) => setModel(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
             >
-              <option value="gemini-2.5-flash">
-                gemini-2.5-flash (Khuyên dùng — cân bằng tốc độ, Vision &amp; chi phí)
+              <option value="gemini-3.5-flash-lite">
+                gemini-3.5-flash-lite (Khuyên dùng — mới nhất, nhanh, Vision &amp; Free Tier)
+              </option>
+              <option value="gemini-3.5-flash">
+                gemini-3.5-flash (Cân bằng phân tích sâu &amp; Vision)
+              </option>
+              <option value="gemini-3-flash-preview">
+                gemini-3-flash-preview (Phiên bản thử nghiệm 3.0 Flash)
               </option>
               <option value="gemini-2.5-flash-lite">
-                gemini-2.5-flash-lite (Siêu nhanh &amp; tiết kiệm chi phí nhất)
+                gemini-2.5-flash-lite (Dự phòng nhẹ)
               </option>
               <option value="gemini-2.5-pro">
-                gemini-2.5-pro (Phân tích sâu nhất cho báo cáo điều hành)
+                gemini-2.5-pro (Phân tích chuyên sâu)
               </option>
             </select>
           </div>
