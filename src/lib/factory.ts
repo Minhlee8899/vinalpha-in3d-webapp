@@ -21,6 +21,13 @@ import {
 } from "./sheets";
 import { computeFactoryAiInsights } from "./ai-analytics";
 import { resolveWorkDayAndShift, SHIFT_ORDER } from "./shift";
+import {
+  buildUserTeamContext,
+  canUserAccessCluster,
+  canUserOperateStatue,
+  loadTeamsSafe,
+  type UserTeamContext,
+} from "./teams";
 
 export {
   CLUSTER_TABS,
@@ -391,6 +398,9 @@ export interface AllocationRow {
   nguoiGan: string;
   capNhatLuc: string;
   ghiChu: string;
+  toDoi: string;
+  slicerMaNv: string;
+  slicerTenNv: string;
 }
 
 export type PrintOptionsTree = Record<
@@ -539,6 +549,8 @@ export function parseAllocationRows(rows: string[][]): AllocationRow[] {
         allowedClusters.push(p);
       }
     }
+    const rawSlicer = (r[8] || "").trim();
+    const slicerParts = rawSlicer.split("|").map((s) => s.trim());
     out.push({
       rowNum: i + 1,
       id: (r[0] || "").trim() || `${duAn} | ${cumChiTiet}`,
@@ -548,6 +560,9 @@ export function parseAllocationRows(rows: string[][]): AllocationRow[] {
       nguoiGan: (r[4] || "").trim(),
       capNhatLuc: (r[5] || "").trim(),
       ghiChu: (r[6] || "").trim(),
+      toDoi: (r[7] || "").trim(),
+      slicerMaNv: slicerParts[0] || "",
+      slicerTenNv: slicerParts[1] || slicerParts[0] || "",
     });
   }
   return out;
@@ -925,10 +940,14 @@ export function computeDashboardStats(
 }
 
 export function buildPrintOptionsByCluster(
-  snapshot: Awaited<ReturnType<typeof loadFactorySnapshot>>
+  snapshot: Awaited<ReturnType<typeof loadFactorySnapshot>>,
+  teamCtx?: UserTeamContext
 ): Record<ClusterTab, PrintOptionsTree> {
   const { projectRows, runs, data } = snapshot;
-  const allocMap = buildAllocationMap(data["Phân bổ Cụm máy"] || []);
+  const allocRows = parseAllocationRows(data["Phân bổ Cụm máy"] || []);
+  const allocRowMap = new Map(
+    allocRows.map((a) => [`${a.duAn} | ${a.cumChiTiet}`, a])
+  );
 
   const blockedKeys = new Set<string>();
   for (const r of runs) {
@@ -959,10 +978,20 @@ export function buildPrintOptionsByCluster(
 
     const priority =
       p.trangThai === "Đã cắt" ? 1 : p.trangThai === "Chờ in lại (Bỏ)" ? 2 : 3;
-    const allowedClusters = allocMap.get(`${p.duAn} | ${p.cumChiTiet}`);
+    const allocRow = allocRowMap.get(`${p.duAn} | ${p.cumChiTiet}`);
+    if (teamCtx && !canUserOperateStatue(teamCtx, allocRow).ok) {
+      continue;
+    }
 
     for (const clusterTab of CLUSTER_TABS) {
-      if (allowedClusters && !allowedClusters.has(clusterTab)) continue;
+      if (teamCtx && !canUserAccessCluster(teamCtx, clusterTab).ok) continue;
+      if (
+        allocRow &&
+        allocRow.allowedClusters.length > 0 &&
+        !allocRow.allowedClusters.includes(clusterTab)
+      ) {
+        continue;
+      }
       const tree = byCluster[clusterTab];
       if (!tree[p.duAn]) tree[p.duAn] = {};
       if (!tree[p.duAn][p.cumChiTiet]) tree[p.duAn][p.cumChiTiet] = [];
@@ -994,12 +1023,14 @@ export async function buildFactoryBootstrap(
   user: { maNv: string; tenNv: string; vaiTro: string },
   bypassCache = false
 ) {
-  const snapshot = await loadFactorySnapshot(bypassCache, [
-    "Tài khoản Web",
-    "Nhân viên",
+  const [snapshot, teams] = await Promise.all([
+    loadFactorySnapshot(bypassCache, ["Tài khoản Web", "Nhân viên"]),
+    loadTeamsSafe(bypassCache),
   ]);
+  const webRows = snapshot.data["Tài khoản Web"] || [];
+  const teamContext = buildUserTeamContext(user, webRows, teams);
   const stats = computeDashboardStats(snapshot);
-  const printOptionsByCluster = buildPrintOptionsByCluster(snapshot);
+  const printOptionsByCluster = buildPrintOptionsByCluster(snapshot, teamContext);
 
   const photosByFull = new Map<string, StagePhoto[]>();
   const photosByFile = new Map<string, StagePhoto[]>();
@@ -1404,7 +1435,6 @@ export async function buildFactoryBootstrap(
   }
 
   // Accounts
-  const webRows = snapshot.data["Tài khoản Web"] || [];
   const nvRows = snapshot.data["Nhân viên"] || [];
   const accounts = [];
   for (let i = 1; i < webRows.length; i++) {
@@ -1419,6 +1449,7 @@ export async function buildFactoryBootstrap(
       ngayTao: (r[5] || "").trim(),
       nguoiDuyet: (r[6] || "").trim(),
       ghiChu: (r[7] || "").trim(),
+      toDoi: (r[8] || "").trim(),
     });
   }
   const webIdSet = new Set(accounts.map((a) => a.maNv));
@@ -1503,13 +1534,21 @@ export async function buildFactoryBootstrap(
   });
 
   return {
-    user,
-    permissions: {
-      canManage: isManagerRole(user.vaiTro),
-      canTech: isTechRole(user.vaiTro),
-      canSlice: isSlicerRole(user.vaiTro),
-      isBoss: isTopBossRole(user.vaiTro),
+    user: {
+      maNv: teamContext.maNv,
+      tenNv: teamContext.tenNv,
+      vaiTro: teamContext.vaiTro,
     },
+    permissions: {
+      canManage: teamContext.isManager,
+      canTech: isTechRole(teamContext.vaiTro),
+      canSlice: teamContext.canFillProjectFiles,
+      isBoss: teamContext.isBoss,
+      canCreateOrEditProject: teamContext.canCreateOrEditProject,
+      canFillProjectFiles: teamContext.canFillProjectFiles,
+    },
+    teams,
+    teamContext,
     stats,
     machines: snapshot.machines,
     printOptionsByCluster,

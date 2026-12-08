@@ -1,29 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser, isManagerRole, isSlicerRole } from "@/lib/auth";
 import { upsertClusterAllocations } from "@/lib/allocations";
+import { getCurrentUser } from "@/lib/auth";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
-import { parseProjectRows } from "@/lib/factory";
+import { parseAllocationRows, parseProjectRows } from "@/lib/factory";
 import { deductAndAllocateStatuePlastic } from "@/lib/plastic";
 import {
   appendAuditLog,
   appendRows,
   batchUpdateCells,
-  CellValue,
+  type CellValue,
   getTabRows,
   getVnNowParts,
 } from "@/lib/sheets";
+import {
+  canSlicerModifyStatueFiles,
+  loadLiveUserTeamContext,
+} from "@/lib/teams";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  if (!isSlicerRole(user.vaiTro)) {
-    return NextResponse.json(
-      { error: "Chỉ Kỹ sư slicing / TBP / Trưởng ca được tạo mới File Dự án" },
-      { status: 403 }
-    );
-  }
 
   try {
+    const { ctx } = await loadLiveUserTeamContext(user, true);
+    if (!ctx.canFillProjectFiles) {
+      return NextResponse.json(
+        { error: "Chỉ TBP / Quản lý được tạo dự án và Kỹ sư Slicing được thêm file in" },
+        { status: 403 }
+      );
+    }
+
     const body = (await req.json()) as {
       duAn?: string;
       cumChiTiet?: string;
@@ -34,32 +40,14 @@ export async function POST(req: NextRequest) {
       khoiLuongNhuaKg?: number | string;
       maVtNhua?: string;
       clusters?: ClusterTab[];
+      toDoi?: string;
+      slicerMaNv?: string;
+      slicerTenNv?: string;
     };
+
     const duAn = String(body.duAn || "").trim();
     const cumChiTiet = String(body.cumChiTiet || "").trim();
     const filesText = String(body.filesText || "");
-    const ngayGiaoHang = String(body.ngayGiaoHang || "").trim();
-    const soBanNhanBan = Math.max(1, Math.min(20, Number(body.soBanNhanBan || 1)));
-    const ghiChu = String(body.ghiChu || "").trim();
-    const rawKg = body.khoiLuongNhuaKg;
-    const khoiLuongNhuaKg =
-      rawKg === undefined || rawKg === "" ? 0 : Number(rawKg);
-    if (!Number.isFinite(khoiLuongNhuaKg) || khoiLuongNhuaKg < 0) {
-      return NextResponse.json(
-        { error: "Khối lượng nhựa của tượng không hợp lệ" },
-        { status: 400 }
-      );
-    }
-    const maVtNhua = String(body.maVtNhua || "NHUA-1KG").trim() || "NHUA-1KG";
-    const validClusters = (Array.isArray(body.clusters) ? body.clusters : []).filter(
-      (c): c is ClusterTab => CLUSTER_TABS.includes(c as ClusterTab)
-    );
-    if (validClusters.length > 0 && !isManagerRole(user.vaiTro)) {
-      return NextResponse.json(
-        { error: "Chỉ Trưởng Bộ phận / Quản lý / Trưởng ca được gán cụm máy" },
-        { status: 403 }
-      );
-    }
 
     const rawNames = Array.from(
       new Set(
@@ -78,6 +66,77 @@ export async function POST(req: NextRequest) {
     }
 
     const existingRows = parseProjectRows(await getTabRows("Dự án", true));
+
+    let ngayGiaoHang = "";
+    let soBanNhanBan = 1;
+    let ghiChu = "";
+    let khoiLuongNhuaKg = 0;
+    let maVtNhua = "NHUA-1KG";
+    let validClusters: ClusterTab[] = [];
+    let hasAllocationPatch = false;
+
+    if (ctx.isBoss) {
+      ngayGiaoHang = String(body.ngayGiaoHang || "").trim();
+      soBanNhanBan = Math.max(1, Math.min(20, Number(body.soBanNhanBan || 1)));
+      ghiChu = String(body.ghiChu || "").trim();
+      const rawKg = body.khoiLuongNhuaKg;
+      khoiLuongNhuaKg = rawKg === undefined || rawKg === "" ? 0 : Number(rawKg);
+      if (!Number.isFinite(khoiLuongNhuaKg) || khoiLuongNhuaKg < 0) {
+        return NextResponse.json(
+          { error: "Khối lượng nhựa của tượng không hợp lệ" },
+          { status: 400 }
+        );
+      }
+      maVtNhua = String(body.maVtNhua || "NHUA-1KG").trim() || "NHUA-1KG";
+      validClusters = (Array.isArray(body.clusters) ? body.clusters : []).filter(
+        (c): c is ClusterTab => CLUSTER_TABS.includes(c as ClusterTab)
+      );
+      hasAllocationPatch =
+        validClusters.length > 0 ||
+        Boolean(body.toDoi?.trim()) ||
+        Boolean(body.slicerMaNv?.trim());
+    } else {
+      // Kỹ sư Slicing: STRICTLY add files to an existing assigned statue only
+      if (rawNames.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Kỹ sư Slicing chỉ được thêm file in, không được tạo hoặc thao tác dự án trống",
+          },
+          { status: 403 }
+        );
+      }
+      const statueExists = existingRows.some(
+        (p) => p.duAn === duAn && p.cumChiTiet === cumChiTiet
+      );
+      if (!statueExists) {
+        return NextResponse.json(
+          {
+            error:
+              "Chỉ TBP / Quản lý được tạo Dự án / Tượng mới. Kỹ sư Slicing chỉ thêm file vào tượng đã được giao.",
+          },
+          { status: 403 }
+        );
+      }
+
+      const allocRows = parseAllocationRows(
+        await getTabRows("Phân bổ Cụm máy", true)
+      );
+      const alloc = allocRows.find(
+        (a) => a.duAn === duAn && a.cumChiTiet === cumChiTiet
+      );
+      const check = canSlicerModifyStatueFiles(ctx, alloc || { cumChiTiet });
+      if (!check.ok) {
+        return NextResponse.json({ error: check.error }, { status: 403 });
+      }
+      // Inherit deadline and notes from existing statue rows
+      const firstRow = existingRows.find(
+        (p) => p.duAn === duAn && p.cumChiTiet === cumChiTiet
+      );
+      ngayGiaoHang = firstRow?.ngayGiaoHang || "";
+      ghiChu = firstRow?.ghiChu || "";
+    }
+
     const existingKeys = new Set(
       existingRows
         .filter((p) => p.tenFile)
@@ -91,7 +150,7 @@ export async function POST(req: NextRequest) {
     let skipped = 0;
 
     if (rawNames.length === 0) {
-      // Create empty project/statue shell(s) in "Chờ nhập file" status
+      // Empty project/statue shell(s) in "Chờ nhập file" status (TBP / Quản lý only)
       for (let copy = 1; copy <= soBanNhanBan; copy++) {
         const targetCum =
           soBanNhanBan > 1 ? `${cumChiTiet} (${copy})` : cumChiTiet;
@@ -110,13 +169,13 @@ export async function POST(req: NextRequest) {
         r[3] = "Chờ nhập file";
         r[6] = "Chưa hoàn thành";
         r[7] = ghiChu;
-        r[16] = user.tenNv;
+        r[16] = ctx.tenNv;
         r[19] = ngayGiaoHang;
         r[20] = soBanNhanBan > 1 ? soBanNhanBan : "";
         rowsToAppend.push(r);
       }
 
-      if (rowsToAppend.length === 0 && validClusters.length === 0) {
+      if (rowsToAppend.length === 0 && !hasAllocationPatch) {
         return NextResponse.json(
           { error: "Dự án / Tên tượng này đã tồn tại" },
           { status: 409 }
@@ -137,9 +196,16 @@ export async function POST(req: NextRequest) {
             (!p.tenFile || p.trangThai === "Chờ nhập file")
         );
         const primaryPlaceholder = placeholders[0];
+        const existingCumRow = existingRows.find(
+          (p) => p.duAn === duAn && p.cumChiTiet === targetCum
+        );
         const effectiveNgayGiao =
-          ngayGiaoHang || primaryPlaceholder?.ngayGiaoHang || "";
-        const effectiveGhiChu = ghiChu || primaryPlaceholder?.ghiChu || "";
+          ngayGiaoHang ||
+          primaryPlaceholder?.ngayGiaoHang ||
+          existingCumRow?.ngayGiaoHang ||
+          "";
+        const effectiveGhiChu =
+          ghiChu || primaryPlaceholder?.ghiChu || existingCumRow?.ghiChu || "";
 
         const newFilesForCum: string[] = [];
         for (const tenFile of rawNames) {
@@ -164,7 +230,7 @@ export async function POST(req: NextRequest) {
           r[5] = tenFile;
           r[6] = "Chưa hoàn thành";
           r[7] = effectiveGhiChu;
-          r[13] = user.tenNv;
+          r[13] = ctx.tenNv;
           r[16] = creatorName;
           r[19] = effectiveNgayGiao;
           r[20] = soBanNhanBan > 1 ? soBanNhanBan : "";
@@ -176,7 +242,7 @@ export async function POST(req: NextRequest) {
           cellUpdates.push({
             range: `'Dự án'!A${primaryPlaceholder.rowNum}:U${primaryPlaceholder.rowNum}`,
             values: [
-              buildRow(firstFile, primaryPlaceholder.nguoiTao || user.tenNv),
+              buildRow(firstFile, primaryPlaceholder.nguoiTao || ctx.tenNv),
             ],
           });
           addedFilesCount += 1;
@@ -189,12 +255,12 @@ export async function POST(req: NextRequest) {
           }
 
           for (const tenFile of newFilesForCum.slice(1)) {
-            rowsToAppend.push(buildRow(tenFile, user.tenNv));
+            rowsToAppend.push(buildRow(tenFile, ctx.tenNv));
             addedFilesCount += 1;
           }
         } else {
           for (const tenFile of newFilesForCum) {
-            rowsToAppend.push(buildRow(tenFile, user.tenNv));
+            rowsToAppend.push(buildRow(tenFile, ctx.tenNv));
             addedFilesCount += 1;
           }
         }
@@ -217,13 +283,13 @@ export async function POST(req: NextRequest) {
 
     const createdCums = Array.from(createdCumsSet);
     const plasticRes =
-      khoiLuongNhuaKg > 0 && createdCums.length > 0
+      ctx.isBoss && khoiLuongNhuaKg > 0 && createdCums.length > 0
         ? await deductAndAllocateStatuePlastic({
             duAn,
             statueNames: createdCums,
             kgPerStatue: khoiLuongNhuaKg,
             maVt: maVtNhua,
-            nguoiLap: user.tenNv,
+            nguoiLap: ctx.tenNv,
           })
         : { totalDeductedKg: 0, maVt: "", kgEach: 0 };
 
@@ -233,14 +299,18 @@ export async function POST(req: NextRequest) {
         : Array.from({ length: soBanNhanBan }, (_, i) =>
             soBanNhanBan > 1 ? `${cumChiTiet} (${i + 1})` : cumChiTiet
           );
+
     const allocRes =
-      validClusters.length > 0
+      ctx.isBoss && hasAllocationPatch
         ? await upsertClusterAllocations({
             duAn,
             statueNames: statuesToAllocate,
-            clusters: validClusters,
-            nguoiGan: user.tenNv,
-            ghiChu: "Gán cụm khi tạo dự án",
+            clusters: validClusters.length > 0 ? validClusters : undefined,
+            nguoiGan: ctx.tenNv,
+            ghiChu: "Gán tổ & cụm khi tạo dự án",
+            toDoi: body.toDoi,
+            slicerMaNv: body.slicerMaNv,
+            slicerTenNv: body.slicerTenNv,
           })
         : { updatedCount: 0, clusterStr: "" };
 
@@ -248,7 +318,9 @@ export async function POST(req: NextRequest) {
     if (ghiChu) noteParts.push(ghiChu);
     if (skipped > 0) noteParts.push(`Bỏ qua ${skipped} mục trùng`);
     if (allocRes.updatedCount > 0) {
-      noteParts.push(`Gán cụm: ${allocRes.clusterStr}`);
+      noteParts.push(
+        `Gán: ${allocRes.clusterStr}${body.toDoi ? ` | Tổ: ${body.toDoi}` : ""}`
+      );
     }
     if (plasticRes.totalDeductedKg > 0) {
       noteParts.push(
@@ -269,7 +341,7 @@ export async function POST(req: NextRequest) {
           ? createdCums.join(", ")
           : rawNames.slice(0, 5).join(", ") + (rawNames.length > 5 ? "..." : ""),
       trangThaiMoi: rawNames.length === 0 ? "Chờ nhập file" : "Chờ in",
-      nguoiThucHien: user.tenNv,
+      nguoiThucHien: ctx.tenNv,
       ghiChu: noteParts.join(" | "),
     });
 
@@ -287,7 +359,11 @@ export async function POST(req: NextRequest) {
       plasticDeductedKg: plasticRes.totalDeductedKg,
       allocatedClusters: allocRes.clusterStr,
       message: `${mainMsg}${
-        allocRes.updatedCount > 0 ? ` • Đã gán ${allocRes.clusterStr}` : ""
+        allocRes.updatedCount > 0
+          ? ` • Đã gán ${allocRes.clusterStr}${
+              body.toDoi ? ` (${body.toDoi})` : ""
+            }`
+          : ""
       }${
         plasticRes.totalDeductedKg > 0
           ? ` • Đã trừ ${plasticRes.totalDeductedKg} Kg (${plasticRes.maVt})`
@@ -305,20 +381,119 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  if (!isSlicerRole(user.vaiTro)) {
-    return NextResponse.json(
-      { error: "Chỉ Kỹ sư slicing / TBP / Trưởng ca được sửa dòng Dự án" },
-      { status: 403 }
-    );
-  }
 
   try {
+    const { ctx } = await loadLiveUserTeamContext(user, true);
+    if (!ctx.isBoss) {
+      return NextResponse.json(
+        { error: "Chỉ TBP / Quản lý mới có quyền chỉnh sửa thông tin dự án / tượng" },
+        { status: 403 }
+      );
+    }
+
     const body = (await req.json()) as {
+      mode?: "row" | "statue";
       rowNum?: number;
       trangThai?: string;
       ngayGiaoHang?: string;
       ghiChu?: string;
+      duAn?: string;
+      cumChiTiet?: string;
+      clusters?: ClusterTab[];
+      toDoi?: string;
+      slicerMaNv?: string;
+      slicerTenNv?: string;
+      addPlasticKg?: number | string;
+      maVtNhua?: string;
     };
+
+    const vn = getVnNowParts();
+
+    if (body.mode === "statue") {
+      const duAn = String(body.duAn || "").trim();
+      const cumChiTiet = String(body.cumChiTiet || "").trim();
+      if (!duAn || !cumChiTiet) {
+        return NextResponse.json(
+          { error: "Thiếu Dự án hoặc Tên tượng" },
+          { status: 400 }
+        );
+      }
+
+      const existingRows = parseProjectRows(await getTabRows("Dự án", true));
+      const matchedRows = existingRows.filter(
+        (p) => p.duAn === duAn && p.cumChiTiet === cumChiTiet
+      );
+      if (matchedRows.length === 0) {
+        return NextResponse.json(
+          { error: "Không tìm thấy tượng trong Dự án" },
+          { status: 404 }
+        );
+      }
+
+      const updates: Array<{ range: string; values: CellValue[][] }> = [];
+      for (const r of matchedRows) {
+        if (body.ghiChu !== undefined) {
+          updates.push({
+            range: `'Dự án'!H${r.rowNum}`,
+            values: [[body.ghiChu.trim()]],
+          });
+        }
+        if (body.ngayGiaoHang !== undefined) {
+          updates.push({
+            range: `'Dự án'!T${r.rowNum}`,
+            values: [[body.ngayGiaoHang.trim()]],
+          });
+        }
+      }
+      if (updates.length > 0) {
+        await batchUpdateCells(updates, ["Dự án"]);
+      }
+
+      const validClusters = (
+        Array.isArray(body.clusters) ? body.clusters : []
+      ).filter((c): c is ClusterTab => CLUSTER_TABS.includes(c as ClusterTab));
+
+      await upsertClusterAllocations({
+        duAn,
+        statueNames: [cumChiTiet],
+        clusters: validClusters.length > 0 ? validClusters : undefined,
+        nguoiGan: ctx.tenNv,
+        ghiChu: "Sửa thông tin tượng",
+        toDoi: body.toDoi,
+        slicerMaNv: body.slicerMaNv,
+        slicerTenNv: body.slicerTenNv,
+      });
+
+      const addKg = Number(body.addPlasticKg || 0);
+      if (Number.isFinite(addKg) && addKg > 0) {
+        await deductAndAllocateStatuePlastic({
+          duAn,
+          statueNames: [cumChiTiet],
+          kgPerStatue: addKg,
+          maVt: body.maVtNhua,
+          nguoiLap: ctx.tenNv,
+        });
+      }
+
+      await appendAuditLog({
+        nghiepVu: "Cập nhật Tượng Dự án",
+        khuVuc: cumChiTiet,
+        doiTuong: `${matchedRows.length} dòng`,
+        duAn,
+        trangThaiMoi: body.toDoi ? `Tổ: ${body.toDoi}` : "Đã cập nhật",
+        nguoiThucHien: ctx.tenNv,
+        ghiChu: `Cập nhật lúc ${vn.dateTimeStr}${
+          addKg > 0 ? ` | Cấp thêm ${addKg} Kg nhựa` : ""
+        }`,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: `Đã cập nhật tượng "${cumChiTiet}" (${duAn})`,
+      });
+    }
+
+    // Single-row edit
     const rowNum = Number(body.rowNum || 0);
     if (!rowNum) {
       return NextResponse.json({ error: "Thiếu rowNum" }, { status: 400 });
@@ -354,14 +529,13 @@ export async function PATCH(req: NextRequest) {
     }
 
     await batchUpdateCells(updates, ["Dự án"]);
-    const vn = getVnNowParts();
     await appendAuditLog({
       nghiepVu: "Cập nhật File Dự án",
       khuVuc: target.cumChiTiet,
-      doiTuong: target.tenFile,
+      doiTuong: target.tenFile || "(Chờ nhập file)",
       duAn: target.duAn,
       trangThaiMoi: body.trangThai?.trim() || target.trangThai,
-      nguoiThucHien: user.tenNv,
+      nguoiThucHien: ctx.tenNv,
       ghiChu: `Cập nhật lúc ${vn.dateTimeStr}`,
     });
 
@@ -377,14 +551,16 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  if (!isSlicerRole(user.vaiTro)) {
-    return NextResponse.json(
-      { error: "Chỉ Kỹ sư slicing / TBP / Trưởng ca được xóa file Dự án" },
-      { status: 403 }
-    );
-  }
 
   try {
+    const { ctx } = await loadLiveUserTeamContext(user, true);
+    if (!ctx.isBoss) {
+      return NextResponse.json(
+        { error: "Chỉ TBP / Quản lý mới được xóa dòng Dự án" },
+        { status: 403 }
+      );
+    }
+
     const body = (await req.json()) as { rowNum?: number };
     const rowNum = Number(body.rowNum || 0);
     if (!rowNum) {
@@ -401,7 +577,7 @@ export async function DELETE(req: NextRequest) {
       [
         {
           range: `'Dự án'!C${rowNum}:D${rowNum}`,
-          values: [[`DEL_${target.tenFile}`, "Đã xóa"]],
+          values: [[`DEL_${target.tenFile || "EMPTY"}`, "Đã xóa"]],
         },
       ],
       ["Dự án"]
@@ -411,14 +587,17 @@ export async function DELETE(req: NextRequest) {
     await appendAuditLog({
       nghiepVu: "Xóa File Dự án",
       khuVuc: target.cumChiTiet,
-      doiTuong: target.tenFile,
+      doiTuong: target.tenFile || "(Chờ nhập file)",
       duAn: target.duAn,
       trangThaiMoi: "Đã xóa",
-      nguoiThucHien: user.tenNv,
+      nguoiThucHien: ctx.tenNv,
       ghiChu: `Xóa lúc ${vn.dateTimeStr}`,
     });
 
-    return NextResponse.json({ ok: true, message: `Đã xóa file ${target.tenFile}` });
+    return NextResponse.json({
+      ok: true,
+      message: `Đã xóa ${target.tenFile || target.cumChiTiet}`,
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Lỗi xóa file dự án" },

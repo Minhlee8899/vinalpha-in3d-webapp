@@ -6,14 +6,15 @@ import {
   batchUpdateCells,
   getVnNowParts,
 } from "@/lib/sheets";
-import { getCurrentUser, hashPin, isManagerRole, ROLE_OPTIONS } from "@/lib/auth";
+import { getCurrentUser, hashPin, isManagerRole, isTopBossRole, ROLE_OPTIONS } from "@/lib/auth";
+import { loadTeamsSafe, saveTeamsList } from "@/lib/teams";
 
 export async function GET() {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
 
   try {
-    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "H", true);
+    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true);
     const webRows = data["Tài khoản Web"] || [];
     const nvRows = data["Nhân viên"] || [];
 
@@ -30,6 +31,7 @@ export async function GET() {
         ngayTao: (r[5] || "").trim(),
         nguoiDuyet: (r[6] || "").trim(),
         ghiChu: (r[7] || "").trim(),
+        toDoi: (r[8] || "").trim(),
       });
     }
 
@@ -70,17 +72,24 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       maNv?: string;
-      action?: "approve" | "lock" | "unlock" | "reset_pin" | "set_role";
+      action?: "approve" | "lock" | "unlock" | "reset_pin" | "set_role" | "set_team";
       newPin?: string;
       vaiTro?: string;
+      toDoi?: string;
     };
     const maNv = String(body.maNv || "").trim();
     const action = body.action;
     if (!maNv || !action) {
       return NextResponse.json({ error: "Thiếu thông tin" }, { status: 400 });
     }
+    if (action === "set_team" && !isTopBossRole(user.vaiTro)) {
+      return NextResponse.json(
+        { error: "Chỉ TBP / Quản lý mới được gán Tổ đội cho nhân sự" },
+        { status: 403 }
+      );
+    }
 
-    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "H", true);
+    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true);
     const webRows = data["Tài khoản Web"] || [];
     const nvRows = data["Nhân viên"] || [];
 
@@ -167,9 +176,43 @@ export async function PATCH(req: NextRequest) {
           values: [[vaiTro]],
         });
       }
+    } else if (action === "set_team") {
+      const targetTeamName = String(body.toDoi || "").trim();
+      updates.push({
+        range: `'Tài khoản Web'!I${rowIdx}`,
+        values: [[targetTeamName]],
+      });
+      const teams = await loadTeamsSafe(true);
+      const selectedTeamNames = new Set(
+        targetTeamName
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const updatedTeams = teams.map((t) => {
+        const shouldContain = selectedTeamNames.has(t.tenTo.trim().toLowerCase());
+        const nextMembers = shouldContain
+          ? Array.from(new Set([...t.memberMaNvs, maNv]))
+          : t.memberMaNvs.filter((m) => m !== maNv);
+        return {
+          ...t,
+          memberMaNvs: nextMembers,
+          updatedAt: vn.dateTimeStr,
+        };
+      });
+      await saveTeamsList(updatedTeams);
+      await appendAuditLog({
+        nghiepVu: "Xếp Tổ đội nhân sự",
+        khuVuc: "Nhân sự",
+        doiTuong: `${tenNv} (${maNv})`,
+        trangThaiMoi: targetTeamName || "Chưa xếp tổ",
+        nguoiThucHien: user.tenNv,
+      });
     }
 
-    await batchUpdateCells(updates, ["Tài khoản Web", "Nhân viên"]);
+    if (updates.length > 0) {
+      await batchUpdateCells(updates, ["Tài khoản Web", "Nhân viên"]);
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(

@@ -11,6 +11,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { AllocationRow, ProjectRow } from "@/lib/factory";
+import {
+  canSlicerModifyStatueFiles,
+  type TeamInfo,
+  type UserTeamContext,
+} from "@/lib/team-rules";
 import type { MaterialItem } from "./AdminTab";
 import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
@@ -20,6 +25,10 @@ interface SearchTabProps {
   projectNames: string[];
   materials?: MaterialItem[];
   allocations?: AllocationRow[];
+  teams?: TeamInfo[];
+  slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  teamContext?: UserTeamContext | null;
+  isBoss?: boolean;
   canManage: boolean;
   canSlice: boolean;
   onTriggerReprint: (prefill: {
@@ -70,6 +79,10 @@ export function SearchTab({
   projectNames,
   materials,
   allocations,
+  teams = [],
+  slicerAccounts = [],
+  teamContext = null,
+  isBoss = false,
   canManage,
   canSlice,
   onTriggerReprint,
@@ -229,14 +242,14 @@ export function SearchTab({
             </p>
           </div>
 
-          {canSlice && (
+          {(isBoss || canSlice) && (
             <button
               type="button"
               onClick={() => setShowAdd(true)}
               className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:bg-blue-700"
             >
               <Plus className="h-3.5 w-3.5" />
-              Thêm File
+              {isBoss ? "Thêm Dự án / File" : "Điền File in"}
             </button>
           )}
         </div>
@@ -489,7 +502,20 @@ export function SearchTab({
 
                   {validPhotos.length > 1 && <PhotoStrip items={validPhotos} />}
 
-                  {!item.tenFile && canSlice && (
+                  {!item.tenFile &&
+                    (isBoss ||
+                      (canSlice &&
+                        (!teamContext ||
+                          canSlicerModifyStatueFiles(
+                            teamContext,
+                            allocations?.find(
+                              (a) =>
+                                a.duAn.trim().toLowerCase() ===
+                                  item.duAn.trim().toLowerCase() &&
+                                a.cumChiTiet.trim().toLowerCase() ===
+                                  item.cumChiTiet.trim().toLowerCase()
+                            )
+                          ).ok))) && (
                     <div className="flex justify-end pt-1">
                       <button
                         type="button"
@@ -547,6 +573,10 @@ export function SearchTab({
         projectNames={projectNames}
         materials={materials}
         allocations={allocations}
+        teams={teams}
+        slicerAccounts={slicerAccounts}
+        teamContext={teamContext}
+        isBoss={isBoss}
         canManage={canManage}
         defaultDuAn={prefillTarget?.duAn ?? (selectedProject || undefined)}
         defaultCum={

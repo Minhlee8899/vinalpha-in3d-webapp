@@ -1,13 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { INFLOW_TYPES, loadFactorySnapshot, OUTFLOW_TYPES } from "@/lib/factory";
+import {
+  clusterTabFromMachine,
+  INFLOW_TYPES,
+  loadFactorySnapshot,
+  OUTFLOW_TYPES,
+  parseAllocationRows,
+} from "@/lib/factory";
 import {
   appendAuditLog,
   appendRow,
+  getTabRows,
   getVnNowParts,
   parseViNumber,
   shortUid,
 } from "@/lib/sheets";
+import {
+  canUserAccessCluster,
+  canUserOperateStatue,
+  loadLiveUserTeamContext,
+} from "@/lib/teams";
 import { notifyLowStock } from "@/lib/telegram";
 
 function inventoryIdPrefix(loaiPhieu: string): string {
@@ -135,6 +147,30 @@ export async function POST(req: NextRequest) {
       maVt = "";
       if (cumChiTiet && !ghiChu.includes("|")) {
         storedGhiChu = `${ghiChu} | ${cumChiTiet}`;
+      }
+      const machineName = ghiChu.split("|")[0]?.trim() || ghiChu;
+      const targetStatue = cumChiTiet || ghiChu.split("|")[1]?.trim() || "";
+      const machineCluster = clusterTabFromMachine(machineName);
+      const [{ ctx }, allocSheetRows] = await Promise.all([
+        loadLiveUserTeamContext(user, true),
+        getTabRows("Phân bổ Cụm máy", true),
+      ]);
+      const clusterCheck = canUserAccessCluster(ctx, machineCluster);
+      if (!clusterCheck.ok) {
+        return NextResponse.json({ error: clusterCheck.error }, { status: 403 });
+      }
+      if (targetStatue) {
+        const allocRows = parseAllocationRows(allocSheetRows);
+        const alloc = allocRows.find(
+          (a) => a.duAn === doiTuong && a.cumChiTiet === targetStatue
+        );
+        const statueCheck = canUserOperateStatue(
+          ctx,
+          alloc || { cumChiTiet: targetStatue }
+        );
+        if (!statueCheck.ok) {
+          return NextResponse.json({ error: statueCheck.error }, { status: 403 });
+        }
       }
     } else if (loaiPhieu === "Chia nhựa cho Cụm") {
       if (!doiTuong || !ghiChu) {

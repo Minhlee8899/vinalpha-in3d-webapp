@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { loadFactorySnapshot } from "@/lib/factory";
+import { loadFactorySnapshot, parseAllocationRows } from "@/lib/factory";
 import {
   appendAuditLog,
   appendRow,
@@ -8,6 +8,11 @@ import {
   getVnNowParts,
   shortUid,
 } from "@/lib/sheets";
+import {
+  canUserAccessCluster,
+  canUserOperateStatue,
+  loadLiveUserTeamContext,
+} from "@/lib/teams";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
@@ -36,12 +41,39 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const snapshot = await loadFactorySnapshot(true);
+    const [snapshot, { ctx }] = await Promise.all([
+      loadFactorySnapshot(true),
+      loadLiveUserTeamContext(user, true),
+    ]);
     const machine = snapshot.machines.find(
       (m) => m.id === machineId || m.tenMay === machineId
     );
     if (!machine) {
       return NextResponse.json({ error: "Không tìm thấy máy" }, { status: 404 });
+    }
+    const clusterCheck = canUserAccessCluster(ctx, machine.cum);
+    if (!clusterCheck.ok) {
+      return NextResponse.json({ error: clusterCheck.error }, { status: 403 });
+    }
+    const allocRows = parseAllocationRows(snapshot.data["Phân bổ Cụm máy"] || []);
+    const alloc1 = allocRows.find(
+      (a) => a.duAn === duAn && a.cumChiTiet === cumChiTiet
+    );
+    const statueCheck1 = canUserOperateStatue(ctx, alloc1 || { cumChiTiet });
+    if (!statueCheck1.ok) {
+      return NextResponse.json({ error: statueCheck1.error }, { status: 403 });
+    }
+    if (machine.cum === "IEMAI" && chayDau2 && cumDau2) {
+      const alloc2 = allocRows.find(
+        (a) => a.duAn === duAn && a.cumChiTiet === cumDau2
+      );
+      const statueCheck2 = canUserOperateStatue(
+        ctx,
+        alloc2 || { cumChiTiet: cumDau2 }
+      );
+      if (!statueCheck2.ok) {
+        return NextResponse.json({ error: statueCheck2.error }, { status: 403 });
+      }
     }
     if (machine.status === "Đang in") {
       return NextResponse.json(

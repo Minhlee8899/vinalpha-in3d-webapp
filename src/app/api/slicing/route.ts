@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, isSlicerRole } from "@/lib/auth";
-import { loadFactorySnapshot } from "@/lib/factory";
+import { loadFactorySnapshot, parseAllocationRows } from "@/lib/factory";
 import { appendAuditLog, batchUpdateCells, getVnNowParts } from "@/lib/sheets";
+import {
+  canSlicerModifyStatueFiles,
+  loadLiveUserTeamContext,
+} from "@/lib/teams";
 import { notifySlicingResult } from "@/lib/telegram";
 
 export async function GET() {
@@ -56,10 +60,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Thiếu rowNum" }, { status: 400 });
     }
 
-    const snapshot = await loadFactorySnapshot(true);
+    const [snapshot, { ctx }] = await Promise.all([
+      loadFactorySnapshot(true),
+      loadLiveUserTeamContext(user, true),
+    ]);
     const row = snapshot.projectRows.find((p) => p.rowNum === rowNum);
     if (!row) {
       return NextResponse.json({ error: "Không tìm thấy dòng file cắt" }, { status: 404 });
+    }
+    const allocRows = parseAllocationRows(snapshot.data["Phân bổ Cụm máy"] || []);
+    const alloc = allocRows.find(
+      (a) => a.duAn === row.duAn && a.cumChiTiet === row.cumChiTiet
+    );
+    const sliceCheck = canSlicerModifyStatueFiles(
+      ctx,
+      alloc || { cumChiTiet: row.cumChiTiet }
+    );
+    if (!sliceCheck.ok) {
+      return NextResponse.json({ error: sliceCheck.error }, { status: 403 });
     }
 
     const vn = getVnNowParts();

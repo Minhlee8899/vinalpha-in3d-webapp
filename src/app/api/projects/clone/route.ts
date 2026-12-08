@@ -1,22 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser, isManagerRole, isSlicerRole } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { upsertClusterAllocations } from "@/lib/allocations";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import { parseProjectRows } from "@/lib/factory";
 import { deductAndAllocateStatuePlastic } from "@/lib/plastic";
 import { appendAuditLog, appendRows, type CellValue, getTabRows } from "@/lib/sheets";
+import { loadLiveUserTeamContext } from "@/lib/teams";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  if (!isSlicerRole(user.vaiTro)) {
-    return NextResponse.json(
-      { error: "Chỉ Kỹ sư slicing / TBP / Trưởng ca được nhân bản cụm" },
-      { status: 403 }
-    );
-  }
 
   try {
+    const { ctx } = await loadLiveUserTeamContext(user, true);
+    if (!ctx.isBoss) {
+      return NextResponse.json(
+        { error: "Chỉ TBP / Quản lý mới được nhân bản cụm tượng" },
+        { status: 403 }
+      );
+    }
+
     const body = (await req.json()) as {
       duAn?: string;
       sourceCum?: string;
@@ -26,6 +29,9 @@ export async function POST(req: NextRequest) {
       khoiLuongNhuaKg?: number | string;
       maVtNhua?: string;
       clusters?: ClusterTab[];
+      toDoi?: string;
+      slicerMaNv?: string;
+      slicerTenNv?: string;
     };
     const duAn = String(body.duAn || "").trim();
     const sourceCum = String(body.sourceCum || "").trim();
@@ -45,12 +51,10 @@ export async function POST(req: NextRequest) {
     const validClusters = (Array.isArray(body.clusters) ? body.clusters : []).filter(
       (c): c is ClusterTab => CLUSTER_TABS.includes(c as ClusterTab)
     );
-    if (validClusters.length > 0 && !isManagerRole(user.vaiTro)) {
-      return NextResponse.json(
-        { error: "Chỉ Trưởng Bộ phận / Quản lý / Trưởng ca được gán cụm máy" },
-        { status: 403 }
-      );
-    }
+    const hasAllocationPatch =
+      validClusters.length > 0 ||
+      Boolean(body.toDoi?.trim()) ||
+      Boolean(body.slicerMaNv?.trim());
 
     if (!duAn || !sourceCum || !targetCum) {
       return NextResponse.json(
@@ -126,16 +130,18 @@ export async function POST(req: NextRequest) {
           })
         : { totalDeductedKg: 0, maVt: "", kgEach: 0 };
 
-    const allocRes =
-      validClusters.length > 0
-        ? await upsertClusterAllocations({
-            duAn,
-            statueNames: [targetCum],
-            clusters: validClusters,
-            nguoiGan: user.tenNv,
-            ghiChu: `Gán khi nhân bản từ ${sourceCum}`,
-          })
-        : { updatedCount: 0, clusterStr: "" };
+    const allocRes = hasAllocationPatch
+      ? await upsertClusterAllocations({
+          duAn,
+          statueNames: [targetCum],
+          clusters: validClusters.length > 0 ? validClusters : undefined,
+          nguoiGan: ctx.tenNv,
+          ghiChu: `Gán khi nhân bản từ ${sourceCum}`,
+          toDoi: body.toDoi,
+          slicerMaNv: body.slicerMaNv,
+          slicerTenNv: body.slicerTenNv,
+        })
+      : { updatedCount: 0, clusterStr: "" };
 
     await appendAuditLog({
       nghiepVu: "Nhân bản Cụm tượng",

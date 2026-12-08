@@ -16,12 +16,18 @@ import {
 } from "lucide-react";
 import type { ClusterTab } from "@/lib/constants";
 import type { AllocationRow, ProjectRow } from "@/lib/factory";
+import {
+  canSlicerModifyStatueFiles,
+  type TeamInfo,
+  type UserTeamContext,
+} from "@/lib/team-rules";
 import type { MaterialItem } from "./AdminTab";
 import {
   AddProjectFilesModal,
   ClusterAllocationFieldset,
   defaultPlasticMaterialCode,
   StatuePlasticFieldset,
+  TeamAndSlicerFieldset,
 } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
@@ -30,6 +36,10 @@ interface ProjectsManagerViewProps {
   projectNames: string[];
   materials?: MaterialItem[];
   allocations?: AllocationRow[];
+  teams?: TeamInfo[];
+  slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  teamContext?: UserTeamContext | null;
+  isBoss?: boolean;
   canEdit: boolean;
   canManage: boolean;
   onTriggerReprint: (prefill: {
@@ -67,7 +77,11 @@ export function ProjectsManagerView({
   projectFiles,
   projectNames,
   materials,
-  allocations,
+  allocations = [],
+  teams = [],
+  slicerAccounts = [],
+  teamContext = null,
+  isBoss = false,
   canEdit,
   canManage,
   onTriggerReprint,
@@ -87,6 +101,19 @@ export function ProjectsManagerView({
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [editTarget, setEditTarget] = useState<ProjectRow | null>(null);
 
+  // Edit statue modal (TBP / Quản lý only)
+  const [editStatueTarget, setEditStatueTarget] = useState<{
+    duAn: string;
+    cumChiTiet: string;
+  } | null>(null);
+  const [stNgayGiao, setStNgayGiao] = useState("");
+  const [stGhiChu, setStGhiChu] = useState("");
+  const [stToDoi, setStToDoi] = useState("");
+  const [stSlicerMa, setStSlicerMa] = useState("");
+  const [stClusters, setStClusters] = useState<ClusterTab[]>([]);
+  const [stAddPlasticKg, setStAddPlasticKg] = useState("");
+  const [stMaVtNhua, setStMaVtNhua] = useState("NHUA-1KG");
+
   // Clone cluster state
   const [cloneDuAn, setCloneDuAn] = useState(projectNames[0] || "");
   const [cloneSourceCum, setCloneSourceCum] = useState("");
@@ -96,6 +123,8 @@ export function ProjectsManagerView({
   const [cloneKhoiLuongKg, setCloneKhoiLuongKg] = useState("");
   const [cloneMaVtNhua, setCloneMaVtNhua] = useState("NHUA-1KG");
   const [cloneClusters, setCloneClusters] = useState<ClusterTab[]>([]);
+  const [cloneToDoi, setCloneToDoi] = useState("");
+  const [cloneSlicerMa, setCloneSlicerMa] = useState("");
 
   // Edit single file state
   const [editStatus, setEditStatus] = useState("Chờ in");
@@ -129,6 +158,21 @@ export function ProjectsManagerView({
     });
   }, [projectFiles]);
 
+  const allocMap = useMemo(() => {
+    const m = new Map<string, AllocationRow>();
+    for (const a of allocations) {
+      m.set(`${a.duAn} | ${a.cumChiTiet}`, a);
+    }
+    return m;
+  }, [allocations]);
+
+  function canAddFileToStatue(duAn: string, cumChiTiet: string): boolean {
+    if (isBoss) return true;
+    if (!canEdit || !teamContext) return false;
+    const alloc = allocMap.get(`${duAn} | ${cumChiTiet}`);
+    return canSlicerModifyStatueFiles(teamContext, alloc || { cumChiTiet }).ok;
+  }
+
   // Level 2: Cụm chi tiết trong Dự án
   const cumsInProject = useMemo(() => {
     if (!selectedProject) return [];
@@ -142,6 +186,8 @@ export function ProjectsManagerView({
       const isAwaitingFiles = realFiles.length === 0;
       const ht = realFiles.filter((f) => f.trangThai === "Hoàn thành").length;
       const dl = cFiles.find((f) => f.ngayGiaoHang)?.ngayGiaoHang || "";
+      const note = cFiles.find((f) => f.ghiChu)?.ghiChu || "";
+      const alloc = allocMap.get(`${selectedProject} | ${cum}`);
       return {
         cum,
         total: realFiles.length,
@@ -149,9 +195,11 @@ export function ProjectsManagerView({
         ht,
         pct: realFiles.length > 0 ? Math.round((ht * 100) / realFiles.length) : 0,
         ngayGiaoHang: dl,
+        ghiChu: note,
+        alloc,
       };
     });
-  }, [projectFiles, selectedProject]);
+  }, [projectFiles, selectedProject, allocMap]);
 
   // Available source clusters for Clone modal
   const cloneSourceCums = useMemo(() => {
@@ -195,6 +243,7 @@ export function ProjectsManagerView({
     setBusy(true);
     setMsg(null);
     try {
+      const cloneSlicerObj = slicerAccounts.find((s) => s.maNv === cloneSlicerMa);
       const res = await fetch("/api/projects/clone", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -206,7 +255,13 @@ export function ProjectsManagerView({
           ghiChu: cloneGhiChu,
           khoiLuongNhuaKg: parsedKg > 0 ? parsedKg : 0,
           maVtNhua: cloneMaVtNhua,
-          clusters: canManage && cloneClusters.length > 0 ? cloneClusters : undefined,
+          clusters: isBoss && cloneClusters.length > 0 ? cloneClusters : undefined,
+          toDoi: isBoss && cloneToDoi ? cloneToDoi : undefined,
+          slicerMaNv: isBoss && cloneSlicerMa ? cloneSlicerMa : undefined,
+          slicerTenNv:
+            isBoss && cloneSlicerMa
+              ? cloneSlicerObj?.tenNv || cloneSlicerMa
+              : undefined,
         }),
       });
       const json = await res.json();
@@ -216,7 +271,65 @@ export function ProjectsManagerView({
       setCloneGhiChu("");
       setCloneKhoiLuongKg("");
       setCloneClusters([]);
+      setCloneToDoi("");
+      setCloneSlicerMa("");
       setMsg({ type: "ok", text: json.message || "Đã nhân bản cụm tượng" });
+      await onAfterMutate();
+    } catch (err) {
+      setMsg({ type: "err", text: err instanceof Error ? err.message : "Lỗi" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openEditStatueModal(c: (typeof cumsInProject)[number]) {
+    if (!selectedProject) return;
+    setEditStatueTarget({ duAn: selectedProject, cumChiTiet: c.cum });
+    setStNgayGiao(c.ngayGiaoHang || "");
+    setStGhiChu(c.ghiChu || "");
+    setStToDoi(c.alloc?.toDoi || "");
+    setStSlicerMa(c.alloc?.slicerMaNv || "");
+    setStClusters(c.alloc ? [...c.alloc.allowedClusters] : []);
+    setStAddPlasticKg("");
+    setStMaVtNhua(defaultPlasticMaterialCode(materials));
+  }
+
+  async function handleSaveStatueEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editStatueTarget) return;
+    const addKg = stAddPlasticKg.trim() ? Number(stAddPlasticKg) : 0;
+    if (stAddPlasticKg.trim() && (!Number.isFinite(addKg) || addKg <= 0)) {
+      setMsg({ type: "err", text: "Khối lượng nhựa cấp thêm phải lớn hơn 0" });
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const slicerObj = slicerAccounts.find((s) => s.maNv === stSlicerMa);
+      const res = await fetch("/api/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "statue",
+          duAn: editStatueTarget.duAn,
+          cumChiTiet: editStatueTarget.cumChiTiet,
+          ngayGiaoHang: stNgayGiao,
+          ghiChu: stGhiChu,
+          clusters: stClusters,
+          toDoi: stToDoi,
+          slicerMaNv: stSlicerMa,
+          slicerTenNv: slicerObj?.tenNv || stSlicerMa,
+          addPlasticKg: addKg > 0 ? addKg : 0,
+          maVtNhua: stMaVtNhua,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Không sửa được thông tin tượng");
+      setEditStatueTarget(null);
+      setMsg({
+        type: "ok",
+        text: json.message || `Đã cập nhật ${editStatueTarget.cumChiTiet}`,
+      });
       await onAfterMutate();
     } catch (err) {
       setMsg({ type: "err", text: err instanceof Error ? err.message : "Lỗi" });
@@ -402,6 +515,20 @@ export function ProjectsManagerView({
                     )}
                     {c.ngayGiaoHang ? ` • Giao: ${c.ngayGiaoHang}` : ""}
                   </div>
+                  {(c.alloc?.toDoi || c.alloc?.slicerTenNv) && (
+                    <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-bold">
+                      {c.alloc?.toDoi && (
+                        <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-indigo-800">
+                          {c.alloc.toDoi}
+                        </span>
+                      )}
+                      {c.alloc?.slicerTenNv && (
+                        <span className="rounded-full bg-purple-50 border border-purple-200 px-2 py-0.5 text-purple-800">
+                          SL: {c.alloc.slicerTenNv}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <span
@@ -416,21 +543,36 @@ export function ProjectsManagerView({
                   <ChevronRight className="h-4 w-4 text-slate-400" />
                 </div>
               </button>
-              {c.isAwaitingFiles && canEdit && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalPrefill({
-                      duAn: selectedProject,
-                      cum: c.cum !== "(Chung)" ? c.cum : undefined,
-                    });
-                    setShowAddModal(true);
-                  }}
-                  className="shrink-0 rounded-xl bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm active:bg-amber-700"
-                >
-                  + Điền file
-                </button>
-              )}
+              <div className="flex shrink-0 items-center gap-1">
+                {isBoss && c.cum !== "(Chung)" && (
+                  <button
+                    type="button"
+                    onClick={() => openEditStatueModal(c)}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700"
+                  >
+                    Sửa
+                  </button>
+                )}
+                {c.cum !== "(Chung)" && canAddFileToStatue(selectedProject, c.cum) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalPrefill({
+                        duAn: selectedProject,
+                        cum: c.cum,
+                      });
+                      setShowAddModal(true);
+                    }}
+                    className={`rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm ${
+                      c.isAwaitingFiles
+                        ? "bg-amber-600 active:bg-amber-700"
+                        : "bg-blue-600 active:bg-blue-700"
+                    }`}
+                  >
+                    {c.isAwaitingFiles ? "+ Điền file" : "+ File"}
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -513,7 +655,7 @@ export function ProjectsManagerView({
                 {validCount > 1 && <PhotoStrip size="sm" items={filePhotos} />}
 
                 <div className="flex flex-wrap justify-end gap-2 pt-1">
-                  {!item.tenFile && canEdit && (
+                  {!item.tenFile && canAddFileToStatue(item.duAn, item.cumChiTiet) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -545,7 +687,7 @@ export function ProjectsManagerView({
                       In bù
                     </button>
                   )}
-                  {canEdit && (
+                  {isBoss && (
                     <>
                       <button
                         type="button"
@@ -578,13 +720,24 @@ export function ProjectsManagerView({
         </div>
       )}
 
-      {/* AppSheet-style Floating + Button */}
-      {canEdit && (
+      {/* AppSheet-style Floating + Button (TBP / Quản lý hoặc KS Slicing thêm file) */}
+      {(isBoss || canEdit) && (
         <button
           type="button"
-          onClick={() => setShowFabMenu(true)}
+          onClick={() => {
+            if (isBoss) {
+              setShowFabMenu(true);
+            } else {
+              setModalPrefill({
+                duAn: selectedProject || undefined,
+                cum:
+                  selectedCum && selectedCum !== "(Chung)" ? selectedCum : undefined,
+              });
+              setShowAddModal(true);
+            }
+          }}
           className="fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-xl active:scale-95"
-          title="Thêm Dự án / Nhân bản Cụm"
+          title={isBoss ? "Thêm Dự án / Nhân bản Cụm" : "Thêm File in cho Tượng được giao"}
         >
           <Plus className="h-7 w-7" />
         </button>
@@ -646,6 +799,8 @@ export function ProjectsManagerView({
                 setCloneKhoiLuongKg("");
                 setCloneMaVtNhua(defaultPlasticMaterialCode(materials));
                 setCloneClusters([]);
+                setCloneToDoi("");
+                setCloneSlicerMa("");
                 setShowCloneModal(true);
               }}
               className="flex w-full items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-left"
@@ -671,6 +826,10 @@ export function ProjectsManagerView({
         projectNames={projectNames}
         materials={materials}
         allocations={allocations}
+        teams={teams}
+        slicerAccounts={slicerAccounts}
+        teamContext={teamContext}
+        isBoss={isBoss}
         canManage={canManage}
         defaultDuAn={modalPrefill?.duAn ?? (selectedProject || undefined)}
         defaultCum={
@@ -777,12 +936,24 @@ export function ProjectsManagerView({
                 onMaVtChange={setCloneMaVtNhua}
                 materials={materials}
               />
-              {canManage && (
-                <ClusterAllocationFieldset
-                  clusters={cloneClusters}
-                  onChange={setCloneClusters}
-                  canManage={canManage}
-                />
+              {isBoss && (
+                <>
+                  <TeamAndSlicerFieldset
+                    teams={teams}
+                    slicerAccounts={slicerAccounts}
+                    toDoi={cloneToDoi}
+                    onToDoiChange={setCloneToDoi}
+                    slicerMaNv={cloneSlicerMa}
+                    onSlicerChange={setCloneSlicerMa}
+                    onAutoFillClusters={(cls) => setCloneClusters(cls)}
+                    canEdit={isBoss}
+                  />
+                  <ClusterAllocationFieldset
+                    clusters={cloneClusters}
+                    onChange={setCloneClusters}
+                    canManage={isBoss}
+                  />
+                </>
               )}
               <button
                 type="submit"
@@ -858,6 +1029,102 @@ export function ProjectsManagerView({
                 className="flex-1 rounded-xl bg-blue-600 py-2 text-sm font-bold text-white"
               >
                 {busy ? "Đang lưu..." : "Lưu thay đổi"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Sửa Tượng (Chỉ TBP / Quản lý) */}
+      {editStatueTarget && isBoss && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center">
+          <form
+            onSubmit={handleSaveStatueEdit}
+            className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div className="text-xs font-extrabold text-blue-700">
+                  {editStatueTarget.duAn}
+                </div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Sửa Tượng: {editStatueTarget.cumChiTiet}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditStatueTarget(null)}
+                className="rounded-xl bg-slate-100 p-2 text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Ngày giao hàng (dd/mm/yyyy)
+              </label>
+              <input
+                type="text"
+                value={stNgayGiao}
+                onChange={(e) => setStNgayGiao(e.target.value)}
+                placeholder="VD: 15/12/2026"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Ghi chú yêu cầu cho tượng
+              </label>
+              <input
+                type="text"
+                value={stGhiChu}
+                onChange={(e) => setStGhiChu(e.target.value)}
+                placeholder="Ghi chú kỹ thuật / yêu cầu..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            <TeamAndSlicerFieldset
+              teams={teams}
+              slicerAccounts={slicerAccounts}
+              toDoi={stToDoi}
+              onToDoiChange={setStToDoi}
+              slicerMaNv={stSlicerMa}
+              onSlicerChange={setStSlicerMa}
+              onAutoFillClusters={(cls) => setStClusters(cls)}
+              canEdit={isBoss}
+            />
+
+            <ClusterAllocationFieldset
+              clusters={stClusters}
+              onChange={setStClusters}
+              canManage={isBoss}
+            />
+
+            <StatuePlasticFieldset
+              kgValue={stAddPlasticKg}
+              onKgChange={setStAddPlasticKg}
+              maVtValue={stMaVtNhua}
+              onMaVtChange={setStMaVtNhua}
+              materials={materials}
+            />
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditStatueTarget(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+              >
+                {busy ? "Đang lưu..." : "Lưu thay đổi Tượng"}
               </button>
             </div>
           </form>

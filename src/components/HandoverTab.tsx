@@ -15,6 +15,11 @@ import {
   Search,
 } from "lucide-react";
 import type { AllocationRow, ProjectRow } from "@/lib/factory";
+import {
+  canSlicerModifyStatueFiles,
+  type TeamInfo,
+  type UserTeamContext,
+} from "@/lib/team-rules";
 import type { MaterialItem } from "./AdminTab";
 import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoCaptureInput, PhotoStrip, type PhotoItem } from "./ImageWidgets";
@@ -85,6 +90,10 @@ export function HandoverTab({
   projectNames = [],
   materials,
   allocations,
+  teams = [],
+  slicerAccounts = [],
+  teamContext = null,
+  isBoss = false,
   canManageReprint,
   canSlice,
   prefillReprint,
@@ -102,6 +111,10 @@ export function HandoverTab({
   projectNames?: string[];
   materials?: MaterialItem[];
   allocations?: AllocationRow[];
+  teams?: TeamInfo[];
+  slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  teamContext?: UserTeamContext | null;
+  isBoss?: boolean;
   canManageReprint: boolean;
   canSlice: boolean;
   prefillReprint: CompletedFile | null;
@@ -237,12 +250,22 @@ export function HandoverTab({
     const q = query.trim().toLowerCase();
     return projectFiles.filter((p) => {
       if (p.tenFile || p.trangThai !== "Chờ nhập file") return false;
+      if (!isBoss && teamContext) {
+        const alloc = allocations?.find(
+          (a) =>
+            a.duAn.trim().toLowerCase() === p.duAn.trim().toLowerCase() &&
+            a.cumChiTiet.trim().toLowerCase() === p.cumChiTiet.trim().toLowerCase()
+        );
+        if (!canSlicerModifyStatueFiles(teamContext, alloc).ok) {
+          return false;
+        }
+      }
       if (!q) return true;
       return `${p.duAn} ${p.cumChiTiet} ${p.nguoiTao} ${p.ghiChu}`
         .toLowerCase()
         .includes(q);
     });
-  }, [projectFiles, query]);
+  }, [projectFiles, query, isBoss, teamContext, allocations]);
 
   const selectedList = useMemo(
     () => filteredBg.filter((x) => selectedKeys[`${x.tab}||${x.id}`]),
@@ -1189,6 +1212,10 @@ export function HandoverTab({
         projectNames={projectNames}
         materials={materials}
         allocations={allocations}
+        teams={teams}
+        slicerAccounts={slicerAccounts}
+        teamContext={teamContext}
+        isBoss={isBoss}
         canManage={canManageReprint}
         defaultDuAn={fillShellTarget?.duAn}
         defaultCum={fillShellTarget?.cumChiTiet}

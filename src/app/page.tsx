@@ -53,6 +53,7 @@ import type {
   ProjectPlasticPool,
   ProjectRow,
 } from "@/lib/factory";
+import type { TeamInfo, UserTeamContext } from "@/lib/team-rules";
 
 interface FactoryBootstrap {
   user: AuthUser;
@@ -61,6 +62,8 @@ interface FactoryBootstrap {
     canTech: boolean;
     canSlice: boolean;
     isBoss: boolean;
+    canCreateOrEditProject?: boolean;
+    canFillProjectFiles?: boolean;
   };
   stats: DashboardStats;
   machines: MachineInfo[];
@@ -75,6 +78,8 @@ interface FactoryBootstrap {
   projectNames: string[];
   machineNames: string[];
   accounts: WebAccountItem[];
+  teams?: TeamInfo[];
+  teamContext?: UserTeamContext;
   unactivatedStaff: UnactivatedStaffItem[];
   roles: string[];
   allocations: AllocationRow[];
@@ -345,6 +350,23 @@ export default function HomePage() {
     window.history.replaceState({}, "", nextUrl);
   }, [factory?.machines]);
 
+  const slicerAccounts = useMemo(() => {
+    if (!factory?.accounts) return [];
+    return factory.accounts
+      .filter(
+        (a) =>
+          a.trangThai !== "Khóa" &&
+          (/slic/i.test(a.vaiTro) || /trưởng|quản lý|tbp/i.test(a.vaiTro))
+      )
+      .sort((a, b) => {
+        const aIsSlicer = /slic/i.test(a.vaiTro) ? 0 : 1;
+        const bIsSlicer = /slic/i.test(b.vaiTro) ? 0 : 1;
+        if (aIsSlicer !== bIsSlicer) return aIsSlicer - bIsSlicer;
+        return a.tenNv.localeCompare(b.tenNv, "vi");
+      })
+      .map((a) => ({ maNv: a.maNv, tenNv: a.tenNv }));
+  }, [factory?.accounts]);
+
   const unallocatedCount = useMemo(() => {
     if (!factory) return 0;
     const allocSet = new Set(
@@ -597,6 +619,7 @@ export default function HomePage() {
           <MachinesTab
             machines={factory?.machines || []}
             clusterOverview={factory?.stats.clusterOverview}
+            teamContext={factory?.teamContext || null}
             initialFilterStatus={initialMachineFilterStatus}
             onSelectMachine={setSelectedMachine}
             onOpenQr={() => setQrOpen(true)}
@@ -620,6 +643,10 @@ export default function HomePage() {
             projectNames={factory?.projectNames || []}
             materials={factory?.materials || []}
             allocations={factory?.allocations || []}
+            teams={factory?.teams || []}
+            slicerAccounts={slicerAccounts}
+            teamContext={factory?.teamContext || null}
+            isBoss={Boolean(factory?.permissions.isBoss)}
             canManageReprint={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
             prefillReprint={prefillReprint}
@@ -634,6 +661,10 @@ export default function HomePage() {
             projectNames={factory?.projectNames || []}
             materials={factory?.materials || []}
             allocations={factory?.allocations || []}
+            teams={factory?.teams || []}
+            slicerAccounts={slicerAccounts}
+            teamContext={factory?.teamContext || null}
+            isBoss={Boolean(factory?.permissions.isBoss)}
             canManage={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
             onTriggerReprint={(prefill) => {
@@ -650,6 +681,10 @@ export default function HomePage() {
             projectNames={factory?.projectNames || []}
             materials={factory?.materials || []}
             allocations={factory?.allocations || []}
+            teams={factory?.teams || []}
+            slicerAccounts={slicerAccounts}
+            teamContext={factory?.teamContext || null}
+            isBoss={Boolean(factory?.permissions.isBoss)}
             canEdit={Boolean(factory?.permissions.canSlice)}
             canManage={Boolean(factory?.permissions.canManage)}
             onTriggerReprint={(prefill) => {
@@ -700,6 +735,8 @@ export default function HomePage() {
             projectNames={factory?.projectNames || []}
             machineNames={factory?.machineNames || []}
             accounts={factory?.accounts || []}
+            teams={factory?.teams || []}
+            isBoss={Boolean(factory?.permissions.isBoss)}
             unactivatedStaff={factory?.unactivatedStaff || []}
             canManage={Boolean(factory?.permissions.canManage)}
             roles={factory?.roles || []}
@@ -828,8 +865,10 @@ export default function HomePage() {
         printOptionsByCluster={factory?.printOptionsByCluster}
         projectNames={factory?.projectNames}
         projectFiles={factory?.projectFiles}
+        allocations={factory?.allocations}
         clusterPlasticBalances={factory?.clusterPlasticBalances}
         aiInsights={factory?.aiInsights}
+        teamContext={factory?.teamContext || null}
         canFix={factory?.permissions.canTech}
         canManage={factory?.permissions.canManage}
         currentUserMaNv={user.maNv}

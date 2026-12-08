@@ -8,6 +8,7 @@ import {
   getVnNowParts,
   shortUid,
 } from "@/lib/sheets";
+import { canUserAccessCluster, loadLiveUserTeamContext } from "@/lib/teams";
 import {
   notifyMaintenanceClaimed,
   notifyMaintenanceCreated,
@@ -55,6 +56,11 @@ export async function POST(req: NextRequest) {
         (x) => x.id === body.machineId || x.tenMay === body.machineId
       );
       if (!m) return NextResponse.json({ error: "Không tìm thấy máy" }, { status: 404 });
+      const { ctx } = await loadLiveUserTeamContext(user, true);
+      const clusterCheck = canUserAccessCluster(ctx, m.cum);
+      if (!clusterCheck.ok) {
+        return NextResponse.json({ error: clusterCheck.error }, { status: 403 });
+      }
       const id = `${vn.shortDateStr}-${m.qrCode}-BT-${shortUid(3)}`;
       const row: (string | number | boolean)[] = new Array(m.cum === "IEMAI" ? 28 : 26).fill("");
       row[0] = id;

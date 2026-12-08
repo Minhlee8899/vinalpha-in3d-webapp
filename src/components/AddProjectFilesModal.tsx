@@ -1,10 +1,99 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Layers, Package, X } from "lucide-react";
+import { Layers, Package, Users, X } from "lucide-react";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
 import type { AllocationRow, ProjectRow } from "@/lib/factory";
+import {
+  canSlicerModifyStatueFiles,
+  type TeamInfo,
+  type UserTeamContext,
+} from "@/lib/team-rules";
 import type { MaterialItem } from "./AdminTab";
+
+export function TeamAndSlicerFieldset({
+  teams = [],
+  slicerAccounts = [],
+  toDoi,
+  onToDoiChange,
+  slicerMaNv,
+  onSlicerChange,
+  onAutoFillClusters,
+  canEdit = true,
+}: {
+  teams?: TeamInfo[];
+  slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  toDoi: string;
+  onToDoiChange: (val: string) => void;
+  slicerMaNv: string;
+  onSlicerChange: (maNv: string) => void;
+  onAutoFillClusters?: (clusters: ClusterTab[]) => void;
+  canEdit?: boolean;
+}) {
+  return (
+    <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
+          <Users className="h-3.5 w-3.5 text-indigo-600" />
+          Giao Tổ đội &amp; KS Slicing phụ trách
+        </div>
+        <span className="rounded-full border border-indigo-200 bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+          {toDoi ? toDoi : "Chung"}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="mb-1 block text-[11px] font-bold text-slate-600">
+            Tổ đội vận hành
+          </label>
+          <select
+            disabled={!canEdit}
+            value={toDoi}
+            onChange={(e) => {
+              const val = e.target.value;
+              onToDoiChange(val);
+              const t = teams.find((x) => x.tenTo === val);
+              if (t) {
+                if (onAutoFillClusters && t.allowedClusters.length > 0) {
+                  onAutoFillClusters([...t.allowedClusters]);
+                }
+                if (t.slicerMaNv) {
+                  onSlicerChange(t.slicerMaNv);
+                }
+              }
+            }}
+            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900 disabled:opacity-60"
+          >
+            <option value="">-- Chung (Mọi tổ) --</option>
+            {teams.map((t) => (
+              <option key={t.id} value={t.tenTo}>
+                {t.tenTo} ({t.allowedClusters.join(", ")})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-bold text-slate-600">
+            KS Slicing phụ trách
+          </label>
+          <select
+            disabled={!canEdit}
+            value={slicerMaNv}
+            onChange={(e) => onSlicerChange(e.target.value)}
+            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900 disabled:opacity-60"
+          >
+            <option value="">-- Chung --</option>
+            {slicerAccounts.map((s) => (
+              <option key={s.maNv} value={s.maNv}>
+                {s.tenNv} ({s.maNv})
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function ClusterAllocationFieldset({
   clusters,
@@ -227,6 +316,10 @@ interface AddProjectFilesModalProps {
   projectNames: string[];
   materials?: MaterialItem[];
   allocations?: AllocationRow[];
+  teams?: TeamInfo[];
+  slicerAccounts?: Array<{ maNv: string; tenNv: string }>;
+  teamContext?: UserTeamContext | null;
+  isBoss?: boolean;
   canManage?: boolean;
   defaultDuAn?: string;
   defaultCum?: string;
@@ -262,12 +355,17 @@ export function AddProjectFilesModal({
   projectNames,
   materials,
   allocations,
+  teams = [],
+  slicerAccounts = [],
+  teamContext = null,
+  isBoss = false,
   canManage = false,
   defaultDuAn,
   defaultCum,
   onClose,
   onSuccess,
 }: AddProjectFilesModalProps) {
+  const bossAllowed = Boolean(isBoss);
   const [selectedDuAn, setSelectedDuAn] = useState<string>(NEW_OPTION);
   const [newDuAn, setNewDuAn] = useState("");
   const [selectedStatue, setSelectedStatue] = useState<string>(NEW_OPTION);
@@ -279,11 +377,47 @@ export function AddProjectFilesModal({
   const [maVtNhua, setMaVtNhua] = useState("NHUA-1KG");
   const [selectedClusters, setSelectedClusters] = useState<ClusterTab[]>([]);
   const [clustersTouched, setClustersTouched] = useState(false);
+  const [selectedToDoi, setSelectedToDoi] = useState("");
+  const [selectedSlicerMa, setSelectedSlicerMa] = useState("");
+  const [teamTouched, setTeamTouched] = useState(false);
   const [ghiChu, setGhiChu] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const allocMap = useMemo(() => {
+    const m = new Map<string, AllocationRow>();
+    for (const a of allocations || []) {
+      m.set(`${a.duAn} | ${a.cumChiTiet}`, a);
+    }
+    return m;
+  }, [allocations]);
+
+  const slicerAllowedByProject = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    if (bossAllowed) return map;
+    for (const row of projectFiles) {
+      const da = row.duAn?.trim();
+      const cum = row.cumChiTiet?.trim();
+      if (!da || !cum) continue;
+      if (teamContext) {
+        const alloc = allocMap.get(`${da} | ${cum}`);
+        if (!canSlicerModifyStatueFiles(teamContext, alloc || { cumChiTiet: cum }).ok) {
+          continue;
+        }
+      }
+      const set = map.get(da) || new Set<string>();
+      set.add(cum);
+      map.set(da, set);
+    }
+    return map;
+  }, [bossAllowed, projectFiles, teamContext, allocMap]);
+
   const sortedProjects = useMemo(() => {
+    if (!bossAllowed) {
+      return Array.from(slicerAllowedByProject.keys()).sort((a, b) =>
+        a.localeCompare(b, "vi")
+      );
+    }
     const names = new Set<string>();
     for (const p of projectNames) {
       if (p && p.trim()) names.add(p.trim());
@@ -292,10 +426,16 @@ export function AddProjectFilesModal({
       if (row.duAn && row.duAn.trim()) names.add(row.duAn.trim());
     }
     return Array.from(names).sort((a, b) => a.localeCompare(b, "vi"));
-  }, [projectNames, projectFiles]);
+  }, [bossAllowed, slicerAllowedByProject, projectNames, projectFiles]);
 
   const statuesForProject = useMemo(() => {
     if (!selectedDuAn || selectedDuAn === NEW_OPTION) return [];
+    if (!bossAllowed) {
+      const set = slicerAllowedByProject.get(selectedDuAn);
+      return set
+        ? Array.from(set).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }))
+        : [];
+    }
     const set = new Set<string>();
     for (const row of projectFiles) {
       if (row.duAn === selectedDuAn && row.cumChiTiet && row.cumChiTiet.trim()) {
@@ -305,30 +445,34 @@ export function AddProjectFilesModal({
     return Array.from(set).sort((a, b) =>
       a.localeCompare(b, "vi", { numeric: true })
     );
-  }, [projectFiles, selectedDuAn]);
+  }, [bossAllowed, slicerAllowedByProject, projectFiles, selectedDuAn]);
 
   useEffect(() => {
     if (!open) return;
     const initDuAn =
       defaultDuAn && sortedProjects.includes(defaultDuAn)
         ? defaultDuAn
-        : sortedProjects[0] || NEW_OPTION;
+        : sortedProjects[0] || (bossAllowed ? NEW_OPTION : "");
 
     const initStatues =
-      initDuAn !== NEW_OPTION
-        ? Array.from(
-            new Set(
-              projectFiles
-                .filter((p) => p.duAn === initDuAn && p.cumChiTiet?.trim())
-                .map((p) => p.cumChiTiet.trim())
+      initDuAn && initDuAn !== NEW_OPTION
+        ? bossAllowed
+          ? Array.from(
+              new Set(
+                projectFiles
+                  .filter((p) => p.duAn === initDuAn && p.cumChiTiet?.trim())
+                  .map((p) => p.cumChiTiet.trim())
+              )
+            ).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }))
+          : Array.from(slicerAllowedByProject.get(initDuAn) || []).sort((a, b) =>
+              a.localeCompare(b, "vi", { numeric: true })
             )
-          ).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }))
         : [];
 
     const initStat =
       defaultCum && initStatues.includes(defaultCum)
         ? defaultCum
-        : initStatues[0] || NEW_OPTION;
+        : initStatues[0] || (bossAllowed ? NEW_OPTION : "");
 
     setSelectedDuAn(initDuAn);
     setSelectedStatue(initStat);
@@ -341,11 +485,14 @@ export function AddProjectFilesModal({
     setMaVtNhua(defaultPlasticMaterialCode(materials));
     setSelectedClusters([]);
     setClustersTouched(false);
+    setSelectedToDoi("");
+    setSelectedSlicerMa("");
+    setTeamTouched(false);
     setGhiChu("");
     setErr(null);
     // Intentionally only reset when modal opens or defaults change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultDuAn, defaultCum]);
+  }, [open, defaultDuAn, defaultCum, bossAllowed]);
 
   const activeDuAn = (
     selectedDuAn === NEW_OPTION ? newDuAn : selectedDuAn
@@ -356,10 +503,8 @@ export function AddProjectFilesModal({
 
   const existingAlloc = useMemo(() => {
     if (!activeDuAn || !activeCum) return undefined;
-    return (allocations || []).find(
-      (a) => a.duAn === activeDuAn && a.cumChiTiet === activeCum
-    );
-  }, [allocations, activeDuAn, activeCum]);
+    return allocMap.get(`${activeDuAn} | ${activeCum}`);
+  }, [allocMap, activeDuAn, activeCum]);
 
   const existingPlaceholder = useMemo(() => {
     if (!activeDuAn || !activeCum) return undefined;
@@ -371,10 +516,20 @@ export function AddProjectFilesModal({
     );
   }, [projectFiles, activeDuAn, activeCum]);
 
+  const existingStatueMeta = useMemo(() => {
+    if (!activeDuAn || !activeCum) return undefined;
+    return projectFiles.find(
+      (p) => p.duAn === activeDuAn && p.cumChiTiet === activeCum
+    );
+  }, [projectFiles, activeDuAn, activeCum]);
+
   useEffect(() => {
     if (!open) return;
     setClustersTouched(false);
+    setTeamTouched(false);
     setSelectedClusters(existingAlloc ? [...existingAlloc.allowedClusters] : []);
+    setSelectedToDoi(existingAlloc?.toDoi || "");
+    setSelectedSlicerMa(existingAlloc?.slicerMaNv || "");
   }, [open, activeDuAn, activeCum, existingAlloc]);
 
   useEffect(() => {
@@ -395,14 +550,18 @@ export function AddProjectFilesModal({
       setNewStatue("");
       return;
     }
-    const nextStatues = Array.from(
-      new Set(
-        projectFiles
-          .filter((p) => p.duAn === val && p.cumChiTiet?.trim())
-          .map((p) => p.cumChiTiet.trim())
-      )
-    ).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
-    setSelectedStatue(nextStatues[0] || NEW_OPTION);
+    const nextStatues = bossAllowed
+      ? Array.from(
+          new Set(
+            projectFiles
+              .filter((p) => p.duAn === val && p.cumChiTiet?.trim())
+              .map((p) => p.cumChiTiet.trim())
+          )
+        ).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }))
+      : Array.from(slicerAllowedByProject.get(val) || []).sort((a, b) =>
+          a.localeCompare(b, "vi", { numeric: true })
+        );
+    setSelectedStatue(nextStatues[0] || (bossAllowed ? NEW_OPTION : ""));
     setNewStatue("");
   }
 
@@ -423,15 +582,26 @@ export function AddProjectFilesModal({
       setErr("Vui lòng chọn hoặc nhập Tên tượng");
       return;
     }
-    const parsedKg = khoiLuongKg.trim() ? Number(khoiLuongKg) : 0;
-    if (khoiLuongKg.trim() && (!Number.isFinite(parsedKg) || parsedKg <= 0)) {
+    if (!bossAllowed && !filesText.trim()) {
+      setErr("Kỹ sư Slicing bắt buộc phải nhập ít nhất 1 Tên File in");
+      return;
+    }
+
+    const parsedKg = bossAllowed && khoiLuongKg.trim() ? Number(khoiLuongKg) : 0;
+    if (
+      bossAllowed &&
+      khoiLuongKg.trim() &&
+      (!Number.isFinite(parsedKg) || parsedKg <= 0)
+    ) {
       setErr("Khối lượng nhựa của tượng phải lớn hơn 0 (Kg)");
       return;
     }
     if (
+      bossAllowed &&
       existingPlaceholder &&
       !filesText.trim() &&
       !clustersTouched &&
+      !teamTouched &&
       parsedKg <= 0
     ) {
       setErr(
@@ -441,9 +611,14 @@ export function AddProjectFilesModal({
     }
 
     const shouldSendClusters =
-      canManage &&
+      bossAllowed &&
       selectedClusters.length > 0 &&
-      (!existingAlloc || clustersTouched);
+      (!existingAlloc || clustersTouched || teamTouched);
+    const shouldSendTeam =
+      bossAllowed &&
+      (teamTouched ||
+        (!existingAlloc && (Boolean(selectedToDoi) || Boolean(selectedSlicerMa))));
+    const slicerObj = slicerAccounts.find((s) => s.maNv === selectedSlicerMa);
 
     setBusy(true);
     setErr(null);
@@ -455,12 +630,21 @@ export function AddProjectFilesModal({
           duAn: finalDuAn,
           cumChiTiet: finalCum,
           filesText,
-          ngayGiaoHang: formatDateDdMmYyyy(ngayGiaoIso),
-          soBanNhanBan: Number(copies || 1),
-          khoiLuongNhuaKg: parsedKg > 0 ? parsedKg : 0,
-          maVtNhua,
-          clusters: shouldSendClusters ? selectedClusters : undefined,
-          ghiChu,
+          ...(bossAllowed
+            ? {
+                ngayGiaoHang: formatDateDdMmYyyy(ngayGiaoIso),
+                soBanNhanBan: Number(copies || 1),
+                khoiLuongNhuaKg: parsedKg > 0 ? parsedKg : 0,
+                maVtNhua,
+                clusters: shouldSendClusters ? selectedClusters : undefined,
+                toDoi: shouldSendTeam ? selectedToDoi : undefined,
+                slicerMaNv: shouldSendTeam ? selectedSlicerMa : undefined,
+                slicerTenNv: shouldSendTeam
+                  ? slicerObj?.tenNv || selectedSlicerMa
+                  : undefined,
+                ghiChu,
+              }
+            : {}),
         }),
       });
       const json = await res.json();
@@ -489,7 +673,9 @@ export function AddProjectFilesModal({
       >
         <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
           <h3 className="text-base font-extrabold text-slate-900">
-            Thêm Dự án / Nhập nhiều File
+            {bossAllowed
+              ? "Thêm Dự án / Nhập nhiều File"
+              : "Thêm File in cho Tượng được giao (Kỹ sư Slicing)"}
           </h3>
           <button
             type="button"
@@ -500,6 +686,17 @@ export function AddProjectFilesModal({
           </button>
         </div>
 
+        {!bossAllowed && sortedProjects.length === 0 ? (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-800 space-y-2">
+            <div>
+              Hiện chưa có Tượng nào được giao cho bạn hoặc Tổ đội của bạn.
+            </div>
+            <div>
+              Vui lòng liên hệ <b>TBP / Quản lý</b> để tạo Dự án &amp; gán Tổ đội / KS Slicing trước khi thêm file.
+            </div>
+          </div>
+        ) : (
+        <>
         {err && (
           <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
             {err}
@@ -522,9 +719,11 @@ export function AddProjectFilesModal({
                   {p}
                 </option>
               ))}
-              <option value={NEW_OPTION}>+ Thêm dự án mới...</option>
+              {bossAllowed && (
+                <option value={NEW_OPTION}>+ Thêm dự án mới...</option>
+              )}
             </select>
-            {selectedDuAn === NEW_OPTION && (
+            {bossAllowed && selectedDuAn === NEW_OPTION && (
               <input
                 type="text"
                 required
@@ -554,9 +753,11 @@ export function AddProjectFilesModal({
                   {s}
                 </option>
               ))}
-              <option value={NEW_OPTION}>+ Thêm tên tượng mới...</option>
+              {bossAllowed && (
+                <option value={NEW_OPTION}>+ Thêm tên tượng mới...</option>
+              )}
             </select>
-            {selectedStatue === NEW_OPTION && (
+            {bossAllowed && selectedStatue === NEW_OPTION && (
               <input
                 type="text"
                 required
@@ -568,21 +769,46 @@ export function AddProjectFilesModal({
             )}
           </div>
 
-          {/* Danh sách File (tuỳ chọn) */}
+          {!bossAllowed && existingStatueMeta && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1">
+              <div className="font-bold text-slate-800">
+                Thông tin tượng do TBP / Quản lý giao:
+              </div>
+              <div className="text-slate-600">
+                Tổ đội: <b className="text-indigo-700">{existingAlloc?.toDoi || "Chung"}</b> • Cụm máy:{" "}
+                <b className="text-blue-700">
+                  {existingAlloc?.allowedClusters.join(", ") || "Mọi cụm"}
+                </b>
+              </div>
+              <div className="text-slate-600">
+                Ngày giao hàng: <b>{existingStatueMeta.ngayGiaoHang || "Chưa gán"}</b>
+                {existingStatueMeta.ghiChu ? ` • Ghi chú: ${existingStatueMeta.ghiChu}` : ""}
+              </div>
+            </div>
+          )}
+
+          {/* Danh sách File */}
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
               <label className="block text-xs font-bold text-slate-600">
-                Danh sách File (mỗi dòng 1 file)
+                Danh sách File (mỗi dòng 1 file) {!bossAllowed ? "*" : ""}
               </label>
-              <span className="text-[10px] font-semibold text-slate-500">
-                Có thể bỏ trống
-              </span>
+              {bossAllowed && (
+                <span className="text-[10px] font-semibold text-slate-500">
+                  Có thể bỏ trống
+                </span>
+              )}
             </div>
             <textarea
               rows={4}
+              required={!bossAllowed}
               value={filesText}
               onChange={(e) => setFilesText(e.target.value)}
-              placeholder={"Để trống nếu chỉ tạo Dự án / Tượng cho Slicing điền file sau...\nHoặc nhập:\nFILE_001\nFILE_002"}
+              placeholder={
+                bossAllowed
+                  ? "Để trống nếu chỉ tạo Dự án / Tượng cho Slicing điền file sau...\nHoặc nhập:\nFILE_001\nFILE_002"
+                  : "Nhập tên từng file in (mỗi dòng 1 file):\nFILE_001\nFILE_002"
+              }
               className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
             {existingPlaceholder ? (
@@ -590,6 +816,7 @@ export function AddProjectFilesModal({
                 Tượng này đang chờ điền tên file in — vui lòng nhập danh sách file vào ô trên.
               </div>
             ) : (
+              bossAllowed &&
               !filesText.trim() && (
                 <div className="mt-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-[11px] font-semibold text-blue-800">
                   Để trống ô file → Tạo sẵn Dự án / Tượng ở trạng thái <b>&ldquo;Chờ nhập file&rdquo;</b> để Kỹ sư Slicing vào điền tên file sau.
@@ -598,78 +825,109 @@ export function AddProjectFilesModal({
             )}
           </div>
 
-          {/* Ngày giao hàng + Số bản nhân bản */}
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">
-                Ngày giao hàng
-              </label>
-              <input
-                type="date"
-                value={ngayGiaoIso}
-                onChange={(e) => setNgayGiaoIso(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+          {bossAllowed && (
+            <>
+              {/* Ngày giao hàng + Số bản nhân bản */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Ngày giao hàng
+                  </label>
+                  <input
+                    type="date"
+                    value={ngayGiaoIso}
+                    onChange={(e) => setNgayGiaoIso(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Số bản nhân bản
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="20"
+                    value={copies}
+                    onChange={(e) => setCopies(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Khối lượng nhựa của tượng (Tự trừ kho nhựa) */}
+              <StatuePlasticFieldset
+                kgValue={khoiLuongKg}
+                onKgChange={setKhoiLuongKg}
+                maVtValue={maVtNhua}
+                onMaVtChange={setMaVtNhua}
+                materials={materials}
+                statueCount={Number(copies || 1)}
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">
-                Số bản nhân bản
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="20"
-                value={copies}
-                onChange={(e) => setCopies(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+
+              {/* Giao Tổ đội & KS Slicing */}
+              <TeamAndSlicerFieldset
+                teams={teams}
+                slicerAccounts={slicerAccounts}
+                toDoi={selectedToDoi}
+                onToDoiChange={(val) => {
+                  setTeamTouched(true);
+                  setSelectedToDoi(val);
+                }}
+                slicerMaNv={selectedSlicerMa}
+                onSlicerChange={(ma) => {
+                  setTeamTouched(true);
+                  setSelectedSlicerMa(ma);
+                }}
+                onAutoFillClusters={(cls) => {
+                  setClustersTouched(true);
+                  setSelectedClusters(cls);
+                }}
+                canEdit={bossAllowed}
               />
-            </div>
-          </div>
 
-          {/* Khối lượng nhựa của tượng (Tự trừ kho nhựa) */}
-          <StatuePlasticFieldset
-            kgValue={khoiLuongKg}
-            onKgChange={setKhoiLuongKg}
-            maVtValue={maVtNhua}
-            onMaVtChange={setMaVtNhua}
-            materials={materials}
-            statueCount={Number(copies || 1)}
-          />
+              {/* Phân bổ Cụm máy được phép in */}
+              <ClusterAllocationFieldset
+                clusters={selectedClusters}
+                onChange={(next) => {
+                  setClustersTouched(true);
+                  setSelectedClusters(next);
+                }}
+                existingClusters={existingAlloc?.allowedClusters || null}
+                canManage={canManage || bossAllowed}
+                statueCount={Number(copies || 1)}
+              />
 
-          {/* Phân bổ Cụm máy được phép in */}
-          <ClusterAllocationFieldset
-            clusters={selectedClusters}
-            onChange={(next) => {
-              setClustersTouched(true);
-              setSelectedClusters(next);
-            }}
-            existingClusters={existingAlloc?.allowedClusters || null}
-            canManage={canManage}
-            statueCount={Number(copies || 1)}
-          />
-
-          {/* Ghi chú */}
-          <div>
-            <label className="mb-1 block text-xs font-bold text-slate-600">
-              Ghi chú
-            </label>
-            <input
-              type="text"
-              value={ghiChu}
-              onChange={(e) => setGhiChu(e.target.value)}
-              placeholder="Ghi chú (tuỳ chọn)"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
+              {/* Ghi chú */}
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Ghi chú
+                </label>
+                <input
+                  type="text"
+                  value={ghiChu}
+                  onChange={(e) => setGhiChu(e.target.value)}
+                  placeholder="Ghi chú (tuỳ chọn)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            </>
+          )}
 
           <button
             type="submit"
             disabled={busy}
             className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white shadow-sm active:bg-blue-700 disabled:opacity-60"
           >
-            {busy ? "Đang ghi lên Google Sheet..." : "Lưu lên Google Sheet"}
+            {busy
+              ? "Đang ghi lên Google Sheet..."
+              : bossAllowed
+              ? "Lưu lên Google Sheet"
+              : "Thêm File in vào Tượng"}
           </button>
         </form>
+        </>
+        )}
       </div>
     </div>
   );

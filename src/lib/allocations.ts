@@ -10,21 +10,34 @@ import {
 } from "./sheets";
 
 /**
- * Inserts or updates allowed machine clusters in "Phân bổ Cụm máy" for one or
- * more statues belonging to a project.
+ * Inserts or updates allowed machine clusters, squad ("Tổ đội"), and Slicing
+ * engineer in "Phân bổ Cụm máy" for one or more statues of a project.
  */
 export async function upsertClusterAllocations(params: {
   duAn: string;
   statueNames: string[];
-  clusters: ClusterTab[];
+  clusters?: ClusterTab[];
   nguoiGan: string;
   ghiChu?: string;
+  toDoi?: string;
+  slicerMaNv?: string;
+  slicerTenNv?: string;
 }): Promise<{ updatedCount: number; clusterStr: string }> {
-  const validClusters = params.clusters.filter((c) => CLUSTER_TABS.includes(c));
   const uniqueStatues = Array.from(
     new Set(params.statueNames.map((s) => s.trim()).filter(Boolean))
   );
-  if (validClusters.length === 0 || uniqueStatues.length === 0 || !params.duAn.trim()) {
+  if (uniqueStatues.length === 0 || !params.duAn.trim()) {
+    return { updatedCount: 0, clusterStr: "" };
+  }
+
+  const validClustersInput = params.clusters
+    ? params.clusters.filter((c) => CLUSTER_TABS.includes(c))
+    : undefined;
+  const hasClusterUpdate = Boolean(validClustersInput && validClustersInput.length > 0);
+  const hasTeamUpdate = params.toDoi !== undefined;
+  const hasSlicerUpdate = params.slicerMaNv !== undefined;
+
+  if (!hasClusterUpdate && !hasTeamUpdate && !hasSlicerUpdate) {
     return { updatedCount: 0, clusterStr: "" };
   }
 
@@ -37,16 +50,40 @@ export async function upsertClusterAllocations(params: {
   );
 
   const vn = getVnNowParts();
-  const clusterStr = validClusters.join(" , ");
   const updates: Array<{ range: string; values: CellValue[][] }> = [];
   const toAppend: CellValue[][] = [];
+  let lastClusterStr = "";
 
   for (const targetCum of uniqueStatues) {
     const id = `${duAn} | ${targetCum}`;
     const existing = existingByKey.get(id);
+
+    const nextClusters =
+      hasClusterUpdate && validClustersInput
+        ? validClustersInput
+        : existing && existing.allowedClusters.length > 0
+        ? existing.allowedClusters
+        : [...CLUSTER_TABS];
+    const clusterStr = nextClusters.join(" , ");
+    lastClusterStr = clusterStr;
+
+    const nextToDoi =
+      params.toDoi !== undefined ? params.toDoi.trim() : existing?.toDoi || "";
+    const nextSlicerMa =
+      params.slicerMaNv !== undefined
+        ? params.slicerMaNv.trim()
+        : existing?.slicerMaNv || "";
+    const nextSlicerTen =
+      params.slicerMaNv !== undefined
+        ? (params.slicerTenNv || "").trim()
+        : existing?.slicerTenNv || "";
+    const slicerCell = nextSlicerMa
+      ? `${nextSlicerMa}${nextSlicerTen ? ` | ${nextSlicerTen}` : ""}`
+      : "";
+
     if (existing) {
       updates.push({
-        range: `'Phân bổ Cụm máy'!A${existing.rowNum}:G${existing.rowNum}`,
+        range: `'Phân bổ Cụm máy'!A${existing.rowNum}:I${existing.rowNum}`,
         values: [
           [
             existing.id || id,
@@ -56,6 +93,8 @@ export async function upsertClusterAllocations(params: {
             params.nguoiGan,
             vn.dateTimeStr,
             ghiChu || existing.ghiChu,
+            nextToDoi,
+            slicerCell,
           ],
         ],
       });
@@ -68,6 +107,8 @@ export async function upsertClusterAllocations(params: {
         params.nguoiGan,
         vn.dateTimeStr,
         ghiChu || "Phân bổ từ Web App",
+        nextToDoi,
+        slicerCell,
       ]);
     }
   }
@@ -79,16 +120,26 @@ export async function upsertClusterAllocations(params: {
     await appendRows("Phân bổ Cụm máy", toAppend);
   }
 
+  const auditNote = [
+    ghiChu,
+    params.toDoi !== undefined ? `Tổ: ${params.toDoi || "Chung"}` : "",
+    params.slicerMaNv !== undefined
+      ? `Slicing: ${params.slicerTenNv || params.slicerMaNv || "Chung"}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
   await appendAuditLog({
     nghiepVu: "Phân bổ Cụm máy",
     khuVuc: uniqueStatues.join(", "),
-    doiTuong: clusterStr,
+    doiTuong: lastClusterStr,
     duAn,
-    chiTiet: `${uniqueStatues.length} cụm tượng → ${clusterStr}`,
-    trangThaiMoi: clusterStr,
+    chiTiet: `${uniqueStatues.length} cụm tượng → ${lastClusterStr}`,
+    trangThaiMoi: lastClusterStr,
     nguoiThucHien: params.nguoiGan,
-    ghiChu,
+    ghiChu: auditNote,
   });
 
-  return { updatedCount: uniqueStatues.length, clusterStr };
+  return { updatedCount: uniqueStatues.length, clusterStr: lastClusterStr };
 }

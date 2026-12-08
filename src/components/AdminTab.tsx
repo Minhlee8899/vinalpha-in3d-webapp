@@ -31,6 +31,7 @@ import type {
   ProjectPlasticPool,
   ProjectRow,
 } from "@/lib/factory";
+import type { TeamInfo } from "@/lib/team-rules";
 import { DeckThumb, PhotoCaptureInput, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 import { TelegramSettingsPanel } from "./TelegramSettingsPanel";
 import { AiSettingsPanel } from "./AiSettingsPanel";
@@ -79,6 +80,7 @@ export interface WebAccountItem {
   ngayTao: string;
   nguoiDuyet: string;
   ghiChu: string;
+  toDoi?: string;
 }
 
 export interface UnactivatedStaffItem {
@@ -115,6 +117,8 @@ interface AdminTabProps {
   accounts: WebAccountItem[];
   unactivatedStaff: UnactivatedStaffItem[];
   canManage: boolean;
+  isBoss?: boolean;
+  teams?: TeamInfo[];
   roles: string[];
   allocations: AllocationRow[];
   projectFiles?: ProjectRow[];
@@ -152,6 +156,8 @@ export function AdminTab({
   accounts,
   unactivatedStaff,
   canManage,
+  isBoss = false,
+  teams = [],
   roles,
   allocations,
   projectFiles = [],
@@ -199,14 +205,25 @@ export function AdminTab({
 
   // Allocations state
   const [allocDrafts, setAllocDrafts] = useState<Record<string, ClusterTab[]>>({});
+  const [allocTeamDrafts, setAllocTeamDrafts] = useState<Record<string, string>>({});
+  const [allocSlicerDrafts, setAllocSlicerDrafts] = useState<Record<string, string>>({});
   const [newAllocDuAn, setNewAllocDuAn] = useState(projectNames[0] || "");
   const [newAllocCum, setNewAllocCum] = useState("");
   const [newAllocClusters, setNewAllocClusters] = useState<ClusterTab[]>([...CLUSTER_TABS]);
+  const [newAllocToDoi, setNewAllocToDoi] = useState("");
+  const [newAllocSlicerMa, setNewAllocSlicerMa] = useState("");
   const [hideCompletedAlloc, setHideCompletedAlloc] = useState(true);
   const [allocQuery, setAllocQuery] = useState("");
 
-  // Accounts draft roles
+  // Accounts draft roles & squad editor state
   const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>({});
+  const [teamDrafts, setTeamDrafts] = useState<Record<string, string>>({});
+  const [editTeamId, setEditTeamId] = useState("");
+  const [teamNameInput, setTeamNameInput] = useState("");
+  const [teamClustersInput, setTeamClustersInput] = useState<ClusterTab[]>(["Cụm A"]);
+  const [teamSlicerInput, setTeamSlicerInput] = useState("");
+  const [teamMembersInput, setTeamMembersInput] = useState<string[]>([]);
+  const [teamNoteInput, setTeamNoteInput] = useState("");
 
   // Audit log (fetched on demand)
   const [auditItems, setAuditItems] = useState<AuditLogItem[]>([]);
@@ -352,7 +369,8 @@ export function AdminTab({
     duAn: string,
     cumChiTiet: string,
     clusters: ClusterTab[],
-    key: string
+    key: string,
+    extra?: { toDoi?: string; slicerMaNv?: string }
   ) {
     if (clusters.length === 0) {
       setBanner({ type: "err", text: "Chọn ít nhất 1 cụm máy được phép in" });
@@ -361,10 +379,19 @@ export function AdminTab({
     setBusyKey(key);
     setBanner(null);
     try {
+      const slicerAcc = extra?.slicerMaNv
+        ? accounts.find((a) => a.maNv === extra.slicerMaNv)
+        : undefined;
+      const payload: Record<string, unknown> = { duAn, cumChiTiet, clusters };
+      if (extra?.toDoi !== undefined) payload.toDoi = extra.toDoi;
+      if (extra?.slicerMaNv !== undefined) {
+        payload.slicerMaNv = extra.slicerMaNv;
+        payload.slicerTenNv = slicerAcc?.tenNv || extra.slicerMaNv;
+      }
       const res = await fetch("/api/allocations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ duAn, cumChiTiet, clusters }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Không lưu được phân bổ");
@@ -377,8 +404,22 @@ export function AdminTab({
         delete next[draftKey];
         return next;
       });
+      setAllocTeamDrafts((prev) => {
+        if (!(draftKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[draftKey];
+        return next;
+      });
+      setAllocSlicerDrafts((prev) => {
+        if (!(draftKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[draftKey];
+        return next;
+      });
       if (key === "alloc-new") {
         setNewAllocCum("");
+        setNewAllocToDoi("");
+        setNewAllocSlicerMa("");
       }
     } catch (err) {
       setBanner({
@@ -392,8 +433,8 @@ export function AdminTab({
 
   async function handleAccountAction(
     targetMaNv: string,
-    action: "approve" | "lock" | "unlock" | "reset_pin" | "set_role",
-    extra?: { newPin?: string; vaiTro?: string }
+    action: "approve" | "lock" | "unlock" | "reset_pin" | "set_role" | "set_team",
+    extra?: { newPin?: string; vaiTro?: string; toDoi?: string }
   ) {
     setBusyKey(`acc-${action}-${targetMaNv}`);
     setBanner(null);
@@ -421,9 +462,101 @@ export function AdminTab({
     }
   }
 
+  function startEditTeam(t: TeamInfo) {
+    setEditTeamId(t.id);
+    setTeamNameInput(t.tenTo);
+    setTeamClustersInput(
+      t.allowedClusters.length > 0 ? [...t.allowedClusters] : ["Cụm A"]
+    );
+    setTeamSlicerInput(t.slicerMaNv || "");
+    setTeamMembersInput([...t.memberMaNvs]);
+    setTeamNoteInput(t.ghiChu || "");
+  }
+
+  function resetTeamForm() {
+    setEditTeamId("");
+    setTeamNameInput("");
+    setTeamClustersInput(["Cụm A"]);
+    setTeamSlicerInput("");
+    setTeamMembersInput([]);
+    setTeamNoteInput("");
+  }
+
+  async function handleSaveTeam(e: React.FormEvent) {
+    e.preventDefault();
+    if (!teamNameInput.trim()) {
+      setBanner({ type: "err", text: "Vui lòng nhập Tên Tổ đội" });
+      return;
+    }
+    if (teamClustersInput.length === 0) {
+      setBanner({ type: "err", text: "Chọn ít nhất 1 Cụm máy phụ trách cho Tổ đội" });
+      return;
+    }
+    setBusyKey("team-save");
+    setBanner(null);
+    try {
+      const slicerAcc = accounts.find((a) => a.maNv === teamSlicerInput);
+      const res = await fetch("/api/teams", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "upsert",
+          id: editTeamId || undefined,
+          tenTo: teamNameInput.trim(),
+          allowedClusters: teamClustersInput,
+          slicerMaNv: teamSlicerInput,
+          slicerTenNv: slicerAcc?.tenNv || "",
+          memberMaNvs: teamMembersInput,
+          ghiChu: teamNoteInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không lưu được Tổ đội");
+      setBanner({ type: "ok", text: data.message || "Đã lưu Tổ đội" });
+      resetTeamForm();
+      await onAfterMutate();
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi lưu Tổ đội",
+      });
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function handleDeleteTeam(team: TeamInfo) {
+    if (!window.confirm(`Xóa Tổ đội "${team.tenTo}"?`)) return;
+    setBusyKey(`team-del-${team.id}`);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/teams", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", id: team.id, tenTo: team.tenTo }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không xóa được Tổ đội");
+      if (editTeamId === team.id) resetTeamForm();
+      setBanner({ type: "ok", text: data.message || "Đã xóa Tổ đội" });
+      await onAfterMutate();
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi xóa Tổ đội",
+      });
+    } finally {
+      setBusyKey("");
+    }
+  }
+
   const openErrors = errorItems.filter((e) => !RESOLVED_STATES.has(e.trangThaiXuLy));
   const displayedErrors = showAllErrors ? errorItems : openErrors;
   const pendingAccountsCount = accounts.filter((a) => a.trangThai === "Chờ duyệt").length;
+  const slicerAccounts = accounts.filter(
+    (a) => a.vaiTro === "Kỹ sư slicing" && a.trangThai !== "Đã khóa"
+  );
+  const activeAccounts = accounts.filter((a) => a.trangThai !== "Đã khóa");
 
   const clusterProgressMap = new Map<
     string,
@@ -1341,6 +1474,46 @@ export function AdminTab({
                   ))}
                 </datalist>
               </div>
+              {isBoss && (
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={newAllocToDoi}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewAllocToDoi(val);
+                      const t = teams.find((x) => x.tenTo === val);
+                      if (t) {
+                        if (t.allowedClusters.length > 0) {
+                          setNewAllocClusters([...t.allowedClusters]);
+                        }
+                        if (t.slicerMaNv) {
+                          setNewAllocSlicerMa(t.slicerMaNv);
+                        }
+                      }
+                    }}
+                    className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">-- Tổ đội phụ trách (Chung) --</option>
+                    {teams.map((t) => (
+                      <option key={t.id} value={t.tenTo}>
+                        {t.tenTo} ({t.allowedClusters.join(", ")})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={newAllocSlicerMa}
+                    onChange={(e) => setNewAllocSlicerMa(e.target.value)}
+                    className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">-- KS Slicing phụ trách --</option>
+                    {slicerAccounts.map((s) => (
+                      <option key={s.maNv} value={s.maNv}>
+                        {s.tenNv} ({s.maNv})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {CLUSTER_TABS.map((c) => {
                   const on = newAllocClusters.includes(c);
@@ -1372,7 +1545,10 @@ export function AdminTab({
                     newAllocDuAn,
                     newAllocCum,
                     newAllocClusters,
-                    "alloc-new"
+                    "alloc-new",
+                    isBoss
+                      ? { toDoi: newAllocToDoi, slicerMaNv: newAllocSlicerMa }
+                      : undefined
                   )
                 }
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 py-2 text-xs font-bold text-white"
@@ -1448,6 +1624,8 @@ export function AdminTab({
               visibleUnallocated.map((u) => {
                 const key = `${u.duAn} | ${u.cumChiTiet}`;
                 const currentClusters = allocDrafts[key] || [...CLUSTER_TABS];
+                const currentToDoi = allocTeamDrafts[key] ?? "";
+                const currentSlicer = allocSlicerDrafts[key] ?? "";
                 return (
                   <div
                     key={key}
@@ -1476,6 +1654,57 @@ export function AdminTab({
                           : `${u.donePrintFiles}/${u.filesCount} file xong`}
                       </span>
                     </div>
+                    {isBoss && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={currentToDoi}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAllocTeamDrafts((prev) => ({ ...prev, [key]: val }));
+                            const t = teams.find((x) => x.tenTo === val);
+                            if (t) {
+                              if (t.allowedClusters.length > 0) {
+                                setAllocDrafts((prev) => ({
+                                  ...prev,
+                                  [key]: [...t.allowedClusters],
+                                }));
+                              }
+                              if (t.slicerMaNv) {
+                                setAllocSlicerDrafts((prev) => ({
+                                  ...prev,
+                                  [key]: t.slicerMaNv,
+                                }));
+                              }
+                            }
+                          }}
+                          className="rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-900"
+                        >
+                          <option value="">-- Chọn Tổ đội --</option>
+                          {teams.map((t) => (
+                            <option key={t.id} value={t.tenTo}>
+                              {t.tenTo}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={currentSlicer}
+                          onChange={(e) =>
+                            setAllocSlicerDrafts((prev) => ({
+                              ...prev,
+                              [key]: e.target.value,
+                            }))
+                          }
+                          className="rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-900"
+                        >
+                          <option value="">-- Chọn KS Slicing --</option>
+                          {slicerAccounts.map((s) => (
+                            <option key={s.maNv} value={s.maNv}>
+                              {s.tenNv}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1.5">
                       {CLUSTER_TABS.map((c) => {
                         const on = currentClusters.includes(c);
@@ -1512,7 +1741,13 @@ export function AdminTab({
                             u.duAn,
                             u.cumChiTiet,
                             currentClusters,
-                            `unalloc-${key}`
+                            `unalloc-${key}`,
+                            isBoss
+                              ? {
+                                  toDoi: currentToDoi,
+                                  slicerMaNv: currentSlicer,
+                                }
+                              : undefined
                           )
                         }
                         className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
@@ -1571,7 +1806,13 @@ export function AdminTab({
               visibleAllocated.map((a) => {
                 const key = `${a.duAn} | ${a.cumChiTiet}`;
                 const currentClusters = allocDrafts[key] || a.allowedClusters;
-                const dirty = Boolean(allocDrafts[key]);
+                const currentToDoi = allocTeamDrafts[key] ?? (a.toDoi || "");
+                const currentSlicer = allocSlicerDrafts[key] ?? (a.slicerMaNv || "");
+                const dirty =
+                  Boolean(allocDrafts[key]) ||
+                  (key in allocTeamDrafts && allocTeamDrafts[key] !== (a.toDoi || "")) ||
+                  (key in allocSlicerDrafts &&
+                    allocSlicerDrafts[key] !== (a.slicerMaNv || ""));
                 return (
                   <div
                     key={`${a.rowNum}-${key}`}
@@ -1592,6 +1833,20 @@ export function AdminTab({
                         <div className="text-[11px] text-slate-500">
                           Cập nhật: {a.capNhatLuc || "—"} • {a.nguoiGan || "—"}
                         </div>
+                        {(a.toDoi || a.slicerTenNv) && (
+                          <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-bold">
+                            {a.toDoi && (
+                              <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-indigo-800">
+                                Tổ: {a.toDoi}
+                              </span>
+                            )}
+                            {a.slicerTenNv && (
+                              <span className="rounded-full bg-purple-50 border border-purple-200 px-2 py-0.5 text-purple-800">
+                                Slicing: {a.slicerTenNv}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                       {a.progress.total > 0 && (
                         <span
@@ -1609,6 +1864,57 @@ export function AdminTab({
                         </span>
                       )}
                     </div>
+                    {isBoss && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={currentToDoi}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAllocTeamDrafts((prev) => ({ ...prev, [key]: val }));
+                            const t = teams.find((x) => x.tenTo === val);
+                            if (t) {
+                              if (t.allowedClusters.length > 0) {
+                                setAllocDrafts((prev) => ({
+                                  ...prev,
+                                  [key]: [...t.allowedClusters],
+                                }));
+                              }
+                              if (t.slicerMaNv) {
+                                setAllocSlicerDrafts((prev) => ({
+                                  ...prev,
+                                  [key]: t.slicerMaNv,
+                                }));
+                              }
+                            }
+                          }}
+                          className="rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-900"
+                        >
+                          <option value="">-- Tổ đội (Chung) --</option>
+                          {teams.map((t) => (
+                            <option key={t.id} value={t.tenTo}>
+                              {t.tenTo}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={currentSlicer}
+                          onChange={(e) =>
+                            setAllocSlicerDrafts((prev) => ({
+                              ...prev,
+                              [key]: e.target.value,
+                            }))
+                          }
+                          className="rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-900"
+                        >
+                          <option value="">-- KS Slicing (Chung) --</option>
+                          {slicerAccounts.map((s) => (
+                            <option key={s.maNv} value={s.maNv}>
+                              {s.tenNv}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1.5">
                       {CLUSTER_TABS.map((c) => {
                         const on = currentClusters.includes(c);
@@ -1645,7 +1951,13 @@ export function AdminTab({
                             a.duAn,
                             a.cumChiTiet,
                             currentClusters,
-                            `alloc-${key}`
+                            `alloc-${key}`,
+                            isBoss
+                              ? {
+                                  toDoi: currentToDoi,
+                                  slicerMaNv: currentSlicer,
+                                }
+                              : undefined
                           )
                         }
                         className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
@@ -1820,6 +2132,201 @@ export function AdminTab({
             </div>
           )}
 
+          {/* MÔ HÌNH TỔ ĐỘI (Cụm máy + KS Slicing + Thành viên) */}
+          <div className="space-y-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-indigo-950">
+                <Users className="h-4 w-4 text-indigo-700" />
+                Mô hình Tổ đội ({teams.length} tổ)
+              </div>
+              {editTeamId && isBoss && (
+                <button
+                  type="button"
+                  onClick={resetTeamForm}
+                  className="text-[11px] font-bold text-slate-600 underline"
+                >
+                  Hủy sửa
+                </button>
+              )}
+            </div>
+
+            {teams.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-indigo-200 bg-white px-3 py-3 text-center text-xs text-slate-500">
+                Chưa tạo Tổ đội nào. TBP / Quản lý có thể lập Tổ đội bên dưới để giao Cụm máy và gắn KS Slicing.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {teams.map((t) => (
+                  <div
+                    key={t.id}
+                    className="rounded-xl border border-indigo-200 bg-white p-3 space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-extrabold text-slate-900">
+                          {t.tenTo}{" "}
+                          <span className="text-[11px] font-bold text-indigo-600">
+                            ({t.id})
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600">
+                          Cụm máy:{" "}
+                          <b className="text-blue-700">
+                            {t.allowedClusters.join(", ") || "—"}
+                          </b>{" "}
+                          • KS Slicing:{" "}
+                          <b className="text-purple-700">
+                            {t.slicerTenNv || t.slicerMaNv || "Chưa gắn"}
+                          </b>
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Thành viên ({t.memberMaNvs.length}):{" "}
+                          {t.memberMaNvs.length > 0
+                            ? t.memberMaNvs
+                                .map((ma) => {
+                                  const a = accounts.find((x) => x.maNv === ma);
+                                  return a ? a.tenNv : ma;
+                                })
+                                .join(", ")
+                            : "Chưa có thành viên"}
+                        </div>
+                      </div>
+                      {isBoss && (
+                        <div className="flex shrink-0 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditTeam(t)}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700"
+                          >
+                            Sửa
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === `team-del-${t.id}`}
+                            onClick={() => void handleDeleteTeam(t)}
+                            className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700"
+                          >
+                            Xóa
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {isBoss && (
+              <form
+                onSubmit={handleSaveTeam}
+                className="space-y-2.5 rounded-xl border border-indigo-200 bg-white p-3"
+              >
+                <div className="text-xs font-extrabold text-indigo-900">
+                  {editTeamId ? `Sửa Tổ đội (${editTeamId})` : "+ Tạo Tổ đội mới"}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={teamNameInput}
+                    onChange={(e) => setTeamNameInput(e.target.value)}
+                    placeholder="Tên tổ đội (VD: Tổ 1 - Cụm A)"
+                    className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-900"
+                  />
+                  <select
+                    value={teamSlicerInput}
+                    onChange={(e) => setTeamSlicerInput(e.target.value)}
+                    className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">-- Gắn KS Slicing --</option>
+                    {slicerAccounts.map((s) => (
+                      <option key={s.maNv} value={s.maNv}>
+                        {s.tenNv} ({s.maNv})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11px] font-bold text-slate-600">
+                    Cụm máy phụ trách *
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CLUSTER_TABS.map((c) => {
+                      const on = teamClustersInput.includes(c);
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() =>
+                            setTeamClustersInput((prev) =>
+                              on ? prev.filter((x) => x !== c) : [...prev, c]
+                            )
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                            on
+                              ? "border-indigo-600 bg-indigo-600 text-white"
+                              : "border-slate-200 bg-slate-50 text-slate-600"
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11px] font-bold text-slate-600">
+                    Thành viên trong Tổ đội ({teamMembersInput.length} đã chọn)
+                  </div>
+                  <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
+                    {activeAccounts.map((a) => {
+                      const picked = teamMembersInput.includes(a.maNv);
+                      return (
+                        <button
+                          key={a.maNv}
+                          type="button"
+                          onClick={() =>
+                            setTeamMembersInput((prev) =>
+                              picked
+                                ? prev.filter((x) => x !== a.maNv)
+                                : [...prev, a.maNv]
+                            )
+                          }
+                          className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
+                            picked
+                              ? "border-emerald-600 bg-emerald-600 text-white"
+                              : "border-slate-200 bg-white text-slate-700"
+                          }`}
+                        >
+                          {a.tenNv}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  value={teamNoteInput}
+                  onChange={(e) => setTeamNoteInput(e.target.value)}
+                  placeholder="Ghi chú tổ đội (tuỳ chọn)..."
+                  className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900"
+                />
+
+                <button
+                  type="submit"
+                  disabled={busyKey === "team-save"}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2 text-xs font-bold text-white"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {busyKey === "team-save" ? "Đang lưu Tổ đội..." : "Lưu Tổ đội"}
+                </button>
+              </form>
+            )}
+          </div>
+
           <div className="space-y-2.5">
             <div className="px-1 text-xs font-extrabold uppercase tracking-wide text-slate-500">
               Tài khoản Web ({accounts.length})
@@ -1828,6 +2335,7 @@ export function AdminTab({
               const isPending = acc.trangThai === "Chờ duyệt";
               const isLocked = acc.trangThai === "Đã khóa";
               const draftRole = roleDrafts[acc.maNv] ?? acc.vaiTro;
+              const draftTeam = teamDrafts[acc.maNv] ?? (acc.toDoi || "");
               return (
                 <div
                   key={acc.maNv}
@@ -1840,6 +2348,10 @@ export function AdminTab({
                       </div>
                       <div className="text-xs text-slate-600">
                         Vai trò: <span className="font-bold text-slate-900">{acc.vaiTro}</span>{" "}
+                        • Tổ đội:{" "}
+                        <span className="font-bold text-indigo-700">
+                          {acc.toDoi || "Chưa xếp tổ"}
+                        </span>{" "}
                         • Tạo: {acc.ngayTao || "—"}
                       </div>
                       {acc.nguoiDuyet && (
@@ -1892,6 +2404,42 @@ export function AdminTab({
                               className="rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
                             >
                               Lưu vai trò
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {isBoss && teams.length > 0 && (
+                        <div className="flex gap-2">
+                          <select
+                            value={draftTeam}
+                            onChange={(e) =>
+                              setTeamDrafts((prev) => ({
+                                ...prev,
+                                [acc.maNv]: e.target.value,
+                              }))
+                            }
+                            className="flex-1 rounded-xl border border-indigo-200 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                          >
+                            <option value="">-- Chưa xếp Tổ đội --</option>
+                            {teams.map((t) => (
+                              <option key={t.id} value={t.tenTo}>
+                                {t.tenTo} ({t.allowedClusters.join(", ")})
+                              </option>
+                            ))}
+                          </select>
+                          {draftTeam !== (acc.toDoi || "") && (
+                            <button
+                              type="button"
+                              disabled={busyKey === `acc-set_team-${acc.maNv}`}
+                              onClick={() =>
+                                void handleAccountAction(acc.maNv, "set_team", {
+                                  toDoi: draftTeam,
+                                })
+                              }
+                              className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                            >
+                              Lưu Tổ đội
                             </button>
                           )}
                         </div>

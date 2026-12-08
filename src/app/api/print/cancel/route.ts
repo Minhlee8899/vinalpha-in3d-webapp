@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser, isManagerRole } from "@/lib/auth";
-import { ClusterTab, CLUSTER_TABS, loadFactorySnapshot } from "@/lib/factory";
+import { getCurrentUser } from "@/lib/auth";
+import {
+  ClusterTab,
+  CLUSTER_TABS,
+  loadFactorySnapshot,
+  parseAllocationRows,
+} from "@/lib/factory";
 import { appendAuditLog, batchUpdateCells, getVnNowParts } from "@/lib/sheets";
+import {
+  canUserAccessCluster,
+  canUserOperateStatue,
+  loadLiveUserTeamContext,
+} from "@/lib/teams";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
@@ -21,10 +31,28 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Thiếu thông tin hủy lệnh in" }, { status: 400 });
     }
 
-    const snapshot = await loadFactorySnapshot(true);
+    const [snapshot, { ctx }] = await Promise.all([
+      loadFactorySnapshot(true),
+      loadLiveUserTeamContext(user, true),
+    ]);
+    const clusterCheck = canUserAccessCluster(ctx, tab);
+    if (!clusterCheck.ok) {
+      return NextResponse.json({ error: clusterCheck.error }, { status: 403 });
+    }
     const run = snapshot.runs.find((r) => r.tab === tab && r.id === runId);
     if (!run) {
       return NextResponse.json({ error: "Không tìm thấy phiếu in" }, { status: 404 });
+    }
+    const allocRows = parseAllocationRows(snapshot.data["Phân bổ Cụm máy"] || []);
+    const alloc = allocRows.find(
+      (a) => a.duAn === run.duAn && a.cumChiTiet === run.cumChiTiet
+    );
+    const statueCheck = canUserOperateStatue(
+      ctx,
+      alloc || { cumChiTiet: run.cumChiTiet }
+    );
+    if (!statueCheck.ok) {
+      return NextResponse.json({ error: statueCheck.error }, { status: 403 });
     }
     if (run.trangThai !== "Đang in") {
       return NextResponse.json(
@@ -33,7 +61,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const canCancel = isManagerRole(user.vaiTro) || run.maNv === user.maNv;
+    const canCancel = ctx.isManager || run.maNv === user.maNv;
     if (!canCancel) {
       return NextResponse.json(
         { error: "Chỉ người bấm lệnh hoặc Quản lý / Trưởng ca mới được hủy lệnh in" },

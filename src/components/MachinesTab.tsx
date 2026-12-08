@@ -17,10 +17,12 @@ import {
   ChevronRight,
   Layers,
   Loader2,
+  Lock,
   Package,
   Sparkles,
 } from "lucide-react";
 import type {
+  AllocationRow,
   ClusterOverviewRow,
   ClusterPlasticBalance,
   ClusterTab,
@@ -28,6 +30,11 @@ import type {
   PrintOptionsTree,
   ProjectRow,
 } from "@/lib/factory";
+import {
+  canUserAccessCluster,
+  canUserOperateStatue,
+  type UserTeamContext,
+} from "@/lib/team-rules";
 import {
   pickBestDispatchForMachine,
   type FactoryAiInsights,
@@ -61,12 +68,14 @@ function formatPrintStartShort(ngay?: string, gio?: string): string {
 export function MachinesTab({
   machines,
   clusterOverview,
+  teamContext = null,
   initialFilterStatus,
   onSelectMachine,
   onOpenQr,
 }: {
   machines: MachineInfo[];
   clusterOverview?: ClusterOverviewRow[];
+  teamContext?: UserTeamContext | null;
   initialFilterStatus?: string;
   onSelectMachine: (m: MachineInfo | null) => void;
   onOpenQr: () => void;
@@ -166,6 +175,20 @@ export function MachinesTab({
         </button>
       </div>
 
+      {teamContext && !teamContext.isBoss && teamContext.teamNames.length > 0 && (
+        <div className="flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-indigo-700" />
+          <span>
+            Tổ đội: <b>{teamContext.teamNames.join(", ")}</b> • Cụm phụ trách:{" "}
+            <b>
+              {teamContext.allowedClusters && teamContext.allowedClusters.length > 0
+                ? teamContext.allowedClusters.join(", ")
+                : "Chưa giới hạn cụm"}
+            </b>
+          </span>
+        </div>
+      )}
+
       {showClusterDeck ? (
         /* AppSheet Chọn Cụm Deck View */
         <div className="space-y-2.5">
@@ -191,6 +214,13 @@ export function MachinesTab({
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
                       {c.total} máy
                     </span>
+                    {teamContext &&
+                      !teamContext.isBoss &&
+                      !canUserAccessCluster(teamContext, c.cum as ClusterTab).ok && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          Ngoài tổ
+                        </span>
+                      )}
                   </div>
                   <div className="text-xs text-slate-600">
                     <b className="text-blue-700">{c.printing} đang in</b> •{" "}
@@ -350,8 +380,10 @@ export function MachineActionDrawer({
   printOptionsByCluster,
   projectNames = [],
   projectFiles = [],
+  allocations = [],
   clusterPlasticBalances = [],
   aiInsights,
+  teamContext = null,
   canFix,
   canManage,
   currentUserMaNv,
@@ -362,8 +394,10 @@ export function MachineActionDrawer({
   printOptionsByCluster?: Record<ClusterTab, PrintOptionsTree>;
   projectNames?: string[];
   projectFiles?: ProjectRow[];
+  allocations?: AllocationRow[];
   clusterPlasticBalances?: ClusterPlasticBalance[];
   aiInsights?: FactoryAiInsights | null;
+  teamContext?: UserTeamContext | null;
   canFix?: boolean;
   canManage?: boolean;
   currentUserMaNv?: string;
@@ -820,7 +854,19 @@ export function MachineActionDrawer({
     for (const c of Object.keys(optionsTree[da] || {})) {
       if (c) s.add(c);
     }
-    return Array.from(s).sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
+    const list = Array.from(s);
+    const filtered =
+      teamContext && !teamContext.isBoss && allocations.length > 0
+        ? list.filter((cum) => {
+            const alloc = allocations.find(
+              (a) =>
+                a.duAn.trim().toLowerCase() === da.trim().toLowerCase() &&
+                a.cumChiTiet.trim().toLowerCase() === cum.trim().toLowerCase()
+            );
+            return canUserOperateStatue(teamContext, alloc).ok;
+          })
+        : list;
+    return filtered.sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
   };
 
   const plasticStatues = statuesForPlasticProject(plDuAn);
@@ -990,6 +1036,11 @@ export function MachineActionDrawer({
 
   if (!selectedMachine) return null;
 
+  const clusterAccess =
+    teamContext && !teamContext.isBoss
+      ? canUserAccessCluster(teamContext, selectedMachine.cum)
+      : { ok: true };
+
   const machineChronicAlert = aiInsights?.chronicMachines.find(
     (c) =>
       c.machineId === selectedMachine.id ||
@@ -1103,8 +1154,23 @@ export function MachineActionDrawer({
                     selectedMachine.activeRuns.find((r) => r.id === activeRunId) ||
                     selectedMachine.activeRuns[0];
                   if (!curRun) return null;
+                  const runAlloc = allocations.find(
+                    (a) =>
+                      a.duAn.trim().toLowerCase() === curRun.duAn.trim().toLowerCase() &&
+                      a.cumChiTiet.trim().toLowerCase() ===
+                        curRun.cumChiTiet.trim().toLowerCase()
+                  );
+                  const runStatueAccess =
+                    teamContext && !teamContext.isBoss
+                      ? canUserOperateStatue(teamContext, runAlloc)
+                      : { ok: true };
+                  const isRunLocked = !clusterAccess.ok || !runStatueAccess.ok;
+                  const lockMessage =
+                    (!clusterAccess.ok ? clusterAccess.error : "") ||
+                    (!runStatueAccess.ok ? runStatueAccess.error : "");
                   const canCancel = Boolean(
-                    canManage || (currentUserMaNv && curRun.maNv === currentUserMaNv)
+                    !isRunLocked &&
+                      (canManage || (currentUserMaNv && curRun.maNv === currentUserMaNv))
                   );
                   return (
                     <>
@@ -1124,7 +1190,17 @@ export function MachineActionDrawer({
                         </div>
                       </div>
 
-                      {mode === "main" && (
+                      {isRunLocked && (
+                        <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                          <span>
+                            {lockMessage ||
+                              "Máy hoặc cụm tượng này đang thuộc Tổ đội khác phụ trách. Bạn chỉ có quyền xem."}
+                          </span>
+                        </div>
+                      )}
+
+                      {mode === "main" && !isRunLocked && (
                         <div className="space-y-2 pt-1">
                           <div className="grid grid-cols-2 gap-2.5">
                             <button
@@ -1480,7 +1556,17 @@ export function MachineActionDrawer({
               selectedMachine.status === "Bảo trì") &&
               mode !== "plastic" && (
               <div className="space-y-3">
-                {mode === "main" && (
+                {!clusterAccess.ok ? (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <span>
+                      {clusterAccess.error ||
+                        `${selectedMachine.cum} không thuộc cụm máy Tổ đội của bạn phụ trách.`}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    {mode === "main" && (
                   <form onSubmit={handleStartPrint} className="space-y-3">
                     {loadingOpts ? (
                       <div className="py-4 text-center text-sm text-slate-500">
@@ -1712,6 +1798,8 @@ export function MachineActionDrawer({
                       </button>
                     </div>
                   </form>
+                )}
+                  </>
                 )}
               </div>
             )}
