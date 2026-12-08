@@ -566,7 +566,10 @@ export default function HomePage() {
           <AiHubView
             insights={factory?.aiInsights}
             machines={factory?.machines || []}
+            canManage={Boolean(factory?.permissions.canManage)}
             onSelectMachine={(m) => setSelectedMachine(m)}
+            onNavigateRoute={(r) => setActiveRoute(r)}
+            onAfterMutate={() => syncFactory(true)}
             onOpenSettings={() => setActiveRoute("settings")}
           />
         )}

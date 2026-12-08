@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import {
-  answerFactoryQuestionLocal,
-  buildFactoryAiSummaryPayload,
-} from "@/lib/ai-analytics";
-import { askFactoryAssistant, getAiConfig } from "@/lib/ai-gemini";
-import { buildFactoryBootstrap } from "@/lib/factory";
+import { askFactoryAssistantDeep, getAiConfig } from "@/lib/ai-gemini";
+import { type AiAgentDataset, runLocalDeepFallback } from "@/lib/ai-tools";
+import { buildFactoryBootstrap, loadFactorySnapshot } from "@/lib/factory";
 
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
@@ -24,37 +21,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const bootstrap = await buildFactoryBootstrap(user, false);
-    const summaryPayload = buildFactoryAiSummaryPayload({
-      machines: bootstrap.machines,
-      insights: bootstrap.aiInsights,
-      clusterPlasticBalances: bootstrap.clusterPlasticBalances,
-      projectStats: bootstrap.stats.projects,
-      clusterOverview: bootstrap.stats.clusterOverview,
-      errorGroups: bootstrap.stats.errorGroups,
-      handoverCount: bootstrap.handoverItems.length,
-      slicingCount: bootstrap.slicingItems.length,
-      lowStockNames: bootstrap.materials
-        .filter((m) => m.sapHet)
-        .map((m) => `${m.tenVt} (${m.tonSoSach} ${m.donVi})`),
-    });
+    const [snapshot, bootstrap] = await Promise.all([
+      loadFactorySnapshot(false, ["Tài khoản Web", "Nhân viên"]),
+      buildFactoryBootstrap(user, false),
+    ]);
+
+    const dataset: AiAgentDataset = {
+      bootstrap,
+      allRuns: snapshot.runs,
+      allInventoryRows: snapshot.data["Biến động Kho"] || [],
+    };
 
     const cfg = await getAiConfig();
     if (cfg.apiKey) {
       try {
-        const res = await askFactoryAssistant({
+        const res = await askFactoryAssistantDeep({
           question,
           history: body.history,
-          summaryPayload,
+          dataset,
+          canManage: bootstrap.permissions.canManage,
         });
         return NextResponse.json({
           ok: true,
           mode: "gemini",
           model: res.model,
           answer: res.answer,
+          trace: res.trace,
         });
       } catch (gemErr) {
-        const fallback = answerFactoryQuestionLocal(question, summaryPayload);
+        const fallback = runLocalDeepFallback(question, dataset);
         return NextResponse.json({
           ok: true,
           mode: "local",
@@ -63,17 +58,19 @@ export async function POST(req: NextRequest) {
             gemErr instanceof Error
               ? `Gemini tạm gián đoạn (${gemErr.message}), đã chuyển sang Phân tích nội bộ.`
               : undefined,
-          answer: fallback,
+          answer: fallback.answer,
+          trace: fallback.trace,
         });
       }
     }
 
-    const answer = answerFactoryQuestionLocal(question, summaryPayload);
+    const fallback = runLocalDeepFallback(question, dataset);
     return NextResponse.json({
       ok: true,
       mode: "local",
       model: "local-analytics",
-      answer,
+      answer: fallback.answer,
+      trace: fallback.trace,
     });
   } catch (err) {
     return NextResponse.json(

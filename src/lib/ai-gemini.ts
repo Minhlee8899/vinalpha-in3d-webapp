@@ -8,6 +8,12 @@ import {
   buildFactoryAiSummaryPayload,
 } from "./ai-analytics";
 import {
+  AI_TOOL_DECLARATIONS,
+  executeAiTool,
+  type AiAgentDataset,
+  type AiAgentTrace,
+} from "./ai-tools";
+import {
   ensureTabExists,
   getTabRows,
   getVnNowParts,
@@ -578,6 +584,194 @@ QUY TẮC BẮT BUỘC:
   });
 
   return { answer, model: cfg.model };
+}
+
+interface GeminiFunctionCallPart {
+  functionCall?: {
+    id?: string;
+    name: string;
+    args?: Record<string, unknown>;
+  };
+  text?: string;
+  thoughtSignature?: string;
+}
+
+interface GeminiContentTurn {
+  role?: "user" | "model";
+  parts: Array<Record<string, unknown>>;
+}
+
+async function generateWithToolsRaw(params: {
+  apiKey: string;
+  model: AiModelId;
+  systemInstruction: string;
+  contents: GeminiContentTurn[];
+  includeTools: boolean;
+}): Promise<{
+  modelUsed: AiModelId;
+  content: GeminiContentTurn | null;
+}> {
+  const invoke = async (targetModel: string) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      targetModel
+    )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+    const payload: Record<string, unknown> = {
+      systemInstruction: { parts: [{ text: params.systemInstruction }] },
+      contents: params.contents,
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: 1600,
+      },
+      ...(params.includeTools
+        ? { tools: [{ functionDeclarations: AI_TOOL_DECLARATIONS }] }
+        : {}),
+    };
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(22000),
+      cache: "no-store",
+    });
+    const json = (await res.json()) as {
+      candidates?: Array<{ content?: GeminiContentTurn }>;
+      error?: { message?: string; code?: number };
+    };
+    if (!res.ok || json.error) {
+      throw new Error(
+        json.error?.message || `Gemini API lỗi HTTP ${res.status}`
+      );
+    }
+    return json.candidates?.[0]?.content || null;
+  };
+
+  try {
+    return { modelUsed: params.model, content: await invoke(params.model) };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    const shouldFallback =
+      params.model !== DEFAULT_AI_MODEL &&
+      /no longer available|not found|404|not supported/i.test(msg);
+    if (shouldFallback) {
+      return {
+        modelUsed: DEFAULT_AI_MODEL,
+        content: await invoke(DEFAULT_AI_MODEL),
+      };
+    }
+    throw err;
+  }
+}
+
+export async function askFactoryAssistantDeep(params: {
+  question: string;
+  history?: Array<{ role: "user" | "assistant"; text: string }>;
+  dataset: AiAgentDataset;
+  canManage: boolean;
+}): Promise<{ answer: string; model: string; trace: AiAgentTrace }> {
+  const cfg = await getAiConfig();
+  if (!cfg.apiKey) throw new Error("Chưa cấu hình Gemini API Key");
+
+  const trace: AiAgentTrace = {
+    toolSteps: [],
+    formulas: [],
+    proposedActions: [],
+  };
+
+  const systemInstruction = `Bạn là Chuyên gia Phân tích Số liệu & Điều hành AI chuyên sâu của xưởng in 3D VinAlpha (134 máy, 5 cụm Cụm A / Cụm B / Cụm C / Cụm D / IEMAI).
+QUY TẮC VẬN HÀNH CHUẨN XƯỞNG:
+- Ngày sản xuất tính từ 07:00 sáng hôm trước đến 06:59 sáng hôm sau (workDate).
+- 3 Ca làm việc: Ca 1 (07:00–16:00), Ca 2 (15:00–23:30), Ca 3 (23:00–07:00).
+
+QUY TẮC BẮT BUỘC KHI TRẢ LỜI:
+1. LUÔN gọi tool (\`get_factory_overview\`, \`query_and_aggregate\`, \`inspect_detailed_rows\`) để lấy số liệu thật mới nhất từ hệ thống trước khi kết luận. TUYỆT ĐỐI KHÔNG tự bịa số liệu, tên máy, tên nhân viên hoặc số Kg.
+2. Khi câu hỏi cần tính toán tỷ lệ, hiệu suất, OEE, trung bình, xếp hạng, cân đối nhựa hay dự báo/so sánh, BẮT BUỘC phải gọi \`calculate_formulas\` hoặc \`simulate_what_if\` với đúng các biến số lấy từ tool để máy chủ tính xác định và hiển thị minh bạch công thức cho người hỏi kiểm chứng.
+3. Khi phát hiện điểm nghẽn có thể xử lý ngay (mở máy đang lỗi/rảnh, gán cụm máy cho tượng chưa gán nếu user có quyền \`canManage=${params.canManage}\`, mở màn hình báo cáo/kho, hoặc gửi tóm tắt lên Telegram), hãy gọi \`propose_system_action\` để tạo nút thao tác 1-chạm.
+4. Trả lời tiếng Việt súc tích, có cấu trúc rõ ràng: (a) Số liệu thực tế đã kiểm tra, (b) Công thức & kết quả tính toán, (c) Nhận định nguyên nhân/rủi ro, (d) Hành động đề xuất.`;
+
+  const historyContents: GeminiContentTurn[] = (params.history || [])
+    .slice(-6)
+    .map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.text }],
+    }));
+
+  const contents: GeminiContentTurn[] = [
+    ...historyContents,
+    { role: "user", parts: [{ text: params.question }] },
+  ];
+
+  let activeModel = cfg.model;
+  const MAX_TOOL_ROUNDS = 5;
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const { modelUsed, content } = await generateWithToolsRaw({
+      apiKey: cfg.apiKey,
+      model: activeModel,
+      systemInstruction,
+      contents,
+      includeTools: true,
+    });
+    activeModel = modelUsed;
+
+    const parts = (content?.parts || []) as GeminiFunctionCallPart[];
+    const fnCalls = parts.filter((p) => Boolean(p.functionCall?.name));
+
+    if (fnCalls.length === 0) {
+      const answer = parts
+        .map((p) => p.text || "")
+        .join("")
+        .trim();
+      if (!answer) {
+        throw new Error("Gemini không trả về nội dung");
+      }
+      return { answer, model: activeModel, trace };
+    }
+
+    // Preserve model content verbatim (including thoughtSignature & call id for Gemini 3.x)
+    contents.push(content as GeminiContentTurn);
+
+    const functionResponseParts: Array<Record<string, unknown>> = [];
+    for (const part of fnCalls) {
+      const fc = part.functionCall!;
+      const result = executeAiTool(fc.name, fc.args || {}, params.dataset, trace);
+      functionResponseParts.push({
+        functionResponse: {
+          ...(fc.id ? { id: fc.id } : {}),
+          name: fc.name,
+          response: { result },
+        },
+      });
+    }
+    contents.push({ role: "user", parts: functionResponseParts });
+  }
+
+  // Final synthesis round without tools if tool rounds hit limit
+  const finalRes = await generateWithToolsRaw({
+    apiKey: cfg.apiKey,
+    model: activeModel,
+    systemInstruction,
+    contents: [
+      ...contents,
+      {
+        role: "user",
+        parts: [
+          {
+            text: "Hãy tổng hợp các số liệu và công thức vừa truy vấn thành báo cáo hoàn chỉnh bằng tiếng Việt cho câu hỏi ban đầu.",
+          },
+        ],
+      },
+    ],
+    includeTools: false,
+  });
+  const finalAnswer = ((finalRes.content?.parts || []) as GeminiFunctionCallPart[])
+    .map((p) => p.text || "")
+    .join("")
+    .trim();
+
+  if (!finalAnswer) {
+    throw new Error("Gemini không tổng hợp được báo cáo cuối");
+  }
+  return { answer: finalAnswer, model: finalRes.modelUsed, trace };
 }
 
 export async function formatOrTranscribeVoice(params: {

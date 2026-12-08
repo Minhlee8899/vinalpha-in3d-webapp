@@ -4,9 +4,14 @@ import { useState } from "react";
 import {
   AlertTriangle,
   Bot,
+  Calculator,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
+  Database,
+  ExternalLink,
   Layers,
   Loader2,
   MessageSquare,
@@ -18,8 +23,10 @@ import {
   Wrench,
 } from "lucide-react";
 import type { FactoryAiInsights } from "@/lib/ai-analytics";
+import type { AiAgentTrace, AiProposedAction } from "@/lib/ai-tools";
 import type { MachineInfo } from "@/lib/factory";
 import { SHIFT_LABELS, type ShiftName } from "@/lib/shift";
+import type { AppViewRoute } from "./AppDrawerMenu";
 
 type AiSubTab = "chat" | "alerts" | "forecast" | "dispatch";
 
@@ -27,35 +34,121 @@ interface ChatTurn {
   role: "user" | "assistant";
   text: string;
   mode?: string;
+  questionAsked?: string;
+  trace?: AiAgentTrace;
 }
 
 const QUICK_PROMPTS = [
-  "Tóm tắt tình hình xưởng & điểm nghẽn ngay lúc này",
-  "Máy nào đang tái lỗi nhiều nhất và cần kiểm tra gì?",
-  "Tình trạng nhựa các cụm tượng còn bao nhiêu Kg?",
-  "So sánh tỷ lệ lỗi giữa Ca 1, Ca 2 và Ca 3",
-  "Dự án nào có nguy cơ trễ hạn giao & máy rảnh nên chạy file nào?",
+  "Xếp hạng top nhân viên in nhiều Kg nhất & tỷ lệ lỗi từng người",
+  "So sánh hiệu suất & tỷ lệ hao hụt theo công thức giữa 5 cụm máy",
+  "Tính số máy cần huy động để in hết dự án đang chậm trong 3 ngày",
+  "So sánh tỷ lệ lỗi 3 Ca trong 3 ngày gần nhất & nguyên nhân chính",
+  "Cân đối tồn kho nhựa tổng với tổng nhựa dự kiến cần cho các dự án",
 ];
+
+function renderInlineFormatted(line: string) {
+  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={i} className="font-extrabold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={i}
+          className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] font-semibold text-violet-800"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+function FormattedAiAnswer({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
+  return (
+    <div className="space-y-1 text-xs leading-relaxed text-slate-800">
+      {lines.map((raw, idx) => {
+        const line = raw.trim();
+        if (!line) return <div key={idx} className="h-1" />;
+        const headingMatch = /^#{1,4}\s+(.+)$/.exec(line);
+        if (headingMatch) {
+          return (
+            <div
+              key={idx}
+              className="pt-1 text-xs font-extrabold text-slate-950"
+            >
+              {renderInlineFormatted(headingMatch[1])}
+            </div>
+          );
+        }
+        const bulletMatch = /^[-*•]\s+(.+)$/.exec(line);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-1.5 pl-1">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-violet-500" />
+              <div className="min-w-0 flex-1">
+                {renderInlineFormatted(bulletMatch[1])}
+              </div>
+            </div>
+          );
+        }
+        return <div key={idx}>{renderInlineFormatted(line)}</div>;
+      })}
+    </div>
+  );
+}
 
 export function AiHubView({
   insights,
   machines,
+  canManage = false,
   onSelectMachine,
+  onNavigateRoute,
+  onAfterMutate,
   onOpenSettings,
 }: {
   insights?: FactoryAiInsights | null;
   machines: MachineInfo[];
+  canManage?: boolean;
   onSelectMachine: (m: MachineInfo) => void;
+  onNavigateRoute?: (route: AppViewRoute) => void;
+  onAfterMutate?: () => Promise<void>;
   onOpenSettings?: () => void;
 }) {
-  const [subTab, setSubTab] = useState<AiSubTab>("alerts");
+  const [subTab, setSubTab] = useState<AiSubTab>("chat");
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
   const [chatMode, setChatMode] = useState<string | null>(null);
+  const [expandedTraces, setExpandedTraces] = useState<Record<number, boolean>>({});
+  const [actionBusyKey, setActionBusyKey] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<
+    Record<number, { type: "ok" | "err"; text: string }>
+  >({});
 
   const machineById = new Map(machines.map((m) => [m.id, m]));
   const machineByName = new Map(machines.map((m) => [m.tenMay, m]));
+
+  function findMachine(key: string): MachineInfo | undefined {
+    const clean = key.trim().toLowerCase();
+    return (
+      machineById.get(key) ||
+      machineByName.get(key) ||
+      machines.find(
+        (m) =>
+          m.tenMay.toLowerCase() === clean ||
+          m.qrCode.toLowerCase() === clean ||
+          m.id.toLowerCase() === clean
+      )
+    );
+  }
 
   async function askQuestion(qText: string) {
     const clean = qText.trim();
@@ -89,6 +182,8 @@ export function AiHubView({
           role: "assistant",
           text: `${warnPrefix}${json.answer || ""}`,
           mode: json.mode,
+          questionAsked: clean,
+          trace: json.trace,
         },
       ]);
     } catch {
@@ -98,6 +193,125 @@ export function AiHubView({
       ]);
     } finally {
       setAsking(false);
+    }
+  }
+
+  async function executeProposedAction(
+    turnIdx: number,
+    actionKey: string,
+    action: AiProposedAction
+  ) {
+    if (action.type === "open_machine") {
+      const found = findMachine(action.machineKey);
+      if (found) {
+        onSelectMachine(found);
+      } else {
+        setActionFeedback((prev) => ({
+          ...prev,
+          [turnIdx]: {
+            type: "err",
+            text: `Không tìm thấy máy "${action.machineKey}"`,
+          },
+        }));
+      }
+      return;
+    }
+
+    if (action.type === "navigate_view") {
+      if (onNavigateRoute) {
+        onNavigateRoute(action.route as AppViewRoute);
+      }
+      return;
+    }
+
+    if (action.type === "allocate_clusters") {
+      setActionBusyKey(actionKey);
+      try {
+        const res = await fetch("/api/allocations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            duAn: action.duAn,
+            cumChiTiet: action.cumChiTiet,
+            clusters: action.clusters,
+            ghiChu: "Phân bổ nhanh theo đề xuất AI",
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Không gán được cụm");
+        setActionFeedback((prev) => ({
+          ...prev,
+          [turnIdx]: {
+            type: "ok",
+            text: json.message || `Đã gán cụm cho ${action.cumChiTiet}`,
+          },
+        }));
+        if (onAfterMutate) await onAfterMutate();
+      } catch (err) {
+        setActionFeedback((prev) => ({
+          ...prev,
+          [turnIdx]: {
+            type: "err",
+            text: err instanceof Error ? err.message : "Lỗi gán cụm",
+          },
+        }));
+      } finally {
+        setActionBusyKey(null);
+      }
+      return;
+    }
+
+    if (action.type === "send_telegram_report") {
+      const turn = chatHistory[turnIdx];
+      await sendTurnToTelegram(
+        turnIdx,
+        actionKey,
+        action.target,
+        turn?.questionAsked,
+        action.summaryText || turn?.text || ""
+      );
+    }
+  }
+
+  async function sendTurnToTelegram(
+    turnIdx: number,
+    busyId: string,
+    target: "ketca" | "baotri" | "slicing",
+    questionAsked: string | undefined,
+    answerText: string
+  ) {
+    setActionBusyKey(busyId);
+    try {
+      const turn = chatHistory[turnIdx];
+      const res = await fetch("/api/ai/send-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target,
+          question: questionAsked || "",
+          answer: answerText,
+          formulas: turn?.trace?.formulas || [],
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Không gửi được Telegram");
+      setActionFeedback((prev) => ({
+        ...prev,
+        [turnIdx]: {
+          type: "ok",
+          text: json.message || "Đã gửi báo cáo lên Telegram",
+        },
+      }));
+    } catch (err) {
+      setActionFeedback((prev) => ({
+        ...prev,
+        [turnIdx]: {
+          type: "err",
+          text: err instanceof Error ? err.message : "Lỗi gửi Telegram",
+        },
+      }));
+    } finally {
+      setActionBusyKey(null);
     }
   }
 
@@ -181,8 +395,8 @@ export function AiHubView({
       {/* 4 Sub-tabs */}
       <div className="grid grid-cols-4 gap-1 rounded-2xl bg-slate-200 p-1">
         {[
-          { key: "alerts" as AiSubTab, label: "Máy ốm & Ca", icon: AlertTriangle },
           { key: "chat" as AiSubTab, label: "Hỏi AI", icon: MessageSquare },
+          { key: "alerts" as AiSubTab, label: "Máy ốm & Ca", icon: AlertTriangle },
           { key: "forecast" as AiSubTab, label: "Tiến độ", icon: CalendarClock },
           { key: "dispatch" as AiSubTab, label: "Điều phối", icon: Cpu },
         ].map((tab) => {
@@ -387,19 +601,179 @@ export function AiHubView({
           </div>
 
           {chatHistory.length > 0 && (
-            <div className="space-y-2">
-              {chatHistory.map((m, idx) => (
-                <div
-                  key={idx}
-                  className={`rounded-2xl px-3.5 py-2.5 text-xs whitespace-pre-wrap leading-relaxed ${
-                    m.role === "user"
-                      ? "ml-8 bg-slate-900 font-semibold text-white"
-                      : "mr-4 border border-slate-200 bg-white text-slate-800 shadow-sm"
-                  }`}
-                >
-                  {m.text}
-                </div>
-              ))}
+            <div className="space-y-2.5">
+              {chatHistory.map((m, idx) => {
+                if (m.role === "user") {
+                  return (
+                    <div
+                      key={idx}
+                      className="ml-8 rounded-2xl bg-slate-900 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-white whitespace-pre-wrap"
+                    >
+                      {m.text}
+                    </div>
+                  );
+                }
+                const toolSteps = m.trace?.toolSteps || [];
+                const formulas = m.trace?.formulas || [];
+                const actions = m.trace?.proposedActions || [];
+                const isTraceOpen = Boolean(expandedTraces[idx]);
+                const fb = actionFeedback[idx];
+                return (
+                  <div
+                    key={idx}
+                    className="mr-2 space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                  >
+                    {/* 1. Query Trace Strip */}
+                    {toolSteps.length > 0 && (
+                      <div className="rounded-xl border border-violet-200 bg-violet-50/70 px-2.5 py-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedTraces((prev) => ({
+                              ...prev,
+                              [idx]: !isTraceOpen,
+                            }))
+                          }
+                          className="flex w-full items-center justify-between gap-2 text-[11px] font-bold text-violet-900"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <Database className="h-3.5 w-3.5 text-violet-700" />
+                            Đã truy vấn {toolSteps.length} bước dữ liệu thật
+                          </span>
+                          {isTraceOpen ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        {isTraceOpen && (
+                          <div className="mt-1.5 space-y-1 border-t border-violet-200/80 pt-1.5 text-[10px] text-violet-950">
+                            {toolSteps.map((ts, tIdx) => (
+                              <div key={tIdx} className="flex items-start gap-1.5">
+                                <span className="font-mono font-bold text-violet-700">
+                                  #{tIdx + 1}
+                                </span>
+                                <span>{ts.summary}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 2. Formula Breakdown Box */}
+                    {formulas.length > 0 && (
+                      <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-sky-950">
+                          <Calculator className="h-3.5 w-3.5 text-sky-700" />
+                          Công thức &amp; Phép tính AI đã chạy ({formulas.length})
+                        </div>
+                        <div className="space-y-1.5">
+                          {formulas.map((f, fIdx) => (
+                            <div
+                              key={`${f.name}-${fIdx}`}
+                              className="rounded-lg border border-sky-200/80 bg-white px-2.5 py-1.5 text-[11px]"
+                            >
+                              <div className="font-bold text-slate-800">{f.label}</div>
+                              <div className="font-mono text-[10px] text-slate-500">
+                                {f.name} = {f.expression}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[11px] font-extrabold text-sky-800">
+                                {f.substituted} ={" "}
+                                {f.error ? (
+                                  <span className="text-red-600">{f.error}</span>
+                                ) : (
+                                  <span>
+                                    {f.value}
+                                    {f.unit ? ` ${f.unit}` : ""}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3. Formatted Answer Body */}
+                    <FormattedAiAnswer text={m.text} />
+
+                    {/* 4. Interactive System Intervention Bar */}
+                    {(actions.length > 0 || canManage) && (
+                      <div className="space-y-2 border-t border-slate-100 pt-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {actions.map((act, aIdx) => {
+                            if (
+                              (act.type === "allocate_clusters" ||
+                                act.type === "send_telegram_report") &&
+                              !canManage
+                            ) {
+                              return null;
+                            }
+                            const busyId = `act-${idx}-${aIdx}`;
+                            const isBusy = actionBusyKey === busyId;
+                            return (
+                              <button
+                                key={busyId}
+                                type="button"
+                                disabled={Boolean(actionBusyKey)}
+                                onClick={() =>
+                                  void executeProposedAction(idx, busyId, act)
+                                }
+                                className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-bold text-indigo-800 active:bg-indigo-100 disabled:opacity-50"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                )}
+                                {act.label}
+                              </button>
+                            );
+                          })}
+
+                          {canManage &&
+                            !actions.some((a) => a.type === "send_telegram_report") && (
+                              <button
+                                type="button"
+                                disabled={Boolean(actionBusyKey)}
+                                onClick={() =>
+                                  void sendTurnToTelegram(
+                                    idx,
+                                    `tg-${idx}`,
+                                    "ketca",
+                                    m.questionAsked,
+                                    m.text
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 active:bg-emerald-100 disabled:opacity-50"
+                              >
+                                {actionBusyKey === `tg-${idx}` ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Send className="h-3.5 w-3.5" />
+                                )}
+                                Gửi báo cáo này lên Telegram (Kết ca)
+                              </button>
+                            )}
+                        </div>
+
+                        {fb && (
+                          <div
+                            className={`rounded-xl px-2.5 py-1.5 text-[11px] font-semibold ${
+                              fb.type === "ok"
+                                ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                                : "border border-red-200 bg-red-50 text-red-700"
+                            }`}
+                          >
+                            {fb.text}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
