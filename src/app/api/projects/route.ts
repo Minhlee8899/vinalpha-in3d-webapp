@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, isSlicerRole } from "@/lib/auth";
 import { parseProjectRows } from "@/lib/factory";
+import { deductAndAllocateStatuePlastic } from "@/lib/plastic";
 import {
   appendAuditLog,
   appendRows,
@@ -28,6 +29,8 @@ export async function POST(req: NextRequest) {
       ngayGiaoHang?: string;
       soBanNhanBan?: number;
       ghiChu?: string;
+      khoiLuongNhuaKg?: number | string;
+      maVtNhua?: string;
     };
     const duAn = String(body.duAn || "").trim();
     const cumChiTiet = String(body.cumChiTiet || "").trim();
@@ -35,6 +38,16 @@ export async function POST(req: NextRequest) {
     const ngayGiaoHang = String(body.ngayGiaoHang || "").trim();
     const soBanNhanBan = Math.max(1, Math.min(20, Number(body.soBanNhanBan || 1)));
     const ghiChu = String(body.ghiChu || "").trim();
+    const rawKg = body.khoiLuongNhuaKg;
+    const khoiLuongNhuaKg =
+      rawKg === undefined || rawKg === "" ? 0 : Number(rawKg);
+    if (!Number.isFinite(khoiLuongNhuaKg) || khoiLuongNhuaKg < 0) {
+      return NextResponse.json(
+        { error: "Khối lượng nhựa của tượng không hợp lệ" },
+        { status: 400 }
+      );
+    }
+    const maVtNhua = String(body.maVtNhua || "NHUA-1KG").trim() || "NHUA-1KG";
 
     const rawNames = Array.from(
       new Set(
@@ -58,6 +71,7 @@ export async function POST(req: NextRequest) {
     );
 
     const rowsToAppend: CellValue[][] = [];
+    const createdCumsSet = new Set<string>();
     let skipped = 0;
 
     for (let copy = 1; copy <= soBanNhanBan; copy++) {
@@ -70,6 +84,7 @@ export async function POST(req: NextRequest) {
           continue;
         }
         existingKeys.add(key);
+        createdCumsSet.add(targetCum);
         const r: CellValue[] = new Array(21).fill("");
         r[0] = duAn;
         r[1] = targetCum;
@@ -95,6 +110,27 @@ export async function POST(req: NextRequest) {
 
     await appendRows("Dự án", rowsToAppend);
 
+    const createdCums = Array.from(createdCumsSet);
+    const plasticRes =
+      khoiLuongNhuaKg > 0 && createdCums.length > 0
+        ? await deductAndAllocateStatuePlastic({
+            duAn,
+            statueNames: createdCums,
+            kgPerStatue: khoiLuongNhuaKg,
+            maVt: maVtNhua,
+            nguoiLap: user.tenNv,
+          })
+        : { totalDeductedKg: 0, maVt: "", kgEach: 0 };
+
+    const noteParts: string[] = [];
+    if (ghiChu) noteParts.push(ghiChu);
+    if (skipped > 0) noteParts.push(`Bỏ qua ${skipped} file trùng`);
+    if (plasticRes.totalDeductedKg > 0) {
+      noteParts.push(
+        `Đã trừ kho ${plasticRes.totalDeductedKg} Kg (${plasticRes.maVt})`
+      );
+    }
+
     await appendAuditLog({
       nghiepVu: "Thêm File Dự án",
       khuVuc: cumChiTiet,
@@ -103,16 +139,19 @@ export async function POST(req: NextRequest) {
       chiTiet: rawNames.slice(0, 5).join(", ") + (rawNames.length > 5 ? "..." : ""),
       trangThaiMoi: "Chờ in",
       nguoiThucHien: user.tenNv,
-      ghiChu: skipped > 0 ? `Bỏ qua ${skipped} file trùng` : ghiChu,
+      ghiChu: noteParts.join(" | "),
     });
 
     return NextResponse.json({
       ok: true,
       added: rowsToAppend.length,
       skipped,
+      plasticDeductedKg: plasticRes.totalDeductedKg,
       message: `Đã thêm ${rowsToAppend.length} file vào Dự án "${duAn}"${
-        skipped > 0 ? ` (bỏ qua ${skipped} file trùng)` : ""
-      }`,
+        plasticRes.totalDeductedKg > 0
+          ? ` • Đã trừ ${plasticRes.totalDeductedKg} Kg (${plasticRes.maVt}) khỏi kho nhựa`
+          : ""
+      }${skipped > 0 ? ` (bỏ qua ${skipped} file trùng)` : ""}`,
     });
   } catch (err) {
     return NextResponse.json(

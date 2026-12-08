@@ -15,12 +15,18 @@ import {
   X,
 } from "lucide-react";
 import type { ProjectRow } from "@/lib/factory";
-import { AddProjectFilesModal } from "./AddProjectFilesModal";
+import type { MaterialItem } from "./AdminTab";
+import {
+  AddProjectFilesModal,
+  defaultPlasticMaterialCode,
+  StatuePlasticFieldset,
+} from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
 interface ProjectsManagerViewProps {
   projectFiles: ProjectRow[];
   projectNames: string[];
+  materials?: MaterialItem[];
   canEdit: boolean;
   canManage: boolean;
   onTriggerReprint: (prefill: {
@@ -56,6 +62,7 @@ function badgeClass(status: string) {
 export function ProjectsManagerView({
   projectFiles,
   projectNames,
+  materials,
   canEdit,
   canManage,
   onTriggerReprint,
@@ -77,6 +84,8 @@ export function ProjectsManagerView({
   const [cloneTargetCum, setCloneTargetCum] = useState("");
   const [cloneNgayGiao, setCloneNgayGiao] = useState("");
   const [cloneGhiChu, setCloneGhiChu] = useState("");
+  const [cloneKhoiLuongKg, setCloneKhoiLuongKg] = useState("");
+  const [cloneMaVtNhua, setCloneMaVtNhua] = useState("NHUA-1KG");
 
   // Edit single file state
   const [editStatus, setEditStatus] = useState("Chờ in");
@@ -160,6 +169,11 @@ export function ProjectsManagerView({
 
   async function handleCloneCluster(e: React.FormEvent) {
     e.preventDefault();
+    const parsedKg = cloneKhoiLuongKg.trim() ? Number(cloneKhoiLuongKg) : 0;
+    if (cloneKhoiLuongKg.trim() && (!Number.isFinite(parsedKg) || parsedKg <= 0)) {
+      setMsg({ type: "err", text: "Khối lượng nhựa của tượng phải lớn hơn 0 (Kg)" });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
@@ -172,6 +186,8 @@ export function ProjectsManagerView({
           targetCum: cloneTargetCum,
           ngayGiaoHang: cloneNgayGiao,
           ghiChu: cloneGhiChu,
+          khoiLuongNhuaKg: parsedKg > 0 ? parsedKg : 0,
+          maVtNhua: cloneMaVtNhua,
         }),
       });
       const json = await res.json();
@@ -179,6 +195,7 @@ export function ProjectsManagerView({
       setShowCloneModal(false);
       setCloneTargetCum("");
       setCloneGhiChu("");
+      setCloneKhoiLuongKg("");
       setMsg({ type: "ok", text: json.message || "Đã nhân bản cụm tượng" });
       await onAfterMutate();
     } catch (err) {
@@ -545,6 +562,8 @@ export function ProjectsManagerView({
                   projectFiles.find((p) => p.duAn === da && p.cumChiTiet)?.cumChiTiet ||
                   "";
                 setCloneSourceCum(selectedCum || firstCum);
+                setCloneKhoiLuongKg("");
+                setCloneMaVtNhua(defaultPlasticMaterialCode(materials));
                 setShowCloneModal(true);
               }}
               className="flex w-full items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-left"
@@ -568,6 +587,7 @@ export function ProjectsManagerView({
         open={showAddModal}
         projectFiles={projectFiles}
         projectNames={projectNames}
+        materials={materials}
         defaultDuAn={selectedProject || undefined}
         defaultCum={
           selectedCum && selectedCum !== "(Chung)" ? selectedCum : undefined
@@ -661,6 +681,13 @@ export function ProjectsManagerView({
                 onChange={(e) => setCloneGhiChu(e.target.value)}
                 placeholder="Ghi chú (tuỳ chọn)"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+              />
+              <StatuePlasticFieldset
+                kgValue={cloneKhoiLuongKg}
+                onKgChange={setCloneKhoiLuongKg}
+                maVtValue={cloneMaVtNhua}
+                onMaVtChange={setCloneMaVtNhua}
+                materials={materials}
               />
               <button
                 type="submit"

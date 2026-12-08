@@ -1,13 +1,141 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { Package, X } from "lucide-react";
 import type { ProjectRow } from "@/lib/factory";
+import type { MaterialItem } from "./AdminTab";
+
+export const FALLBACK_PLASTIC_MATERIALS: Array<{
+  maVt: string;
+  tenVt: string;
+  donVi: string;
+  tonSoSach?: number;
+}> = [
+  { maVt: "NHUA-1KG", tenVt: "Nhựa in 3D - Cuộn 1 Kg", donVi: "Kg" },
+  { maVt: "NHUA-3KG", tenVt: "Nhựa in 3D - Cuộn 3 Kg", donVi: "Kg" },
+  { maVt: "NHUA-HAT", tenVt: "Nhựa hạt Fast-Jet 1500", donVi: "Kg" },
+];
+
+export function defaultPlasticMaterialCode(materials?: MaterialItem[]): string {
+  const plastic = (materials || []).filter((m) => m.maVt.startsWith("NHUA-"));
+  const withStock = plastic.find((m) => m.tonSoSach > 0);
+  return withStock?.maVt || plastic[0]?.maVt || "NHUA-1KG";
+}
+
+export function StatuePlasticFieldset({
+  kgValue,
+  onKgChange,
+  maVtValue,
+  onMaVtChange,
+  materials,
+  statueCount = 1,
+}: {
+  kgValue: string;
+  onKgChange: (v: string) => void;
+  maVtValue: string;
+  onMaVtChange: (v: string) => void;
+  materials?: MaterialItem[];
+  statueCount?: number;
+}) {
+  const options = useMemo(() => {
+    const plastic = (materials || []).filter((m) => m.maVt.startsWith("NHUA-"));
+    return plastic.length > 0 ? plastic : FALLBACK_PLASTIC_MATERIALS;
+  }, [materials]);
+
+  const parsedKg = Number(kgValue);
+  const count = Math.max(1, Math.min(20, statueCount || 1));
+  const totalDeduct =
+    Number.isFinite(parsedKg) && parsedKg > 0
+      ? Number((parsedKg * count).toFixed(2))
+      : 0;
+  const selectedMat = options.find((m) => m.maVt === maVtValue);
+  const currentStock =
+    selectedMat && typeof selectedMat.tonSoSach === "number"
+      ? selectedMat.tonSoSach
+      : null;
+  const afterStock =
+    currentStock !== null ? Number((currentStock - totalDeduct).toFixed(2)) : null;
+
+  return (
+    <div className="rounded-2xl border border-teal-200 bg-teal-50/50 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-extrabold text-teal-900">
+          <Package className="h-3.5 w-3.5 text-teal-700" />
+          Khối lượng nhựa của tượng (Tự trừ kho nhựa)
+        </div>
+        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-teal-700 border border-teal-200">
+          Tuỳ chọn
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="mb-1 block text-[11px] font-bold text-slate-600">
+            Khối lượng / 1 tượng (Kg)
+          </label>
+          <input
+            type="number"
+            step="any"
+            min="0"
+            value={kgValue}
+            onChange={(e) => onKgChange(e.target.value)}
+            placeholder="VD: 25"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-teal-500 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-bold text-slate-600">
+            Loại nhựa trừ kho
+          </label>
+          <select
+            value={maVtValue}
+            onChange={(e) => onMaVtChange(e.target.value)}
+            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-500 focus:outline-none"
+          >
+            {options.map((m) => (
+              <option key={m.maVt} value={m.maVt}>
+                {m.maVt}
+                {typeof m.tonSoSach === "number"
+                  ? ` (Tồn: ${m.tonSoSach} ${m.donVi})`
+                  : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {totalDeduct > 0 && (
+        <div
+          className={`rounded-xl px-2.5 py-1.5 text-[11px] font-semibold ${
+            afterStock !== null && afterStock < 0
+              ? "border border-amber-300 bg-amber-50 text-amber-800"
+              : "border border-teal-200 bg-white text-teal-800"
+          }`}
+        >
+          Trừ kho <b>{maVtValue}</b>: <b>{totalDeduct} Kg</b>
+          {count > 1 ? ` (${parsedKg} Kg × ${count} tượng)` : ""}
+          {currentStock !== null && afterStock !== null && (
+            <>
+              {" "}
+              • Tồn: <b>{currentStock}</b> → <b>{afterStock} Kg</b>
+            </>
+          )}
+          {afterStock !== null && afterStock < 0 && (
+            <div className="text-[10px] font-bold text-red-600">
+              Lưu ý: Tồn kho hiện không đủ, vẫn ghi âm sổ sách nếu tiếp tục.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface AddProjectFilesModalProps {
   open: boolean;
   projectFiles: ProjectRow[];
   projectNames: string[];
+  materials?: MaterialItem[];
   defaultDuAn?: string;
   defaultCum?: string;
   onClose: () => void;
@@ -28,6 +156,7 @@ export function AddProjectFilesModal({
   open,
   projectFiles,
   projectNames,
+  materials,
   defaultDuAn,
   defaultCum,
   onClose,
@@ -40,6 +169,8 @@ export function AddProjectFilesModal({
   const [filesText, setFilesText] = useState("");
   const [ngayGiaoIso, setNgayGiaoIso] = useState("");
   const [copies, setCopies] = useState("1");
+  const [khoiLuongKg, setKhoiLuongKg] = useState("");
+  const [maVtNhua, setMaVtNhua] = useState("NHUA-1KG");
   const [ghiChu, setGhiChu] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -98,6 +229,8 @@ export function AddProjectFilesModal({
     setFilesText("");
     setNgayGiaoIso("");
     setCopies("1");
+    setKhoiLuongKg("");
+    setMaVtNhua(defaultPlasticMaterialCode(materials));
     setGhiChu("");
     setErr(null);
     // Intentionally only reset when modal opens or defaults change
@@ -146,6 +279,11 @@ export function AddProjectFilesModal({
       setErr("Vui lòng nhập ít nhất 1 Tên File");
       return;
     }
+    const parsedKg = khoiLuongKg.trim() ? Number(khoiLuongKg) : 0;
+    if (khoiLuongKg.trim() && (!Number.isFinite(parsedKg) || parsedKg <= 0)) {
+      setErr("Khối lượng nhựa của tượng phải lớn hơn 0 (Kg)");
+      return;
+    }
 
     setBusy(true);
     setErr(null);
@@ -159,6 +297,8 @@ export function AddProjectFilesModal({
           filesText,
           ngayGiaoHang: formatDateDdMmYyyy(ngayGiaoIso),
           soBanNhanBan: Number(copies || 1),
+          khoiLuongNhuaKg: parsedKg > 0 ? parsedKg : 0,
+          maVtNhua,
           ghiChu,
         }),
       });
@@ -309,6 +449,16 @@ export function AddProjectFilesModal({
               />
             </div>
           </div>
+
+          {/* Khối lượng nhựa của tượng (Tự trừ kho nhựa) */}
+          <StatuePlasticFieldset
+            kgValue={khoiLuongKg}
+            onKgChange={setKhoiLuongKg}
+            maVtValue={maVtNhua}
+            onMaVtChange={setMaVtNhua}
+            materials={materials}
+            statueCount={Number(copies || 1)}
+          />
 
           {/* Ghi chú */}
           <div>

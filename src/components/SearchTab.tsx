@@ -11,12 +11,14 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { ProjectRow } from "@/lib/factory";
+import type { MaterialItem } from "./AdminTab";
 import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
 interface SearchTabProps {
   projectFiles: ProjectRow[];
   projectNames: string[];
+  materials?: MaterialItem[];
   canManage: boolean;
   canSlice: boolean;
   onTriggerReprint: (prefill: {
@@ -62,6 +64,7 @@ function statusDotClass(status: string) {
 export function SearchTab({
   projectFiles,
   projectNames,
+  materials,
   canManage,
   canSlice,
   onTriggerReprint,
@@ -508,6 +511,7 @@ export function SearchTab({
         open={showAdd}
         projectFiles={projectFiles}
         projectNames={projectNames}
+        materials={materials}
         defaultDuAn={selectedProject || undefined}
         defaultCum={cumFilter !== "ALL" ? cumFilter : undefined}
         onClose={() => setShowAdd(false)}

@@ -625,6 +625,7 @@ export default function HomePage() {
           <SearchTab
             projectFiles={factory?.projectFiles || []}
             projectNames={factory?.projectNames || []}
+            materials={factory?.materials || []}
             canManage={Boolean(factory?.permissions.canManage)}
             canSlice={Boolean(factory?.permissions.canSlice)}
             onTriggerReprint={(prefill) => {
@@ -639,6 +640,7 @@ export default function HomePage() {
           <ProjectsManagerView
             projectFiles={factory?.projectFiles || []}
             projectNames={factory?.projectNames || []}
+            materials={factory?.materials || []}
             canEdit={Boolean(factory?.permissions.canSlice)}
             canManage={Boolean(factory?.permissions.canManage)}
             onTriggerReprint={(prefill) => {
