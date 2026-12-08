@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { upsertClusterAllocations } from "@/lib/allocations";
 import { getCurrentUser } from "@/lib/auth";
 import { CLUSTER_TABS, type ClusterTab } from "@/lib/constants";
-import { parseAllocationRows, parseProjectRows } from "@/lib/factory";
+import {
+  loadFactorySnapshot,
+  parseAllocationRows,
+  parseProjectRows,
+} from "@/lib/factory";
 import { deductAndAllocateStatuePlastic } from "@/lib/plastic";
 import {
   appendAuditLog,
@@ -440,9 +444,12 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const { ctx } = await loadLiveUserTeamContext(user, true);
-    if (!ctx.isBoss) {
+    if (!ctx.canFillProjectFiles) {
       return NextResponse.json(
-        { error: "Chỉ TBP / Quản lý mới có quyền chỉnh sửa thông tin dự án / tượng" },
+        {
+          error:
+            "Chỉ Trưởng bộ phận, Quản lý hoặc NV Slicing mới có quyền chỉnh sửa file dự án",
+        },
         { status: 403 }
       );
     }
@@ -450,6 +457,7 @@ export async function PATCH(req: NextRequest) {
     const body = (await req.json()) as {
       mode?: "row" | "statue";
       rowNum?: number;
+      tenFile?: string;
       trangThai?: string;
       ngayGiaoHang?: string;
       ghiChu?: string;
@@ -467,6 +475,15 @@ export async function PATCH(req: NextRequest) {
     const vn = getVnNowParts();
 
     if (body.mode === "statue") {
+      if (!ctx.isBoss) {
+        return NextResponse.json(
+          {
+            error:
+              "Chỉ TBP / Quản lý mới có quyền chỉnh sửa thông tin dự án / tượng",
+          },
+          { status: 403 }
+        );
+      }
       const duAn = String(body.duAn || "").trim();
       const cumChiTiet = String(body.cumChiTiet || "").trim();
       if (!duAn || !cumChiTiet) {
@@ -556,64 +573,254 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Thiếu rowNum" }, { status: 400 });
     }
 
-    const existingRows = parseProjectRows(await getTabRows("Dự án", true));
+    const snapshot = await loadFactorySnapshot(true);
+    const existingRows = snapshot.projectRows;
     const target = existingRows.find((p) => p.rowNum === rowNum);
     if (!target) {
       return NextResponse.json({ error: "Không tìm thấy dòng Dự án" }, { status: 404 });
     }
 
-    const updates: Array<{ range: string; values: CellValue[][] }> = [];
-    if (body.trangThai !== undefined) {
-      updates.push({
-        range: `'Dự án'!D${rowNum}`,
-        values: [[body.trangThai.trim()]],
-      });
-    }
-    if (body.ghiChu !== undefined) {
-      updates.push({
-        range: `'Dự án'!H${rowNum}`,
-        values: [[body.ghiChu.trim()]],
-      });
-    }
-    if (body.ngayGiaoHang !== undefined) {
-      updates.push({
-        range: `'Dự án'!T${rowNum}`,
-        values: [[body.ngayGiaoHang.trim()]],
-      });
-    }
-    if (body.klSliceGram !== undefined) {
-      const rawSlice = String(body.klSliceGram).trim();
-      const parsedSlice = rawSlice === "" ? 0 : parseFlexibleWeightNumber(rawSlice);
-      if (parsedSlice === null) {
+    if (!ctx.isBoss) {
+      if (!target.tenFile) {
         return NextResponse.json(
-          { error: "Khối lượng slice không hợp lệ" },
-          { status: 400 }
+          {
+            error:
+              "Dòng này chưa có file để sửa tên — vui lòng dùng chức năng Điền danh sách file in",
+          },
+          { status: 403 }
         );
       }
-      await ensureTabMinColumns("Dự án", 22, [
-        { colLetter: "V", colIndex0: 21, title: "KL slice (g)" },
-      ]);
-      updates.push({
-        range: `'Dự án'!V${rowNum}`,
-        values: [[parsedSlice > 0 ? Math.round(parsedSlice * 10) / 10 : ""]],
-      });
-    }
-    if (updates.length === 0) {
-      return NextResponse.json({ ok: true });
+      const allocations = parseAllocationRows(
+        snapshot.data["Phân bổ Cụm máy"] || []
+      );
+      const alloc = allocations.find(
+        (a) => a.duAn === target.duAn && a.cumChiTiet === target.cumChiTiet
+      );
+      const perm = canSlicerModifyStatueFiles(
+        ctx,
+        alloc || { cumChiTiet: target.cumChiTiet }
+      );
+      if (!perm.ok) {
+        return NextResponse.json(
+          { error: perm.error || "Bạn không có quyền sửa file của tượng này" },
+          { status: 403 }
+        );
+      }
+      if (
+        body.trangThai !== undefined ||
+        body.ngayGiaoHang !== undefined ||
+        body.ghiChu !== undefined ||
+        body.klSliceGram !== undefined
+      ) {
+        return NextResponse.json(
+          { error: "NV Slicing chỉ được phép sửa tên file đã tải lên" },
+          { status: 403 }
+        );
+      }
     }
 
-    await batchUpdateCells(updates, ["Dự án"]);
+    const updates: Array<{ range: string; values: CellValue[][] }> = [];
+    const affectedTabs = new Set<string>(["Dự án"]);
+    let renamedFrom = "";
+    let renamedTo = "";
+    let syncedRuns = 0;
+
+    if (body.tenFile !== undefined) {
+      const normalizedTenFile = String(body.tenFile)
+        .replace(/[\r\n\t]+/g, " ")
+        .trim();
+      if (!target.tenFile) {
+        if (normalizedTenFile) {
+          return NextResponse.json(
+            {
+              error:
+                "Dòng chờ nhập file chưa có tên file để đổi — vui lòng dùng chức năng Điền danh sách file in",
+            },
+            { status: 400 }
+          );
+        }
+      } else {
+        if (!normalizedTenFile) {
+          return NextResponse.json(
+            { error: "Tên file không được để trống" },
+            { status: 400 }
+          );
+        }
+        if (/^(DEL_|BATCH_|CLONE_)/i.test(normalizedTenFile)) {
+          return NextResponse.json(
+            { error: "Tên file không hợp lệ (trùng tiền tố hệ thống)" },
+            { status: 400 }
+          );
+        }
+        const dup = existingRows.find(
+          (p) =>
+            p.rowNum !== rowNum &&
+            p.duAn === target.duAn &&
+            p.cumChiTiet === target.cumChiTiet &&
+            Boolean(p.tenFile) &&
+            p.tenFile.trim().toLowerCase() === normalizedTenFile.toLowerCase()
+        );
+        if (dup) {
+          return NextResponse.json(
+            {
+              error: `Tên file "${normalizedTenFile}" đã tồn tại trong tượng "${target.cumChiTiet}"`,
+            },
+            { status: 409 }
+          );
+        }
+
+        if (normalizedTenFile !== target.tenFile) {
+          const oldTenFile = target.tenFile;
+          renamedFrom = oldTenFile;
+          renamedTo = normalizedTenFile;
+
+          updates.push({
+            range: `'Dự án'!C${rowNum}`,
+            values: [[normalizedTenFile]],
+          });
+          if (!target.mauGoc || target.mauGoc === oldTenFile) {
+            updates.push({
+              range: `'Dự án'!F${rowNum}`,
+              values: [[normalizedTenFile]],
+            });
+          }
+
+          for (const other of existingRows) {
+            if (
+              other.duAn === target.duAn &&
+              other.cumChiTiet === target.cumChiTiet &&
+              other.fileBiLoiGoc === oldTenFile
+            ) {
+              updates.push({
+                range: `'Dự án'!M${other.rowNum}`,
+                values: [[normalizedTenFile]],
+              });
+            }
+          }
+
+          for (const run of snapshot.runs) {
+            if (
+              run.duAn === target.duAn &&
+              run.cumChiTiet === target.cumChiTiet &&
+              run.tenFile === oldTenFile
+            ) {
+              updates.push({
+                range: `'${run.tab}'!H${run.rowNum}`,
+                values: [[normalizedTenFile]],
+              });
+              affectedTabs.add(run.tab);
+              syncedRuns++;
+            }
+          }
+
+          for (const errRow of snapshot.errorRows) {
+            if (
+              errRow.duAn === target.duAn &&
+              errRow.cumChiTiet === target.cumChiTiet &&
+              errRow.tenFile === oldTenFile
+            ) {
+              updates.push({
+                range: `'Máy lỗi'!I${errRow.rowNum}`,
+                values: [[normalizedTenFile]],
+              });
+              affectedTabs.add("Máy lỗi");
+            }
+          }
+
+          const ybRows = snapshot.data["Yêu cầu In bù"] || [];
+          for (let i = 1; i < ybRows.length; i++) {
+            const r = ybRows[i];
+            if (!r) continue;
+            if (
+              (r[2] || "").trim() === target.duAn &&
+              (r[3] || "").trim() === target.cumChiTiet
+            ) {
+              const ybRowNum = i + 1;
+              if ((r[4] || "").trim() === oldTenFile) {
+                updates.push({
+                  range: `'Yêu cầu In bù'!E${ybRowNum}`,
+                  values: [[normalizedTenFile]],
+                });
+                affectedTabs.add("Yêu cầu In bù");
+              }
+              if ((r[6] || "").trim() === oldTenFile) {
+                updates.push({
+                  range: `'Yêu cầu In bù'!G${ybRowNum}`,
+                  values: [[normalizedTenFile]],
+                });
+                affectedTabs.add("Yêu cầu In bù");
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (ctx.isBoss) {
+      if (body.trangThai !== undefined) {
+        updates.push({
+          range: `'Dự án'!D${rowNum}`,
+          values: [[body.trangThai.trim()]],
+        });
+      }
+      if (body.ghiChu !== undefined) {
+        updates.push({
+          range: `'Dự án'!H${rowNum}`,
+          values: [[body.ghiChu.trim()]],
+        });
+      }
+      if (body.ngayGiaoHang !== undefined) {
+        updates.push({
+          range: `'Dự án'!T${rowNum}`,
+          values: [[body.ngayGiaoHang.trim()]],
+        });
+      }
+      if (body.klSliceGram !== undefined) {
+        const rawSlice = String(body.klSliceGram).trim();
+        const parsedSlice =
+          rawSlice === "" ? 0 : parseFlexibleWeightNumber(rawSlice);
+        if (parsedSlice === null) {
+          return NextResponse.json(
+            { error: "Khối lượng slice không hợp lệ" },
+            { status: 400 }
+          );
+        }
+        await ensureTabMinColumns("Dự án", 22, [
+          { colLetter: "V", colIndex0: 21, title: "KL slice (g)" },
+        ]);
+        updates.push({
+          range: `'Dự án'!V${rowNum}`,
+          values: [[parsedSlice > 0 ? Math.round(parsedSlice * 10) / 10 : ""]],
+        });
+      }
+    }
+
+    if (updates.length === 0) {
+      return NextResponse.json({ ok: true, message: "Không có thay đổi" });
+    }
+
+    await batchUpdateCells(updates, Array.from(affectedTabs));
     await appendAuditLog({
-      nghiepVu: "Cập nhật File Dự án",
+      nghiepVu: renamedFrom ? "Đổi tên File Dự án" : "Cập nhật File Dự án",
       khuVuc: target.cumChiTiet,
-      doiTuong: target.tenFile || "(Chờ nhập file)",
+      doiTuong: renamedFrom
+        ? `${renamedFrom} → ${renamedTo}`
+        : target.tenFile || "(Chờ nhập file)",
       duAn: target.duAn,
-      trangThaiMoi: body.trangThai?.trim() || target.trangThai,
+      trangThaiMoi:
+        (ctx.isBoss ? body.trangThai?.trim() : undefined) || target.trangThai,
       nguoiThucHien: ctx.tenNv,
-      ghiChu: `Cập nhật lúc ${vn.dateTimeStr}`,
+      ghiChu: `Cập nhật lúc ${vn.dateTimeStr}${
+        syncedRuns > 0 ? ` | Đồng bộ ${syncedRuns} lượt in` : ""
+      }`,
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({
+      ok: true,
+      message: renamedFrom
+        ? `Đã đổi tên file "${renamedFrom}" → "${renamedTo}"`
+        : `Đã cập nhật ${target.tenFile || "dòng dự án"}`,
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Lỗi cập nhật file dự án" },

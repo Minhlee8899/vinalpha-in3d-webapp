@@ -152,6 +152,7 @@ export function ProjectsManagerView({
   const [cloneSlicerMa, setCloneSlicerMa] = useState("");
 
   // Edit single file state
+  const [editTenFile, setEditTenFile] = useState("");
   const [editStatus, setEditStatus] = useState("Chờ in");
   const [editNgayGiao, setEditNgayGiao] = useState("");
   const [editGhiChu, setEditGhiChu] = useState("");
@@ -202,6 +203,12 @@ export function ProjectsManagerView({
     if (!canEdit || !teamContext) return false;
     const alloc = allocMap.get(`${duAn} | ${cumChiTiet}`);
     return canSlicerModifyStatueFiles(teamContext, alloc || { cumChiTiet }).ok;
+  }
+
+  function canEditOrRenameFile(item: ProjectRow): boolean {
+    if (isBoss) return true;
+    if (!item.tenFile) return false;
+    return canAddFileToStatue(item.duAn, item.cumChiTiet);
   }
 
   // Level 2: Cụm chi tiết trong Dự án
@@ -377,24 +384,38 @@ export function ProjectsManagerView({
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editTarget) return;
+    const trimmedFileName = editTenFile.trim();
+    if (editTarget.tenFile && !trimmedFileName) {
+      setMsg({ type: "err", text: "Tên file không được để trống" });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
+      const payload: Record<string, unknown> = {
+        rowNum: editTarget.rowNum,
+      };
+      if (editTarget.tenFile) {
+        payload.tenFile = trimmedFileName;
+      }
+      if (isBoss) {
+        payload.trangThai = editStatus;
+        payload.ngayGiaoHang = editNgayGiao;
+        payload.ghiChu = editGhiChu;
+        payload.klSliceGram = editKlSliceGram;
+      }
       const res = await fetch("/api/projects", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rowNum: editTarget.rowNum,
-          trangThai: editStatus,
-          ngayGiaoHang: editNgayGiao,
-          ghiChu: editGhiChu,
-          klSliceGram: editKlSliceGram,
-        }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Không sửa được");
       setEditTarget(null);
-      setMsg({ type: "ok", text: `Đã cập nhật ${editTarget.tenFile}` });
+      setMsg({
+        type: "ok",
+        text: json.message || `Đã cập nhật ${trimmedFileName || editTarget.tenFile}`,
+      });
       await onAfterMutate();
     } catch (err) {
       setMsg({ type: "err", text: err instanceof Error ? err.message : "Lỗi" });
@@ -765,36 +786,37 @@ export function ProjectsManagerView({
                       In bù
                     </button>
                   )}
+                  {canEditOrRenameFile(item) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditTarget(item);
+                        setEditTenFile(item.tenFile);
+                        setEditStatus(item.trangThai);
+                        setEditNgayGiao(item.ngayGiaoHang);
+                        setEditGhiChu(item.ghiChu);
+                        setEditKlSliceGram(
+                          item.klSliceGram && item.klSliceGram > 0
+                            ? String(item.klSliceGram)
+                            : ""
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      {isBoss ? "Sửa" : "Sửa tên file"}
+                    </button>
+                  )}
                   {isBoss && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditTarget(item);
-                          setEditStatus(item.trangThai);
-                          setEditNgayGiao(item.ngayGiaoHang);
-                          setEditGhiChu(item.ghiChu);
-                          setEditKlSliceGram(
-                            item.klSliceGram && item.klSliceGram > 0
-                              ? String(item.klSliceGram)
-                              : ""
-                          );
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        Sửa
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleDeleteFile(item)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Xóa
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleDeleteFile(item)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Xóa
+                    </button>
                   )}
                 </div>
               </div>
@@ -1057,61 +1079,90 @@ export function ProjectsManagerView({
             onSubmit={handleSaveEdit}
             className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl"
           >
-            <h3 className="text-base font-extrabold text-slate-900">
-              Sửa File: {editTarget.tenFile}
-            </h3>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">
-                Trạng thái
-              </label>
-              <select
-                value={editStatus}
-                onChange={(e) => setEditStatus(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
-              >
-                {EDITABLE_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+              <div className="text-xs font-extrabold text-blue-700">
+                {editTarget.duAn} • {editTarget.cumChiTiet || "(Chung)"}
+              </div>
+              <h3 className="text-base font-extrabold text-slate-900">
+                {isBoss
+                  ? `Sửa File: ${editTarget.tenFile || "(Chờ nhập file)"}`
+                  : "Sửa tên File đã tải lên"}
+              </h3>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">
-                Ngày giao hàng
-              </label>
-              <input
-                type="text"
-                value={editNgayGiao}
-                onChange={(e) => setEditNgayGiao(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">
-                Khối lượng khi slice (Gram)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                value={editKlSliceGram}
-                onChange={(e) => setEditKlSliceGram(e.target.value)}
-                placeholder="VD: 320"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">
-                Ghi chú
-              </label>
-              <input
-                type="text"
-                value={editGhiChu}
-                onChange={(e) => setEditGhiChu(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
+            {Boolean(editTarget.tenFile) && (
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Tên File *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editTenFile}
+                  onChange={(e) => setEditTenFile(e.target.value)}
+                  placeholder="Nhập tên file mới..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Tên file mới sẽ tự động đồng bộ với lịch sử ca in &amp; phiếu liên quan của tượng này.
+                </p>
+              </div>
+            )}
+            {isBoss && (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Trạng thái
+                  </label>
+                  <select
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
+                  >
+                    {EDITABLE_STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Ngày giao hàng
+                  </label>
+                  <input
+                    type="text"
+                    value={editNgayGiao}
+                    onChange={(e) => setEditNgayGiao(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Khối lượng khi slice (Gram)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={editKlSliceGram}
+                    onChange={(e) => setEditKlSliceGram(e.target.value)}
+                    placeholder="VD: 320"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Ghi chú
+                  </label>
+                  <input
+                    type="text"
+                    value={editGhiChu}
+                    onChange={(e) => setEditGhiChu(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+              </>
+            )}
             <div className="flex gap-2">
               <button
                 type="button"
