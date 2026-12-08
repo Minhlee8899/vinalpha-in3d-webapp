@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
   ClipboardList,
+  Eye,
+  EyeOff,
   KeyRound,
   Layers,
   Loader2,
@@ -13,6 +15,7 @@ import {
   PlusCircle,
   RefreshCw,
   Save,
+  Search,
   ShieldAlert,
   Unlock,
   Users,
@@ -199,6 +202,8 @@ export function AdminTab({
   const [newAllocDuAn, setNewAllocDuAn] = useState(projectNames[0] || "");
   const [newAllocCum, setNewAllocCum] = useState("");
   const [newAllocClusters, setNewAllocClusters] = useState<ClusterTab[]>([...CLUSTER_TABS]);
+  const [hideCompletedAlloc, setHideCompletedAlloc] = useState(true);
+  const [allocQuery, setAllocQuery] = useState("");
 
   // Accounts draft roles
   const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>({});
@@ -365,6 +370,16 @@ export function AdminTab({
       if (!res.ok) throw new Error(data.error || "Không lưu được phân bổ");
       setBanner({ type: "ok", text: data.message || "Đã cập nhật Phân bổ Cụm máy" });
       await onAfterMutate();
+      const draftKey = `${duAn.trim()} | ${cumChiTiet.trim()}`;
+      setAllocDrafts((prev) => {
+        if (!(draftKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[draftKey];
+        return next;
+      });
+      if (key === "alloc-new") {
+        setNewAllocCum("");
+      }
     } catch (err) {
       setBanner({
         type: "err",
@@ -410,24 +425,109 @@ export function AdminTab({
   const displayedErrors = showAllErrors ? errorItems : openErrors;
   const pendingAccountsCount = accounts.filter((a) => a.trangThai === "Chờ duyệt").length;
 
+  const clusterProgressMap = new Map<
+    string,
+    { total: number; ht: number; bg: number; donePrint: number; isDone: boolean }
+  >();
+  for (const pf of projectFiles) {
+    if (!pf.duAn || !pf.cumChiTiet) continue;
+    const k = `${pf.duAn} | ${pf.cumChiTiet}`;
+    const cur = clusterProgressMap.get(k) || {
+      total: 0,
+      ht: 0,
+      bg: 0,
+      donePrint: 0,
+      isDone: false,
+    };
+    cur.total += 1;
+    if (pf.trangThai === "Hoàn thành") cur.ht += 1;
+    else if (pf.trangThai === "Chờ bàn giao") cur.bg += 1;
+    cur.donePrint = cur.ht + cur.bg;
+    cur.isDone = cur.total > 0 && cur.donePrint === cur.total;
+    clusterProgressMap.set(k, cur);
+  }
+
+  const newAllocCumSet = new Set<string>();
+  for (const pf of projectFiles) {
+    if (!pf.cumChiTiet) continue;
+    if (newAllocDuAn.trim() && pf.duAn !== newAllocDuAn.trim()) continue;
+    newAllocCumSet.add(pf.cumChiTiet);
+  }
+  const newAllocCumOptions = Array.from(newAllocCumSet).sort((a, b) =>
+    a.localeCompare(b, "vi", { numeric: true })
+  );
+
   const allocKeySet = new Set(
     allocations.map((a) => `${a.duAn} | ${a.cumChiTiet}`)
   );
-  const unallocatedList: Array<{ duAn: string; cumChiTiet: string; filesCount: number }> = [];
+  const unallocatedList: Array<{
+    duAn: string;
+    cumChiTiet: string;
+    filesCount: number;
+    htFiles: number;
+    donePrintFiles: number;
+    isDone: boolean;
+  }> = [];
   const seenUnalloc = new Set<string>();
   for (const pf of projectFiles) {
     if (!pf.duAn || !pf.cumChiTiet) continue;
     const k = `${pf.duAn} | ${pf.cumChiTiet}`;
     if (allocKeySet.has(k) || seenUnalloc.has(k)) continue;
     seenUnalloc.add(k);
+    const prog = clusterProgressMap.get(k) || {
+      total: 0,
+      ht: 0,
+      bg: 0,
+      donePrint: 0,
+      isDone: false,
+    };
     unallocatedList.push({
       duAn: pf.duAn,
       cumChiTiet: pf.cumChiTiet,
-      filesCount: projectFiles.filter(
-        (x) => x.duAn === pf.duAn && x.cumChiTiet === pf.cumChiTiet
-      ).length,
+      filesCount: prog.total,
+      htFiles: prog.ht,
+      donePrintFiles: prog.donePrint,
+      isDone: prog.isDone,
     });
   }
+  unallocatedList.sort((a, b) => {
+    const daCmp = a.duAn.localeCompare(b.duAn, "vi");
+    return daCmp !== 0
+      ? daCmp
+      : a.cumChiTiet.localeCompare(b.cumChiTiet, "vi", { numeric: true });
+  });
+
+  const enrichedAllocations = allocations.map((a) => ({
+    ...a,
+    progress: clusterProgressMap.get(`${a.duAn} | ${a.cumChiTiet}`) || {
+      total: 0,
+      ht: 0,
+      bg: 0,
+      donePrint: 0,
+      isDone: false,
+    },
+  }));
+
+  const normalizedAllocQ = allocQuery.trim().toLowerCase();
+  const matchesAllocQuery = (duAn: string, cumChiTiet: string) =>
+    !normalizedAllocQ ||
+    `${duAn} ${cumChiTiet}`.toLowerCase().includes(normalizedAllocQ);
+
+  const visibleUnallocated = unallocatedList.filter(
+    (u) =>
+      (!hideCompletedAlloc || !u.isDone) &&
+      matchesAllocQuery(u.duAn, u.cumChiTiet)
+  );
+  const visibleAllocated = enrichedAllocations.filter(
+    (a) =>
+      (!hideCompletedAlloc || !a.progress.isDone) &&
+      matchesAllocQuery(a.duAn, a.cumChiTiet)
+  );
+  const completedAllocCount = enrichedAllocations.filter(
+    (a) => a.progress.isDone
+  ).length;
+  const completedUnallocCount = unallocatedList.filter((u) => u.isDone).length;
+  const totalCompletedAllocCount = completedAllocCount + completedUnallocCount;
 
   return (
     <div className="space-y-3 p-3 pb-24">
@@ -1226,12 +1326,18 @@ export function AdminTab({
                   ))}
                 </datalist>
                 <input
+                  list="alloc-cum-list"
                   type="text"
                   value={newAllocCum}
                   onChange={(e) => setNewAllocCum(e.target.value)}
                   placeholder="Cụm chi tiết..."
                   className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-900"
                 />
+                <datalist id="alloc-cum-list">
+                  {newAllocCumOptions.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {CLUSTER_TABS.map((c) => {
@@ -1275,71 +1381,279 @@ export function AdminTab({
             </div>
           )}
 
+          {/* Bộ lọc tìm kiếm & ẩn cụm đã in xong */}
+          <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={allocQuery}
+                onChange={(e) => setAllocQuery(e.target.value)}
+                placeholder="Tìm dự án, cụm tượng..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-3 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setHideCompletedAlloc((v) => !v)}
+              className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                hideCompletedAlloc
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                  : "border-slate-200 bg-slate-50 text-slate-700"
+              }`}
+            >
+              {hideCompletedAlloc ? (
+                <>
+                  <EyeOff className="h-3.5 w-3.5" />
+                  Đang ẩn đã in xong ({totalCompletedAllocCount})
+                </>
+              ) : (
+                <>
+                  <Eye className="h-3.5 w-3.5" />
+                  Ẩn cụm đã in xong ({totalCompletedAllocCount})
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* PHẦN 1: DỰ ÁN / CỤM TƯỢNG CHƯA GÁN */}
           <div className="space-y-2">
-            {allocations.map((a) => {
-              const key = `${a.duAn} | ${a.cumChiTiet}`;
-              const currentClusters = allocDrafts[key] || a.allowedClusters;
-              const dirty = Boolean(allocDrafts[key]);
-              return (
-                <div
-                  key={`${a.rowNum}-${key}`}
-                  className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wide text-amber-800">
+                  Chưa gán cụm máy
+                </span>
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800">
+                  {visibleUnallocated.length}
+                </span>
+              </div>
+              {hideCompletedAlloc && completedUnallocCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setHideCompletedAlloc(false)}
+                  className="text-[11px] font-bold text-blue-700 hover:underline"
                 >
-                  <div>
-                    <div className="text-xs font-extrabold text-blue-700">{a.duAn}</div>
-                    <div className="text-sm font-bold text-slate-900">{a.cumChiTiet}</div>
-                    <div className="text-[11px] text-slate-500">
-                      Cập nhật: {a.capNhatLuc || "—"} • {a.nguoiGan || "—"}
+                  +{completedUnallocCount} đã in xong
+                </button>
+              )}
+            </div>
+
+            {visibleUnallocated.length === 0 ? (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-center text-xs font-bold text-emerald-800">
+                Không có cụm tượng nào đang chờ gán máy.
+              </div>
+            ) : (
+              visibleUnallocated.map((u) => {
+                const key = `${u.duAn} | ${u.cumChiTiet}`;
+                const currentClusters = allocDrafts[key] || [...CLUSTER_TABS];
+                return (
+                  <div
+                    key={key}
+                    className="rounded-2xl border border-amber-200 bg-white p-3.5 shadow-sm space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-blue-700">
+                          {u.duAn}
+                        </div>
+                        <div className="text-sm font-bold text-slate-900">
+                          {u.cumChiTiet}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          u.isDone
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {u.isDone
+                          ? `Đã in xong (${u.donePrintFiles}/${u.filesCount})`
+                          : `${u.donePrintFiles}/${u.filesCount} file xong`}
+                      </span>
                     </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CLUSTER_TABS.map((c) => {
+                        const on = currentClusters.includes(c);
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            disabled={!canManage}
+                            onClick={() =>
+                              setAllocDrafts((prev) => ({
+                                ...prev,
+                                [key]: on
+                                  ? currentClusters.filter((x) => x !== c)
+                                  : [...currentClusters, c],
+                              }))
+                            }
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                              on
+                                ? "border-emerald-600 bg-emerald-600 text-white"
+                                : "border-slate-200 bg-slate-50 text-slate-500"
+                            }`}
+                          >
+                            {c}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {canManage && (
+                      <button
+                        type="button"
+                        disabled={busyKey === `unalloc-${key}`}
+                        onClick={() =>
+                          void handleSaveAllocation(
+                            u.duAn,
+                            u.cumChiTiet,
+                            currentClusters,
+                            `unalloc-${key}`
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        Gán Cụm máy in
+                      </button>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {CLUSTER_TABS.map((c) => {
-                      const on = currentClusters.includes(c);
-                      return (
-                        <button
-                          key={c}
-                          type="button"
-                          disabled={!canManage}
-                          onClick={() =>
-                            setAllocDrafts((prev) => ({
-                              ...prev,
-                              [key]: on
-                                ? currentClusters.filter((x) => x !== c)
-                                : [...currentClusters, c],
-                            }))
-                          }
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
-                            on
-                              ? "border-emerald-600 bg-emerald-600 text-white"
-                              : "border-slate-200 bg-slate-50 text-slate-500"
+                );
+              })
+            )}
+          </div>
+
+          {/* PHẦN 2: DỰ ÁN / CỤM TƯỢNG ĐÃ GÁN */}
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wide text-emerald-800">
+                  Đã gán cụm máy
+                </span>
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                  {visibleAllocated.length}
+                </span>
+              </div>
+              {hideCompletedAlloc && completedAllocCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setHideCompletedAlloc(false)}
+                  className="text-[11px] font-bold text-blue-700 hover:underline"
+                >
+                  Hiện {completedAllocCount} cụm đã in xong
+                </button>
+              )}
+            </div>
+
+            {visibleAllocated.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-center text-xs text-slate-500 space-y-2">
+                <div>
+                  {completedAllocCount > 0 && hideCompletedAlloc
+                    ? `Tất cả ${completedAllocCount} cụm đã gán đều đã in xong và đang được ẩn.`
+                    : "Không có cụm đã gán nào khớp bộ lọc."}
+                </div>
+                {completedAllocCount > 0 && hideCompletedAlloc && (
+                  <button
+                    type="button"
+                    onClick={() => setHideCompletedAlloc(false)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Xem các cụm đã in xong
+                  </button>
+                )}
+              </div>
+            ) : (
+              visibleAllocated.map((a) => {
+                const key = `${a.duAn} | ${a.cumChiTiet}`;
+                const currentClusters = allocDrafts[key] || a.allowedClusters;
+                const dirty = Boolean(allocDrafts[key]);
+                return (
+                  <div
+                    key={`${a.rowNum}-${key}`}
+                    className={`rounded-2xl border bg-white p-3.5 shadow-sm space-y-2 ${
+                      a.progress.isDone
+                        ? "border-emerald-200 bg-emerald-50/30"
+                        : "border-slate-200"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-blue-700">
+                          {a.duAn}
+                        </div>
+                        <div className="text-sm font-bold text-slate-900">
+                          {a.cumChiTiet}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Cập nhật: {a.capNhatLuc || "—"} • {a.nguoiGan || "—"}
+                        </div>
+                      </div>
+                      {a.progress.total > 0 && (
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            a.progress.isDone
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-blue-50 text-blue-700"
                           }`}
                         >
-                          {c}
-                        </button>
-                      );
-                    })}
+                          {a.progress.isDone
+                            ? a.progress.ht === a.progress.total
+                              ? `Hoàn thành (${a.progress.ht}/${a.progress.total})`
+                              : `Đã in xong (${a.progress.donePrint}/${a.progress.total})`
+                            : `In xong ${a.progress.donePrint}/${a.progress.total}`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CLUSTER_TABS.map((c) => {
+                        const on = currentClusters.includes(c);
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            disabled={!canManage}
+                            onClick={() =>
+                              setAllocDrafts((prev) => ({
+                                ...prev,
+                                [key]: on
+                                  ? currentClusters.filter((x) => x !== c)
+                                  : [...currentClusters, c],
+                              }))
+                            }
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                              on
+                                ? "border-emerald-600 bg-emerald-600 text-white"
+                                : "border-slate-200 bg-slate-50 text-slate-500"
+                            }`}
+                          >
+                            {c}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {canManage && dirty && (
+                      <button
+                        type="button"
+                        disabled={busyKey === `alloc-${key}`}
+                        onClick={() =>
+                          void handleSaveAllocation(
+                            a.duAn,
+                            a.cumChiTiet,
+                            currentClusters,
+                            `alloc-${key}`
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        Lưu thay đổi
+                      </button>
+                    )}
                   </div>
-                  {canManage && dirty && (
-                    <button
-                      type="button"
-                      disabled={busyKey === `alloc-${key}`}
-                      onClick={() =>
-                        void handleSaveAllocation(
-                          a.duAn,
-                          a.cumChiTiet,
-                          currentClusters,
-                          `alloc-${key}`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      Lưu thay đổi
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       )}
@@ -1347,12 +1661,40 @@ export function AdminTab({
       {/* SUBTAB 3B: UNALLOCATED (Cụm chờ gán máy) */}
       {subTab === "unallocated" && (
         <div className="space-y-2.5">
-          {unallocatedList.length === 0 ? (
+          {completedUnallocCount > 0 && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setHideCompletedAlloc((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                  hideCompletedAlloc
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                    : "border-slate-200 bg-white text-slate-700"
+                }`}
+              >
+                {hideCompletedAlloc ? (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5" />
+                    Đang ẩn đã in xong ({completedUnallocCount})
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5" />
+                    Ẩn cụm đã in xong ({completedUnallocCount})
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
+          {visibleUnallocated.length === 0 ? (
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center text-xs font-bold text-emerald-800">
-              Tất cả cụm tượng hiện tại đều đã được gán máy trong Phân bổ Cụm máy.
+              {completedUnallocCount > 0 && hideCompletedAlloc
+                ? `Tất cả cụm tượng chưa gán còn lại (${completedUnallocCount} cụm) đều đã in xong.`
+                : "Tất cả cụm tượng hiện tại đều đã được gán máy trong Phân bổ Cụm máy."}
             </div>
           ) : (
-            unallocatedList.map((u) => {
+            visibleUnallocated.map((u) => {
               const key = `${u.duAn} | ${u.cumChiTiet}`;
               const currentClusters = allocDrafts[key] || [...CLUSTER_TABS];
               return (
@@ -1369,8 +1711,16 @@ export function AdminTab({
                         {u.cumChiTiet}
                       </div>
                     </div>
-                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                      {u.filesCount} file
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        u.isDone
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {u.isDone
+                        ? `Đã in xong (${u.donePrintFiles}/${u.filesCount})`
+                        : `${u.donePrintFiles}/${u.filesCount} file xong`}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
