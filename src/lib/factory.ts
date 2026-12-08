@@ -20,6 +20,7 @@ import {
   parseViNumber,
 } from "./sheets";
 import { computeFactoryAiInsights } from "./ai-analytics";
+import { resolveWorkDayAndShift, SHIFT_ORDER } from "./shift";
 
 export {
   CLUSTER_TABS,
@@ -298,24 +299,13 @@ function summarizeReportBucket(label: string, bucket: PrintRun[]): ReportMetrics
   };
 }
 
-function resolveReportDate(r: PrintRun): string {
-  const upd = (r.capNhatLuc || "").trim();
-  const m = /^(\d{1,2}\/\d{1,2}\/\d{2,4})/.exec(upd);
-  if (m) return m[1];
-  return (r.ngay || "").trim();
-}
-
-function resolveReportShift(r: PrintRun): string {
-  const upd = (r.capNhatLuc || "").trim();
-  const m = /\d{1,2}\/\d{1,2}\/\d{2,4}\s+(\d{1,2}):(\d{1,2})/.exec(upd);
-  if (m) {
-    const mins = Number(m[1]) * 60 + Number(m[2]);
-    if (mins >= 420 && mins < 960) return "Ca 1";
-    if (mins >= 960 && mins < 1410) return "Ca 2";
-    return "Ca 3";
-  }
-  const ca = (r.ca || "").trim();
-  return ca === "Ca 1" || ca === "Ca 2" || ca === "Ca 3" ? ca : "Ca 1";
+function resolveReportDayAndShift(r: PrintRun) {
+  return resolveWorkDayAndShift({
+    updatedAt: r.capNhatLuc,
+    date: r.ngay,
+    time: r.gio,
+    fallbackCa: r.ca,
+  });
 }
 
 export function buildDailyReports(runs: PrintRun[]): DailyReportDay[] {
@@ -326,24 +316,24 @@ export function buildDailyReports(runs: PrintRun[]): DailyReportDay[] {
     "Lỗi",
     "Không đạt",
   ]);
-  const byDay = new Map<string, PrintRun[]>();
+  const byDay = new Map<string, Array<{ run: PrintRun; shift: string }>>();
   for (const r of runs) {
     if (!outcomeStatuses.has(r.trangThai)) continue;
-    const d = resolveReportDate(r);
-    if (!d) continue;
-    const arr = byDay.get(d) || [];
-    arr.push(r);
-    byDay.set(d, arr);
+    const { workDate, shift } = resolveReportDayAndShift(r);
+    if (!workDate) continue;
+    const arr = byDay.get(workDate) || [];
+    arr.push({ run: r, shift });
+    byDay.set(workDate, arr);
   }
 
   const days: DailyReportDay[] = [];
-  for (const [ngay, dayRuns] of Array.from(byDay.entries())) {
+  for (const [ngay, entries] of Array.from(byDay.entries())) {
+    const dayRuns = entries.map((e) => e.run);
     const daySummary = summarizeReportBucket(`Tổng ngày ${ngay}`, dayRuns);
-    const shiftOrder = ["Ca 1", "Ca 2", "Ca 3"];
     const shifts: DailyReportShift[] = [];
 
-    for (const sh of shiftOrder) {
-      const shRuns = dayRuns.filter((r) => resolveReportShift(r) === sh);
+    for (const sh of SHIFT_ORDER) {
+      const shRuns = entries.filter((e) => e.shift === sh).map((e) => e.run);
       if (shRuns.length === 0) continue;
       const shSummary = summarizeReportBucket(sh, shRuns);
       const clusters: ReportMetricsRow[] = CLUSTER_TABS.map((cum) =>
@@ -697,7 +687,7 @@ export function computeDashboardStats(
     const proj = (r[8] || "").trim();
     if (
       proj &&
-      ["Xuất nhựa cho Dự án", "Nhập nhựa dự án", "Nhập kho"].includes(loaiPhieu)
+      ["Xuất nhựa cho Dự án", "Nhập nhựa dự án"].includes(loaiPhieu)
     ) {
       plasticIssuedByProj.set(proj, (plasticIssuedByProj.get(proj) || 0) + sl);
     }
@@ -764,9 +754,13 @@ export function computeDashboardStats(
       const pctIngFile = totalFiles > 0 ? Math.round((100 * ingFiles) / totalFiles) : 0;
       const pctWaitFile = Math.max(0, 100 - pctHtFile - pctBgFile - pctIngFile);
 
-      const pctLoiDA = totalFiles > 0 ? Math.round((100 * mauLoi) / totalFiles) : 0;
-      const pctBgDA = totalFiles > 0 ? Math.round((100 * mauChoBG) / totalFiles) : 0;
-      const pctDatDA = totalFiles > 0 ? Math.round((100 * mauDat) / totalFiles) : 0;
+      const totalProjRuns = mauDat + mauChoBG + mauLoi;
+      const pctLoiDA =
+        totalProjRuns > 0 ? Math.round((100 * mauLoi) / totalProjRuns) : 0;
+      const pctBgDA =
+        totalProjRuns > 0 ? Math.round((100 * mauChoBG) / totalProjRuns) : 0;
+      const pctDatDA =
+        totalProjRuns > 0 ? Math.round((100 * mauDat) / totalProjRuns) : 0;
 
       const pctLoiKg = klTongKg > 0 ? Math.round((100 * klLoiKg) / klTongKg) : 0;
       const pctDatKg = klTongKg > 0 ? 100 - pctLoiKg : 0;
@@ -1208,9 +1202,11 @@ export async function buildFactoryBootstrap(
       const mayIn = parts[0] || "";
       const cumChiTiet = parts[1] || "";
       const cumMay = mayIn ? clusterTabFromMachine(mayIn) : "Khác";
-      const existing = dailyCoilsMap.get(ngay) || {
-        ngay,
-        sortKey: parseDateTimeMs(ngay),
+      const workDay =
+        resolveWorkDayAndShift({ date: ngay, time: gio }).workDate || ngay;
+      const existing = dailyCoilsMap.get(workDay) || {
+        ngay: workDay,
+        sortKey: parseDateTimeMs(workDay),
         totalCoils: 0,
         count: 0,
         byCluster: {},
@@ -1229,7 +1225,7 @@ export async function buildFactoryBootstrap(
       }
       existing.items.push({
         id,
-        gio,
+        gio: gio ? `${ngay.slice(0, 5)} ${gio}` : "",
         duAn: doiTuong,
         cumChiTiet,
         mayIn,
@@ -1238,7 +1234,7 @@ export async function buildFactoryBootstrap(
         nguoiLap,
         anhChungTu,
       });
-      dailyCoilsMap.set(ngay, existing);
+      dailyCoilsMap.set(workDay, existing);
 
       if (doiTuong && cumChiTiet) {
         const key = `${doiTuong} | ${cumChiTiet}`;
@@ -1462,7 +1458,7 @@ export async function buildFactoryBootstrap(
   const allocations = parseAllocationRows(snapshot.data["Phân bổ Cụm máy"] || []);
   const vnNow = getVnNowParts();
   const aiInsights = computeFactoryAiInsights({
-    vnTodayDateStr: vnNow.dateStr,
+    vnTodayDateStr: vnNow.workDateStr,
     machines: snapshot.machines,
     runs: snapshot.runs,
     errorRows: snapshot.errorRows,

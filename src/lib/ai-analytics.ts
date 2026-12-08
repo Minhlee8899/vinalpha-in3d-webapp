@@ -1,4 +1,5 @@
 import { RESOLVED_ERROR_STATES } from "./constants";
+import { resolveWorkDayAndShift, SHIFT_ORDER } from "./shift";
 import type {
   ClusterPlasticBalance,
   ClusterTab,
@@ -160,14 +161,6 @@ function buildChecklistForError(reason: string): string[] {
   ];
 }
 
-function normalizeShiftLabel(raw: string): "Ca 1" | "Ca 2" | "Ca 3" | null {
-  const s = raw.trim().toLowerCase();
-  if (s.includes("1")) return "Ca 1";
-  if (s.includes("2")) return "Ca 2";
-  if (s.includes("3")) return "Ca 3";
-  return null;
-}
-
 export function pickBestDispatchForMachine(
   machine: MachineInfo,
   tree: PrintOptionsTree | undefined,
@@ -324,20 +317,23 @@ export function computeFactoryAiInsights(params: {
       errorG += g;
     }
 
-    const sh = normalizeShiftLabel(r.ca);
-    if (sh) {
-      shiftAgg[sh].total++;
-      if (isGood) {
-        shiftAgg[sh].good++;
-        shiftAgg[sh].goodG += g;
-      } else {
-        shiftAgg[sh].error++;
-        shiftAgg[sh].errorG += g;
-      }
+    const sh = resolveWorkDayAndShift({
+      updatedAt: r.capNhatLuc,
+      date: r.ngay,
+      time: r.gio,
+      fallbackCa: r.ca,
+    }).shift;
+    shiftAgg[sh].total++;
+    if (isGood) {
+      shiftAgg[sh].good++;
+      shiftAgg[sh].goodG += g;
+    } else {
+      shiftAgg[sh].error++;
+      shiftAgg[sh].errorG += g;
     }
   }
 
-  const shiftComparison: ShiftQualityRow[] = (["Ca 1", "Ca 2", "Ca 3"] as const).map(
+  const shiftComparison: ShiftQualityRow[] = SHIFT_ORDER.map(
     (shift) => {
       const a = shiftAgg[shift];
       return {

@@ -1,6 +1,11 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import {
+  shiftCalendarDateByDays,
+  shiftFromMinutes,
+  WORKDAY_START_MINUTES,
+} from "./shift";
 
 export const SPREADSHEET_ID =
   process.env.SPREADSHEET_ID || "11BBtNh2BaYJ9cQ7JcjyhCNf2BYSgbNoA237sDVO2uZA";
@@ -428,16 +433,17 @@ export function getVnNowParts(date = new Date()) {
   const HH = parts.hour === "24" ? "00" : parts.hour;
   const MM = parts.minute;
   const SS = parts.second;
-  const hourNum = Number(HH);
-  const shift =
-    hourNum >= 6 && hourNum < 14
-      ? "Ca 1"
-      : hourNum >= 14 && hourNum < 22
-      ? "Ca 2"
-      : "Ca 3";
+  const mins = Number(HH) * 60 + Number(MM);
+  const shift = shiftFromMinutes(mins);
+  const dateStr = `${dd}/${mm}/${yyyy}`;
+  const workDateStr =
+    mins < WORKDAY_START_MINUTES
+      ? shiftCalendarDateByDays(Number(dd), Number(mm), Number(yyyy), -1)
+      : dateStr;
 
   return {
-    dateStr: `${dd}/${mm}/${yyyy}`,
+    dateStr,
+    workDateStr,
     shortDateStr: `${dd}/${mm}/${yy}`,
     timeStr: `${HH}:${MM}:${SS}`,
     dateTimeStr: `${dd}/${mm}/${yyyy} ${HH}:${MM}:${SS}`,

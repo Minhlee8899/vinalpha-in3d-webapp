@@ -15,6 +15,7 @@ import {
   overwriteTabRows,
   parseDateTimeMs,
 } from "./sheets";
+import { resolveWorkDayAndShift, SHIFT_LABELS, type ShiftName } from "./shift";
 
 export const TELEGRAM_CONFIG_TAB = "Cấu hình Telegram";
 export const PUBLIC_APP_URL =
@@ -470,27 +471,6 @@ export async function notifyLowStock(p: {
   return sendTelegramAlert("ketca", text);
 }
 
-function getRunRelevantDate(r: PrintRun): string {
-  const upd = (r.capNhatLuc || "").trim();
-  if (upd) {
-    const m = /^(\d{2}\/\d{2}\/\d{4})/.exec(upd);
-    if (m) return m[1];
-  }
-  return (r.ngay || "").trim();
-}
-
-function getRunRelevantShift(r: PrintRun): string {
-  const upd = (r.capNhatLuc || "").trim();
-  const m = /\d{2}\/\d{2}\/\d{4}\s+(\d{1,2}):(\d{1,2})/.exec(upd);
-  if (m) {
-    const mins = Number(m[1]) * 60 + Number(m[2]);
-    if (mins >= 420 && mins < 960) return "Ca 1";
-    if (mins >= 960 && mins < 1410) return "Ca 2";
-    return "Ca 3";
-  }
-  return (r.ca || "").trim();
-}
-
 export function buildShiftOrDailyReportHtml(
   snapshot: FactorySnapshotLike,
   mode: "shift" | "daily",
@@ -498,11 +478,11 @@ export function buildShiftOrDailyReportHtml(
 ): string {
   const now = new Date();
   const vnNow = getVnNowParts(now);
-  let targetDate = vnNow.dateStr;
+  let targetDate = vnNow.workDateStr;
 
   if (mode === "daily") {
     const vnHour = Number(vnNow.timeStr.slice(0, 2));
-    if (vnHour < 10) {
+    if (vnHour >= 7 && vnHour < 10) {
       const yesterday = new Date(now.getTime() - 24 * 3600 * 1000);
       targetDate = getVnNowParts(yesterday).dateStr;
     }
@@ -520,8 +500,14 @@ export function buildShiftOrDailyReportHtml(
       handoverStatuses.has(r.trangThai) ||
       errorStatuses.has(r.trangThai);
     if (!isOutcome) return false;
-    if (getRunRelevantDate(r) !== targetDate) return false;
-    if (mode === "shift" && getRunRelevantShift(r) !== activeShift) return false;
+    const { workDate, shift } = resolveWorkDayAndShift({
+      updatedAt: r.capNhatLuc,
+      date: r.ngay,
+      time: r.gio,
+      fallbackCa: r.ca,
+    });
+    if (workDate !== targetDate) return false;
+    if (mode === "shift" && shift !== activeShift) return false;
     return true;
   });
 
@@ -590,10 +576,11 @@ export function buildShiftOrDailyReportHtml(
     return `${lbl}:${c}`;
   }).join("|");
 
+  const shiftDisplay = SHIFT_LABELS[activeShift as ShiftName] || activeShift;
   const header =
     mode === "shift"
-      ? `📊 <b>BÁO CÁO KẾT ${escHtml(activeShift.toUpperCase())} — ${escHtml(targetDate)}</b>`
-      : `☀️ <b>BÁO CÁO TỔNG HỢP NGÀY ${escHtml(targetDate)}</b>`;
+      ? `📊 <b>BÁO CÁO KẾT ${escHtml(shiftDisplay.toUpperCase())} — NGÀY SX ${escHtml(targetDate)}</b>`
+      : `☀️ <b>BÁO CÁO TỔNG HỢP NGÀY SX ${escHtml(targetDate)} (07:00 → 07:00)</b>`;
 
   const lines = [
     header,

@@ -18,6 +18,7 @@ import type {
 } from "@/lib/factory";
 import type { DashboardStats } from "./DashboardTab";
 import type { MaterialItem } from "./AdminTab";
+import { SHIFT_LABELS, type ShiftName } from "@/lib/shift";
 
 export type ReportSubTab = "daily" | "projects" | "errors" | "stock";
 
@@ -89,6 +90,13 @@ export function ReportsView({
       {/* TAB 1: BÁO CÁO NGÀY & CA */}
       {activeTab === "daily" && (
         <div className="space-y-3">
+          <div className="rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2 text-[11px] font-semibold text-blue-900">
+            <b>Ngày sản xuất:</b> 07:00 hôm trước → 07:00 sáng hôm sau •{" "}
+            <span className="text-blue-800">
+              Ca 1 (07:00–16:00) • Ca 2 (15:00–23:30) • Ca 3 (23:00–07:00)
+            </span>
+          </div>
+
           {/* Mini Bar Chart (Chart_SanLuong) */}
           {chartDays.length > 0 && (
             <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
@@ -174,7 +182,7 @@ export function ReportsView({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-extrabold text-slate-900">
-                          Ngày {day.ngay}
+                          Ngày SX {day.ngay}
                         </span>
                         <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
                           Đạt {day.pctDat}%
@@ -212,7 +220,7 @@ export function ReportsView({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-1.5">
                             <span className="text-xs font-extrabold text-blue-700">
-                              {sh.shift} ({sh.total} mẫu)
+                              {SHIFT_LABELS[sh.shift as ShiftName] || sh.shift} ({sh.total} mẫu)
                             </span>
                             <span className="text-[11px] font-semibold text-slate-700">
                               Đạt {sh.dat} ({sh.klDatKg} Kg) • Lỗi {sh.loi} ({sh.klLoiKg} Kg) •{" "}
@@ -581,6 +589,7 @@ export function ReportsView({
                     <tr className="border-b border-slate-200 text-slate-500">
                       <th className="py-1.5 pr-2 font-bold">Tên tượng</th>
                       <th className="py-1.5 px-1.5 text-right font-bold">Đã chia</th>
+                      <th className="py-1.5 px-1.5 text-right font-bold">Đã lắp</th>
                       <th className="py-1.5 px-1.5 text-right font-bold">Đã in</th>
                       <th className="py-1.5 pl-1.5 text-right font-bold">Còn lại</th>
                     </tr>
@@ -594,6 +603,9 @@ export function ReportsView({
                         </td>
                         <td className="py-1.5 px-1.5 text-right font-semibold">
                           {b.allocatedKg} Kg
+                        </td>
+                        <td className="py-1.5 px-1.5 text-right font-semibold text-teal-700">
+                          {b.mountedKg} Kg
                         </td>
                         <td className="py-1.5 px-1.5 text-right">
                           {b.usedTotalKg} Kg

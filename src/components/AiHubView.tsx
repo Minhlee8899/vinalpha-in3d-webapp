@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { FactoryAiInsights } from "@/lib/ai-analytics";
 import type { MachineInfo } from "@/lib/factory";
+import { SHIFT_LABELS, type ShiftName } from "@/lib/shift";
 
 type AiSubTab = "chat" | "alerts" | "forecast" | "dispatch";
 
@@ -212,12 +213,21 @@ export function AiHubView({
               So sánh tỷ lệ lỗi theo 3 Ca (Pha 1)
             </div>
             <div className="grid grid-cols-3 gap-2">
-              {insights.shiftComparison.map((sh) => (
+              {insights.shiftComparison.map((sh) => {
+                const shiftHours =
+                  (SHIFT_LABELS[sh.shift as ShiftName] || sh.shift)
+                    .match(/\(([^)]+)\)/)?.[1] || "";
+                return (
                 <div
                   key={sh.shift}
                   className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-center"
                 >
                   <div className="text-xs font-extrabold text-slate-900">{sh.shift}</div>
+                  {shiftHours && (
+                    <div className="text-[9px] font-semibold text-slate-500">
+                      {shiftHours}
+                    </div>
+                  )}
                   <div
                     className={`mt-1 text-lg font-extrabold ${
                       sh.errorPct >= 25
@@ -236,7 +246,8 @@ export function AiHubView({
                     Đạt {sh.goodKg} • Lỗi {sh.errorKg} Kg
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </section>
 
