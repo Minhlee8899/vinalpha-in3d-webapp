@@ -10,6 +10,7 @@ import {
   FolderKanban,
   Layers,
   Package,
+  RefreshCw,
   ShieldAlert,
 } from "lucide-react";
 import type {
@@ -25,6 +26,10 @@ export type ReportSubTab = "daily" | "projects" | "errors" | "stock";
 
 interface ReportsViewProps {
   activeTab: ReportSubTab;
+  days: number;
+  onChangeDays: (days: number) => void;
+  onRefresh: () => Promise<void>;
+  refreshing: boolean;
   onChangeTab: (tab: ReportSubTab) => void;
   dailyReports: DailyReportDay[];
   dailyPlasticDays?: DailyPlasticDay[];
@@ -36,6 +41,10 @@ interface ReportsViewProps {
 
 export function ReportsView({
   activeTab,
+  days,
+  onChangeDays,
+  onRefresh,
+  refreshing,
   onChangeTab,
   dailyReports,
   dailyPlasticDays = [],
@@ -88,6 +97,23 @@ export function ReportsView({
             </button>
           );
         })}
+      </div>
+
+      <div className="flex items-center justify-end gap-2">
+        {(activeTab === "daily" || activeTab === "stock") && (
+          <select aria-label="Số ngày báo cáo" value={days}
+            onChange={(event) => onChangeDays(Number(event.target.value))}
+            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold">
+            <option value={7}>7 ngày gần nhất</option>
+            <option value={30}>30 ngày gần nhất</option>
+            <option value={45}>45 ngày gần nhất</option>
+          </select>
+        )}
+        <button type="button" disabled={refreshing} onClick={() => void onRefresh()}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-blue-700 disabled:opacity-50">
+          <RefreshCw className={refreshing ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
+          Cập nhật
+        </button>
       </div>
 
       {/* TAB 1: BÁO CÁO NGÀY & CA */}

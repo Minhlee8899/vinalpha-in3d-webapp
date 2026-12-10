@@ -15,6 +15,7 @@ import type {
   ClusterPlasticBalance,
   ProjectRow,
 } from "@/lib/factory";
+import { SEARCH_PAGE_SIZE, type FactorySearch, type SearchProjectSummary } from "@/lib/factory-search";
 import type { DashboardStats } from "./DashboardTab";
 import {
   resolveStatueSummary,
@@ -31,6 +32,15 @@ import { AddProjectFilesModal } from "./AddProjectFilesModal";
 import { DeckThumb, PhotoStrip, type PhotoItem } from "./ImageWidgets";
 
 interface SearchTabProps {
+  request: FactorySearch;
+  onRequest: (request: FactorySearch) => void;
+  loading: boolean;
+  loadFailed: boolean;
+  projects: SearchProjectSummary[];
+  files: ProjectRow[];
+  clusters: string[];
+  total: number;
+  page: number;
   projectFiles: ProjectRow[];
   projectNames: string[];
   materials?: MaterialItem[];
@@ -89,6 +99,15 @@ function statusDotClass(status: string) {
 }
 
 export function SearchTab({
+  request,
+  onRequest,
+  loading,
+  loadFailed,
+  projects: projectSummaries,
+  files,
+  clusters: projectCums,
+  total,
+  page,
   projectFiles,
   projectNames,
   materials,
@@ -106,67 +125,26 @@ export function SearchTab({
   onTriggerReprint,
   onAfterMutate,
 }: SearchTabProps) {
-  const [selectedProject, setSelectedProject] = useState<string | null>(null);
-  const [selectedStatus, setSelectedStatus] = useState<string | null>(null);
-  const [cumFilter, setCumFilter] = useState<string>("ALL");
-  const [query, setQuery] = useState("");
-
-  // Batch add files modal
-  const [showAdd, setShowAdd] = useState(false);
+  const selectedProject = request.project || null;
+  const selectedStatus = request.status || null;
+  const cumFilter = request.cluster || "ALL";
+  const [query, setQuery] = useState(request.term || "");
   const [prefillTarget, setPrefillTarget] = useState<{
     duAn?: string;
     cum?: string;
   } | null>(null);
+  const [expandedPhotos, setExpandedPhotos] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // Level 1: Summaries grouped by Dự án
-  const projectSummaries = useMemo(() => {
-    const names = Array.from(
-      new Set(projectFiles.map((p) => p.duAn).filter(Boolean))
-    ).sort((a, b) => a.localeCompare(b, "vi"));
-    return names.map((duAn) => {
-      const files = projectFiles.filter((p) => p.duAn === duAn);
-      const realFiles = files.filter((p) => Boolean(p.tenFile));
-      const cums = new Set(files.map((p) => p.cumChiTiet).filter(Boolean));
-      const ht = realFiles.filter((p) => p.trangThai === "Hoàn thành").length;
-      const pctHt =
-        realFiles.length > 0 ? Math.round((ht * 100) / realFiles.length) : 0;
-      const photosCount = realFiles.filter(
-        (p) => (p.photos && p.photos.length > 0) || p.anhMau || p.anhBienBan || p.anhFileCat
-      ).length;
-      return {
-        duAn,
-        total: realFiles.length,
-        clusterCount: cums.size,
-        ht,
-        pctHt,
-        photosCount,
-      };
-    });
-  }, [projectFiles]);
+  function submitSearch() {
+    const term = query.trim();
+    onRequest({ ...request, term: term || undefined, catalog: false, page: 1 });
+  }
 
-  // Clusters inside selectedProject
-  const projectCums = useMemo(() => {
-    if (!selectedProject) return [];
-    return Array.from(
-      new Set(
-        projectFiles
-          .filter((p) => p.duAn === selectedProject)
-          .map((p) => p.cumChiTiet)
-          .filter(Boolean)
-      )
-    ).sort((a, b) => a.localeCompare(b, "vi"));
-  }, [projectFiles, selectedProject]);
-
-  // Files inside selectedProject (+ optional cumFilter)
-  const projectScopedFiles = useMemo(() => {
-    if (!selectedProject) return [];
-    return projectFiles.filter(
-      (p) =>
-        p.duAn === selectedProject &&
-        (cumFilter === "ALL" || p.cumChiTiet === cumFilter)
-    );
-  }, [projectFiles, selectedProject, cumFilter]);
+  const projectScopedFiles = useMemo(
+    () => cumFilter === "ALL" ? files : files.filter((file) => file.cumChiTiet === cumFilter),
+    [files, cumFilter]
+  );
 
   // Level 2: Status groups inside selectedProject
   const statusGroups = useMemo(() => {
@@ -198,27 +176,8 @@ export function SearchTab({
     }));
   }, [selectedProject, projectScopedFiles]);
 
-  // Level 3 or global search file list
-  const matchingFiles = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    let base = selectedProject ? projectScopedFiles : projectFiles;
-    if (selectedProject && selectedStatus && selectedStatus !== "ALL") {
-      base = base.filter((p) => (p.trangThai || "Chưa rõ") === selectedStatus);
-    }
-    if (q) {
-      base = base.filter((p) =>
-        `${p.duAn} ${p.cumChiTiet} ${p.tenFile} ${p.mayIn}`
-          .toLowerCase()
-          .includes(q)
-      );
-    }
-    return base;
-  }, [projectFiles, projectScopedFiles, selectedProject, selectedStatus, query]);
-
-  const showFileList = Boolean(
-    query.trim() || (selectedProject && selectedStatus !== null)
-  );
-  const displayedFiles = matchingFiles.slice(0, 120);
+  const showFileList = Boolean(request.term || (selectedProject && selectedStatus));
+  const pageCount = Math.max(1, Math.ceil(total / SEARCH_PAGE_SIZE));
 
   return (
     <div className="space-y-3 p-3 pb-24">
@@ -230,23 +189,21 @@ export function SearchTab({
               <button
                 type="button"
                 onClick={() => {
-                  if (selectedStatus !== null) {
-                    setSelectedStatus(null);
-                  } else {
-                    setSelectedProject(null);
-                    setCumFilter("ALL");
-                  }
+                  setQuery("");
+                  onRequest(selectedStatus || request.term
+                    ? { project: request.project, cluster: request.cluster }
+                    : { catalog: true });
                 }}
                 className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-700"
               >
                 <ArrowLeft className="h-4 w-4" />
-                {selectedStatus !== null
+                {(selectedStatus !== null || request.term)
                   ? `Quay lại ${selectedProject}`
                   : "Tất cả Dự án"}
               </button>
             ) : (
               <h2 className="text-sm font-extrabold text-slate-900">
-                Tra cứu theo Dự án ({projectSummaries.length} dự án)
+                Tra cứu theo Dự án
               </h2>
             )}
             <p className="truncate text-[11px] text-slate-500">
@@ -256,14 +213,14 @@ export function SearchTab({
                       selectedStatus === "ALL" ? "Tất cả trạng thái" : selectedStatus
                     }`
                   : `${selectedProject} • Chọn Trạng thái để xem chi tiết file & ảnh`
-                : "Chọn Dự án bên dưới hoặc nhập tên file để tìm nhanh"}
+                : "Nhập tên file hoặc duyệt theo dự án"}
             </p>
           </div>
 
           {(isBoss || canSlice) && (
             <button
               type="button"
-              onClick={() => setShowAdd(true)}
+              onClick={() => onRequest({ ...request, edit: true })}
               className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:bg-blue-700"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -272,11 +229,16 @@ export function SearchTab({
           )}
         </div>
 
-        <div className="flex gap-2">
-          <div className="relative flex-1">
+        <form className="flex flex-wrap gap-2" onSubmit={(event) => {
+          event.preventDefault();
+          submitSearch();
+        }}>
+          <div className="relative min-w-[160px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
+              aria-label="Từ khóa tra cứu"
+              maxLength={200}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
@@ -290,7 +252,7 @@ export function SearchTab({
           {selectedProject && projectCums.length > 1 && (
             <select
               value={cumFilter}
-              onChange={(e) => setCumFilter(e.target.value)}
+              onChange={(e) => onRequest({ ...request, cluster: e.target.value === "ALL" ? undefined : e.target.value, page: 1 })}
               className="max-w-[130px] rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-700"
             >
               <option value="ALL">Mọi Cụm</option>
@@ -301,8 +263,21 @@ export function SearchTab({
               ))}
             </select>
           )}
-        </div>
+          <button type="submit" className="rounded-xl bg-blue-600 px-3 text-xs font-bold text-white">
+            Tìm
+          </button>
+        </form>
+        {!selectedProject && (
+          <button type="button" onClick={() => {
+            setQuery("");
+            onRequest({ catalog: true });
+          }} className="text-xs font-bold text-blue-700">
+            Duyệt theo dự án
+          </button>
+        )}
       </div>
+
+      {loading && !loadFailed && <p role="status" className="p-4 text-center text-sm text-slate-500">Đang tải dữ liệu tra cứu…</p>}
 
       {msg && (
         <div
@@ -317,16 +292,15 @@ export function SearchTab({
       )}
 
       {/* LEVEL 1: Danh sách Dự án */}
-      {!selectedProject && !query.trim() && (
+      {!loading && request.catalog && !selectedProject && !request.term && (
         <div className="space-y-2.5">
           {projectSummaries.map((proj) => (
             <button
               key={proj.duAn}
               type="button"
               onClick={() => {
-                setSelectedProject(proj.duAn);
-                setSelectedStatus(null);
-                setCumFilter("ALL");
+                setQuery("");
+                onRequest({ project: proj.duAn });
               }}
               className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-sm active:scale-[0.99]"
             >
@@ -359,7 +333,7 @@ export function SearchTab({
       )}
 
       {/* LEVEL 2: Nhóm Trạng thái trong Dự án đã chọn */}
-      {selectedProject && selectedStatus === null && !query.trim() && (
+      {!loading && selectedProject && selectedStatus === null && !request.term && (
         <div className="space-y-2">
           {projectCums.length > 0 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm space-y-2">
@@ -369,7 +343,7 @@ export function SearchTab({
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setCumFilter("ALL")}
+                  onClick={() => onRequest({ ...request, cluster: undefined, page: 1 })}
                   className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
                     cumFilter === "ALL"
                       ? "bg-slate-900 text-white"
@@ -382,7 +356,7 @@ export function SearchTab({
                   <button
                     key={c}
                     type="button"
-                    onClick={() => setCumFilter(c)}
+                    onClick={() => onRequest({ ...request, cluster: c, page: 1 })}
                     className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
                       cumFilter === c
                         ? "bg-indigo-600 text-white"
@@ -400,7 +374,7 @@ export function SearchTab({
                     stats,
                     duAn: selectedProject,
                     cumChiTiet: cumFilter,
-                    projectFiles,
+                    projectFiles: files,
                     clusterPlasticBalances,
                   })}
                 />
@@ -409,7 +383,7 @@ export function SearchTab({
           )}
           <button
             type="button"
-            onClick={() => setSelectedStatus("ALL")}
+            onClick={() => onRequest({ ...request, status: "ALL", page: 1 })}
             className="flex w-full items-center justify-between rounded-2xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-left shadow-sm active:bg-blue-100"
           >
             <div>
@@ -427,7 +401,7 @@ export function SearchTab({
             <button
               key={g.status}
               type="button"
-              onClick={() => setSelectedStatus(g.status)}
+              onClick={() => onRequest({ ...request, status: g.status, page: 1 })}
               className="flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-left shadow-sm active:scale-[0.99]"
             >
               <div className="flex items-center gap-3">
@@ -459,17 +433,17 @@ export function SearchTab({
       )}
 
       {/* LEVEL 3: Danh sách File + Ảnh */}
-      {showFileList && (
+      {!loading && showFileList && (
         <>
           <div className="flex items-center justify-between px-1 text-xs text-slate-500">
             <span>
-              Hiển thị <strong className="text-slate-900">{displayedFiles.length}</strong>{" "}
-              / <strong className="text-slate-900">{matchingFiles.length}</strong> file
+              <strong className="text-slate-900">{total}</strong> file
+              {pageCount > 1 ? ` • Trang ${page}/${pageCount}` : ""}
             </span>
           </div>
 
           <div className="space-y-2">
-            {displayedFiles.map((item) => {
+            {files.map((item) => {
               const isCompleted = item.trangThai.trim() === "Hoàn thành";
               const filePhotos: PhotoItem[] =
                 item.photos && item.photos.length > 0
@@ -480,6 +454,8 @@ export function SearchTab({
                       { url: item.anhFileCat || "", label: "Ảnh cắt", stage: "cut" },
                     ];
               const validPhotos = filePhotos.filter((x) => x.url);
+              const photoKey = JSON.stringify([item.rowNum, item.duAn, item.tenFile]);
+              const photosOpen = expandedPhotos === photoKey;
               return (
                 <div
                   key={`${item.rowNum}-${item.tenFile}`}
@@ -578,7 +554,13 @@ export function SearchTab({
                       </div>
                     </div>
 
-                    {validPhotos.length > 0 && <DeckThumb items={validPhotos} />}
+                    {validPhotos.length > 0 && !photosOpen && (
+                      <button type="button" className="shrink-0 text-xs font-bold text-blue-700"
+                        onClick={() => setExpandedPhotos(photoKey)}>
+                        Xem ảnh ({validPhotos.length})
+                      </button>
+                    )}
+                    {photosOpen && validPhotos.length > 0 && <DeckThumb items={validPhotos} />}
                   </div>
 
                   {item.ghiChu && (
@@ -587,7 +569,7 @@ export function SearchTab({
                     </div>
                   )}
 
-                  {validPhotos.length > 1 && <PhotoStrip items={validPhotos} />}
+                  {photosOpen && validPhotos.length > 1 && <PhotoStrip items={validPhotos} />}
 
                   {!item.tenFile &&
                     (isBoss ||
@@ -611,7 +593,7 @@ export function SearchTab({
                             duAn: item.duAn,
                             cum: item.cumChiTiet || undefined,
                           });
-                          setShowAdd(true);
+                          onRequest({ ...request, edit: true });
                         }}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm active:bg-amber-700"
                       >
@@ -643,19 +625,33 @@ export function SearchTab({
               );
             })}
 
-            {displayedFiles.length === 0 && (
+            {files.length === 0 && (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
                 <Sparkles className="mx-auto mb-2 h-6 w-6 text-slate-400" />
                 Không tìm thấy file nào khớp điều kiện lọc.
               </div>
             )}
           </div>
+          {pageCount > 1 && (
+            <div className="flex justify-between gap-2">
+              <button type="button" disabled={page <= 1}
+                onClick={() => onRequest({ ...request, page: page - 1 })}
+                className="rounded-xl border bg-white px-3 py-2 text-xs font-bold disabled:opacity-40">
+                Trang trước
+              </button>
+              <button type="button" disabled={page >= pageCount}
+                onClick={() => onRequest({ ...request, page: page + 1 })}
+                className="rounded-xl border bg-white px-3 py-2 text-xs font-bold disabled:opacity-40">
+                Trang sau
+              </button>
+            </div>
+          )}
         </>
       )}
 
       {/* Modal thêm file hàng loạt */}
       <AddProjectFilesModal
-        open={showAdd}
+        open={Boolean(request.edit && !loading && (isBoss || canSlice))}
         projectFiles={projectFiles}
         projectNames={projectNames}
         materials={materials}
@@ -671,7 +667,7 @@ export function SearchTab({
           prefillTarget?.cum ?? (cumFilter !== "ALL" ? cumFilter : undefined)
         }
         onClose={() => {
-          setShowAdd(false);
+          onRequest({ ...request, edit: false });
           setPrefillTarget(null);
         }}
         onSuccess={async (text) => {

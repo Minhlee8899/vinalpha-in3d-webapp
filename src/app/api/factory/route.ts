@@ -19,8 +19,20 @@ export async function GET(req: NextRequest) {
     const bootstrap = await buildFactoryBootstrap(user, fresh);
     const data = view === null ? bootstrap : selectFactoryView(bootstrap, view, {
       report: params.get("report"),
+      reportDays: [7, 30, 45].find((days) => String(days) === params.get("days")),
+      search: params.get("lookup") === "1" ? {
+        catalog: params.get("catalog") === "1",
+        project: params.get("project") || undefined,
+        cluster: params.get("cluster") || undefined,
+        status: params.get("status") || undefined,
+        term: params.get("q")?.slice(0, 200),
+        page: Math.max(1, Math.trunc(Number(params.get("page"))) || 1),
+        edit: params.get("edit") === "1",
+      } : undefined,
       machineId: params.get("machine"),
       statue: params.get("statue") === "1",
+      statueProject: params.get("statueProject") || undefined,
+      statueCluster: params.get("statueCluster") || undefined,
       qr: params.get("qr") === "1",
     });
     const etag = `W/"${createHash("sha256").update(JSON.stringify({ ...data, fetchedAt: "" })).digest("base64url")}"`;
