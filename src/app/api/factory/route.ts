@@ -2,15 +2,27 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { buildFactoryBootstrap } from "@/lib/factory";
+import { isFactoryView, selectFactoryView } from "@/lib/factory-view";
 
 export async function GET(req: NextRequest) {
   const user = getCurrentUser({ allowPostProcessAccess: true });
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
 
-  const fresh = req.nextUrl.searchParams.get("fresh") === "1";
+  const params = req.nextUrl.searchParams;
+  const fresh = params.get("fresh") === "1";
+  const view = params.get("view");
+  if (view !== null && !isFactoryView(view)) {
+    return NextResponse.json({ error: "Màn hình đồng bộ không hợp lệ" }, { status: 400 });
+  }
 
   try {
-    const data = await buildFactoryBootstrap(user, fresh);
+    const bootstrap = await buildFactoryBootstrap(user, fresh);
+    const data = view === null ? bootstrap : selectFactoryView(bootstrap, view, {
+      report: params.get("report"),
+      machineId: params.get("machine"),
+      statue: params.get("statue") === "1",
+      qr: params.get("qr") === "1",
+    });
     const etag = `W/"${createHash("sha256").update(JSON.stringify({ ...data, fetchedAt: "" })).digest("base64url")}"`;
     const headers = { "Cache-Control": "private, no-store", ETag: etag };
     const previousEtags = req.headers.get("if-none-match")?.split(",").map((value) => value.trim());

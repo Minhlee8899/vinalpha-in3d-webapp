@@ -71,26 +71,26 @@ interface FactoryBootstrap {
     canConfirmHauKy?: boolean;
   };
   stats: DashboardStats;
-  machines: MachineInfo[];
-  printOptionsByCluster: Record<ClusterTab, PrintOptionsTree>;
-  handoverItems: HandoverItem[];
+  machines?: MachineInfo[];
+  printOptionsByCluster?: Record<ClusterTab, PrintOptionsTree>;
+  handoverItems?: HandoverItem[];
   receivedHandoverItems?: HandoverItem[];
-  reprintRequests: ReprintItem[];
-  completedFiles: CompletedFile[];
-  slicingItems: SliceItem[];
-  errorItems: MachineErrorRow[];
-  materials: MaterialItem[];
-  transactions: InventoryTx[];
-  projectNames: string[];
-  machineNames: string[];
-  accounts: WebAccountItem[];
+  reprintRequests?: ReprintItem[];
+  completedFiles?: CompletedFile[];
+  slicingItems?: SliceItem[];
+  errorItems?: MachineErrorRow[];
+  materials?: MaterialItem[];
+  transactions?: InventoryTx[];
+  projectNames?: string[];
+  machineNames?: string[];
+  accounts?: WebAccountItem[];
   teams?: TeamInfo[];
   postProcessManagement?: PostProcessManagement | null;
   teamContext?: UserTeamContext;
-  unactivatedStaff: UnactivatedStaffItem[];
-  roles: string[];
-  allocations: AllocationRow[];
-  projectFiles: ProjectRow[];
+  unactivatedStaff?: UnactivatedStaffItem[];
+  roles?: string[];
+  allocations?: AllocationRow[];
+  projectFiles?: ProjectRow[];
   dailyReports?: DailyReportDay[];
   dailyPlasticDays?: DailyPlasticDay[];
   clusterPlasticBalances?: ClusterPlasticBalance[];
@@ -98,9 +98,18 @@ interface FactoryBootstrap {
   aiInsights?: FactoryAiInsights;
   aiAlertsEnabled?: boolean;
   fetchedAt: string;
+  canManagePostProcess?: boolean;
+  counts: {
+    handover: number;
+    hauKyWaiting: number;
+    pendingAccounts: number;
+    slicing: number;
+    unallocated: number;
+    aiAlerts: number;
+  };
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v11";
+const CACHE_KEY = "vinalpha_factory_view_v12";
 
 const ROUTE_TITLES: Record<AppViewRoute, string> = {
   dashboard: "Dashboard",
@@ -149,7 +158,7 @@ function LiveClockBadge() {
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
-      title="Đồng hồ chạy từng giây • Đồng bộ khi mở tab, sau thao tác và mỗi 15 giây khi đang xem"
+      title="Đồng hồ chạy từng giây • Đồng bộ khi mở màn hình, sau khi lưu và trong lúc xem"
     >
       <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
       <span>Live</span>
@@ -166,6 +175,8 @@ export default function HomePage() {
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [factory, setFactory] = useState<FactoryBootstrap | null>(null);
+  const [loadedView, setLoadedView] = useState("");
+  const [qrLinkPending, setQrLinkPending] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const [activeRoute, setActiveRoute] = useState<AppViewRoute>("dashboard");
@@ -193,6 +204,36 @@ export default function HomePage() {
   const factoryEtagRef = useRef("");
   const failStreakRef = useRef(0);
   const bcRef = useRef<BroadcastChannel | null>(null);
+  const viewRef = useRef({ key: "", query: "" });
+
+  const role = factory?.teamContext?.vaiTro || user?.vaiTro || "";
+  const effectiveIsBoss = factory?.permissions.isBoss ??
+    ["Trưởng Bộ phận In 3D", "Quản lý", "TBP", "Trưởng bộ phận"].includes(role.trim());
+  const isHauKyHead = isPostProcessHeadRole(role);
+  const isHauKyLead = isPostProcessLeadRole(role);
+  const isHauKyMember = isPostProcessMemberRole(role);
+  const isHauKyRestricted = isHauKyHead || isHauKyLead || isHauKyMember;
+  const effectiveRoute: AppViewRoute = isHauKyHead
+    ? "post_process"
+    : isHauKyMember
+      ? "projects"
+      : isHauKyLead
+      ? activeRoute === "projects" ? "projects" : "handover"
+      : activeRoute === "post_process" && !effectiveIsBoss ? "dashboard" : activeRoute;
+
+  const reportScope = effectiveRoute === "reports" && reportSubTab === "stock" ? "stock" : "";
+  const viewKey = reportScope ? `${effectiveRoute}:${reportScope}` : effectiveRoute;
+  const factoryParams = new URLSearchParams({ view: effectiveRoute });
+  if (reportScope) factoryParams.set("report", reportScope);
+  if (!isHauKyRestricted) {
+    if (selectedMachine) factoryParams.set("machine", selectedMachine.id);
+    if (selectedStatue) factoryParams.set("statue", "1");
+    if (qrOpen || qrLinkPending) factoryParams.set("qr", "1");
+  }
+  const factoryQuery = factoryParams.toString();
+  const idleScreen = !selectedMachine && !selectedStatue &&
+    ["reports", "report_projects", "report_errors", "search", "stock", "accounts", "teams", "audit", "settings"].includes(effectiveRoute);
+  const pollInterval = idleScreen ? 30000 : 15000;
 
   useEffect(() => {
     qrOpenRef.current = qrOpen;
@@ -202,6 +243,7 @@ export default function HomePage() {
     if (syncRequestRef.current && !fresh) return;
     syncRequestRef.current?.abort();
     const request = new AbortController();
+    const view = viewRef.current;
     syncRequestRef.current = request;
     if (!silent) {
       setSyncing(true);
@@ -209,7 +251,7 @@ export default function HomePage() {
     }
     try {
       const headers = factoryEtagRef.current ? { "If-None-Match": factoryEtagRef.current } : undefined;
-      const res = await fetch(`/api/factory${fresh ? "?fresh=1" : ""}`, {
+      const res = await fetch(`/api/factory?${view.query}${fresh ? "&fresh=1" : ""}`, {
         cache: "no-store",
         headers,
         signal: request.signal,
@@ -220,6 +262,7 @@ export default function HomePage() {
         lastSyncMsRef.current = 0;
         setUser(null);
         setFactory(null);
+        setLoadedView("");
         try {
           localStorage.removeItem(CACHE_KEY);
         } catch {}
@@ -234,14 +277,15 @@ export default function HomePage() {
         const typed = data as FactoryBootstrap;
         factoryEtagRef.current = res.headers.get("etag") || "";
         setFactory(typed);
+        setLoadedView(view.key);
         setSelectedMachine((prev) => {
-          if (!prev) return null;
+          if (!prev || !typed.machines || !new URLSearchParams(view.query).has("machine")) return prev;
           const next = typed.machines.find((item) => item.id === prev.id) || null;
           if (!next) return null;
           return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
         });
         try {
-          localStorage.setItem(CACHE_KEY, JSON.stringify(typed));
+          localStorage.setItem(CACHE_KEY, JSON.stringify({ view: view.key, data: typed }));
         } catch {}
       }
       failStreakRef.current = 0;
@@ -272,13 +316,16 @@ export default function HomePage() {
         if (res.ok) {
           const data = await res.json();
           if (mounted && data.user) {
+            const url = new URLSearchParams(window.location.search);
+            setQrLinkPending(url.has("qr") || url.has("machine"));
             setUser(data.user);
             try {
               const cached = localStorage.getItem(CACHE_KEY);
               if (cached) {
-                const parsed = JSON.parse(cached) as FactoryBootstrap;
-                if (parsed?.user?.maNv === data.user.maNv && parsed.stats) {
-                  setFactory(parsed);
+                const parsed = JSON.parse(cached) as { view: string; data: FactoryBootstrap };
+                if (parsed?.data?.user?.maNv === data.user.maNv && parsed.data.counts) {
+                  setFactory(parsed.data);
+                  setLoadedView(parsed.view);
                 }
               }
             } catch {}
@@ -296,6 +343,7 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!user) return;
+    viewRef.current = { key: viewKey, query: factoryQuery };
     let cancelled = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
 
@@ -303,7 +351,7 @@ export default function HomePage() {
       if (cancelled) return;
       const delay =
         failStreakRef.current === 0
-          ? 15000
+          ? pollInterval
           : failStreakRef.current === 1
           ? 30000
           : 60000;
@@ -358,11 +406,11 @@ export default function HomePage() {
         if (bcRef.current === bc) bcRef.current = null;
       }
     };
-  }, [user, syncFactory]);
+  }, [user, syncFactory, factoryQuery, viewKey, pollInterval]);
 
   // URL deep-link (?qr=A01 or ?machine=A01)
   useEffect(() => {
-    if (!factory?.machines || factory.machines.length === 0) return;
+    if (!qrLinkPending || !factory?.machines) return;
     if (typeof window === "undefined" || !window.location.search) return;
     const params = new URLSearchParams(window.location.search);
     const code = params.get("qr") || params.get("machine");
@@ -379,7 +427,8 @@ export default function HomePage() {
       (nextSearch ? `?${nextSearch}` : "") +
       window.location.hash;
     window.history.replaceState({}, "", nextUrl);
-  }, [factory?.machines]);
+    setQrLinkPending(false);
+  }, [factory?.machines, qrLinkPending]);
 
   const slicerAccounts = useMemo(() => {
     if (!factory?.accounts) return [];
@@ -405,20 +454,6 @@ export default function HomePage() {
       .sort((a, b) => a.tenNv.localeCompare(b.tenNv, "vi"))
       .map((a) => ({ maNv: a.maNv, tenNv: a.tenNv }));
   }, [factory?.accounts]);
-
-  const unallocatedCount = useMemo(() => {
-    if (!factory) return 0;
-    const allocSet = new Set(
-      factory.allocations.map((a) => `${a.duAn} | ${a.cumChiTiet}`)
-    );
-    const missing = new Set<string>();
-    for (const pf of factory.projectFiles) {
-      if (!pf.duAn || !pf.cumChiTiet) continue;
-      const k = `${pf.duAn} | ${pf.cumChiTiet}`;
-      if (!allocSet.has(k)) missing.add(k);
-    }
-    return missing.size;
-  }, [factory]);
 
   function handleNavigateFromDashboard(
     tab: "machines" | "handover" | "search" | "admin" | "reports",
@@ -462,6 +497,7 @@ export default function HomePage() {
     await fetch("/api/auth/logout", { method: "POST" });
     setUser(null);
     setFactory(null);
+    setLoadedView("");
     try {
       localStorage.removeItem(CACHE_KEY);
     } catch {}
@@ -482,31 +518,10 @@ export default function HomePage() {
     return <AuthGate onAuthenticated={(u) => setUser(u)} />;
   }
 
-  const pendingAccountsCount =
-    factory?.accounts.filter((a) => a.trangThai === "Chờ duyệt").length || 0;
-  const role = factory?.teamContext?.vaiTro || user.vaiTro;
-  const effectiveIsBoss = factory?.permissions.isBoss ??
-    ["Trưởng Bộ phận In 3D", "Quản lý", "TBP", "Trưởng bộ phận"].includes(role.trim());
-  const isHauKyHead = isPostProcessHeadRole(role);
-  const isHauKyLead = isPostProcessLeadRole(role);
-  const isHauKyMember = isPostProcessMemberRole(role);
-  const isHauKyRestricted = isHauKyHead || isHauKyLead || isHauKyMember;
-  const effectiveRoute: AppViewRoute = isHauKyHead
-    ? "post_process"
-    : isHauKyMember
-      ? "projects"
-      : isHauKyLead
-      ? activeRoute === "projects" ? "projects" : "handover"
-      : activeRoute === "post_process" && !effectiveIsBoss ? "dashboard" : activeRoute;
-
+  const pendingAccountsCount = factory?.counts.pendingAccounts || 0;
   const openErrorsCount = factory?.stats.openErrorsCount || 0;
-  const hauKyWaitingCount =
-    factory?.handoverItems.filter((h) => h.trangThai === "Chờ Hậu kỳ nhận").length ||
-    0;
-  const handoverCount = isHauKyRestricted
-    ? hauKyWaitingCount
-    : factory?.handoverItems.length || 0;
-  const slicingCount = factory?.slicingItems.length || 0;
+  const handoverCount = (isHauKyRestricted ? factory?.counts.hauKyWaiting : factory?.counts.handover) || 0;
+  const slicingCount = factory?.counts.slicing || 0;
   const drawerAlertDot =
     !isHauKyRestricted && (pendingAccountsCount > 0 || slicingCount > 0);
 
@@ -643,6 +658,10 @@ export default function HomePage() {
           </div>
         )}
 
+        {loadedView !== viewKey && !syncError && (
+          <p role="status" className="p-4 text-center text-sm text-slate-500">Đang tải dữ liệu màn hình…</p>
+        )}
+        {loadedView === viewKey && <>
         {!isHauKyRestricted && effectiveRoute === "dashboard" && (
           <DashboardTab
             stats={factory?.stats || null}
@@ -861,6 +880,7 @@ export default function HomePage() {
             onAfterMutate={() => syncFactory(true)}
           />
         )}
+        </>}
       </main>
 
       {/* Bottom Navigation Bar */}
@@ -992,7 +1012,7 @@ export default function HomePage() {
         isPostProcessLead={isHauKyLead}
         isPostProcessHead={isHauKyHead}
         isPostProcessMember={isHauKyMember}
-        canManagePostProcess={Boolean(factory?.postProcessManagement)}
+        canManagePostProcess={Boolean(factory?.canManagePostProcess ?? factory?.postProcessManagement)}
         counts={{
           handover: handoverCount,
           slicing: slicingCount,
@@ -1000,12 +1020,9 @@ export default function HomePage() {
           reprint: factory?.stats.reprintCount || 0,
           lowStock: factory?.stats.lowStockCount || 0,
           pendingAccounts: pendingAccountsCount,
-          unallocated: unallocatedCount,
+          unallocated: factory?.counts.unallocated || 0,
           printing: factory?.stats.machineCounts.printing || 0,
-          aiAlerts: factory?.aiAlertsEnabled
-            ? (factory?.aiInsights?.summaryStats.criticalMachineCount || 0) +
-              (factory?.aiInsights?.summaryStats.plasticAlertCount || 0)
-            : 0,
+          aiAlerts: factory?.counts.aiAlerts || 0,
         }}
         onClose={() => setDrawerOpen(false)}
         onSelectRoute={(r) => {

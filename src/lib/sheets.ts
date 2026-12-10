@@ -22,6 +22,7 @@ let inflightToken: Promise<string> | null = null;
 
 const sheetCache = new Map<string, { data: string[][]; expiresAt: number }>();
 const inflightBatch = new Map<string, Promise<Record<string, string[][]>>>();
+let sheetCacheGeneration = 0;
 const verifiedTabCols = new Map<string, number>();
 const verifiedTabHeaders = new Set<string>();
 const CACHE_TTL_MS = 4000;
@@ -155,6 +156,7 @@ export async function getAccessToken(): Promise<string> {
 }
 
 export function invalidateCache(tabs?: string[]) {
+  sheetCacheGeneration += 1;
   if (!tabs || tabs.length === 0) {
     sheetCache.clear();
     return;
@@ -182,8 +184,10 @@ export async function batchGetTabs(
   }
 
   if (missing.length > 0) {
-    const batchKey = `${bypassCache ? "1:" : "0:"}${[...missing].sort().join("|")}`;
-    let pending = inflightBatch.get(batchKey);
+    const generation = sheetCacheGeneration;
+    const batchKey = `${generation}:${[...missing].sort().join("|")}`;
+    // A post-save refresh must not reuse a request started before the save.
+    let pending = bypassCache ? undefined : inflightBatch.get(batchKey);
     if (!pending) {
       pending = (async () => {
         try {
@@ -211,7 +215,9 @@ export async function batchGetTabs(
               r.map((c) => String(c ?? ""))
             );
             fetched[missing[i]] = rows;
-            sheetCache.set(missing[i], { data: rows, expiresAt });
+            if (generation === sheetCacheGeneration) {
+              sheetCache.set(missing[i], { data: rows, expiresAt });
+            }
           }
           return fetched;
         } catch (err) {
@@ -230,9 +236,9 @@ export async function batchGetTabs(
           throw err;
         }
       })().finally(() => {
-        inflightBatch.delete(batchKey);
+        if (!bypassCache) inflightBatch.delete(batchKey);
       });
-      inflightBatch.set(batchKey, pending);
+      if (!bypassCache) inflightBatch.set(batchKey, pending);
     }
 
     const fetched = await pending;
