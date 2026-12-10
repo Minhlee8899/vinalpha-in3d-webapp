@@ -48,6 +48,7 @@ export type AppViewRoute =
   | "stock"
   | "inventory_tx"
   | "audit"
+  | "post_process"
   | "teams"
   | "accounts"
   | "settings";
@@ -57,6 +58,9 @@ interface AppDrawerMenuProps {
   activeRoute: AppViewRoute;
   user: AuthUser;
   isPostProcessLead?: boolean;
+  isPostProcessHead?: boolean;
+  isPostProcessMember?: boolean;
+  canManagePostProcess?: boolean;
   counts: {
     handover: number;
     slicing: number;
@@ -79,6 +83,9 @@ export function AppDrawerMenu({
   activeRoute,
   user,
   isPostProcessLead = false,
+  isPostProcessHead = false,
+  isPostProcessMember = false,
+  canManagePostProcess = false,
   counts,
   onClose,
   onSelectRoute,
@@ -96,7 +103,17 @@ export function AppDrawerMenu({
       badge?: number;
       badgeColor?: string;
     }>;
-  }> = isPostProcessLead
+  }> = isPostProcessHead
+    ? [{
+        title: "Hậu kỳ",
+        items: [{ route: "post_process", label: "Hậu kỳ", icon: FolderKanban }],
+      }]
+    : isPostProcessMember
+    ? [{
+        title: "Hậu kỳ",
+        items: [{ route: "projects", label: "Tiến độ tượng của tổ", icon: FolderKanban }],
+      }]
+    : isPostProcessLead
     ? [
         {
           title: "Trưởng nhóm Hậu kỳ",
@@ -173,6 +190,9 @@ export function AppDrawerMenu({
           badgeColor: "bg-amber-600 text-white",
         },
         { route: "teams", label: "Chia Tổ đội (Nhân viên)", icon: Users },
+        ...(canManagePostProcess
+          ? [{ route: "post_process" as const, label: "Hậu kỳ", icon: Users }]
+          : []),
       ],
     },
     {
@@ -259,7 +279,7 @@ export function AppDrawerMenu({
 
         {/* Scrollable Menu List */}
         <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-4">
-          {!isPostProcessLead && onOpenQr && (
+          {!isPostProcessLead && !isPostProcessHead && !isPostProcessMember && onOpenQr && (
             <div className="px-1">
               <button
                 type="button"

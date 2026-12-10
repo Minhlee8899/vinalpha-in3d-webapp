@@ -1,3 +1,10 @@
+import {
+  isPostProcessHeadRole,
+  isPostProcessMemberRole,
+  POST_PROCESS_HEAD_ROLE,
+  POST_PROCESS_MEMBER_ROLE,
+} from "./team-rules";
+export { isPostProcessLeadRole } from "./team-rules";
 import crypto from "crypto";
 import { cookies } from "next/headers";
 
@@ -81,10 +88,14 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
   }
 }
 
-export function getCurrentUser(): SessionUser | null {
+export function getCurrentUser(options?: { allowPostProcessAccess?: boolean }): SessionUser | null {
   const cookieStore = cookies();
   const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  return verifySessionToken(raw);
+  const user = verifySessionToken(raw);
+  if (user && (isPostProcessHeadRole(user.vaiTro) || isPostProcessMemberRole(user.vaiTro)) && !options?.allowPostProcessAccess) {
+    return null;
+  }
+  return user;
 }
 
 export function isManagerRole(vaiTro: string): boolean {
@@ -106,11 +117,6 @@ export function isTopBossRole(vaiTro: string): boolean {
   ].includes(vaiTro.trim());
 }
 
-export function isPostProcessLeadRole(vaiTro: string): boolean {
-  const r = vaiTro.trim();
-  return r === "Trưởng nhóm Hậu kỳ" || r === "Trưởng ca Hậu kỳ";
-}
-
 export function isSlicerRole(vaiTro: string): boolean {
   return vaiTro.trim() === "Kỹ sư slicing" || isManagerRole(vaiTro);
 }
@@ -127,6 +133,8 @@ export const ROLE_OPTIONS = [
   "Nhân viên vận hành",
   "Trưởng ca",
   "Trưởng nhóm Hậu kỳ",
+  POST_PROCESS_HEAD_ROLE,
+  POST_PROCESS_MEMBER_ROLE,
   "Kỹ sư slicing",
   "Chuyên viên bảo trì và bảo dưỡng",
   "Trưởng Bộ phận In 3D",

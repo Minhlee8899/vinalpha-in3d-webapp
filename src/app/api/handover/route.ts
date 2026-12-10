@@ -33,14 +33,26 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
 
   try {
-    const snapshot = await loadFactorySnapshot(false);
+    const [snapshot, { ctx }] = await Promise.all([
+      loadFactorySnapshot(false),
+      loadLiveUserTeamContext(user),
+    ]);
+    if (ctx.isLocked || ctx.isPostProcessHead || ctx.isPostProcessMember) {
+      return NextResponse.json({ error: "Bạn không có quyền xem danh sách bàn giao" }, { status: 403 });
+    }
+    const allocations = ctx.isPostProcessLead
+      ? parseAllocationRows(snapshot.data["Phân bổ Cụm máy"] || [])
+      : [];
     const items = snapshot.runs
       .filter((r) => PENDING_HANDOVER_STATUSES.has(r.trangThai))
+      .filter((r) => !ctx.isPostProcessLead || canHauKyAccessStatue(
+        ctx, allocations.find((a) => a.duAn === r.duAn && a.cumChiTiet === r.cumChiTiet)
+      ).ok)
       .map((r) => ({
         tab: r.tab,
         rowNum: r.rowNum,
         id: r.id,
-        tenMay: r.tenMay,
+        tenMay: ctx.isPostProcessLead ? "" : r.tenMay,
         duAn: r.duAn,
         cumChiTiet: r.cumChiTiet,
         tenFile: r.tenFile,
@@ -155,7 +167,7 @@ export async function POST(req: NextRequest) {
     const canHauKyAct = isTopBossRole(ctx.vaiTro) || isPostProcessLeadRole(ctx.vaiTro);
 
     if (decision === "send_to_hauky") {
-      if (isPostProcessLeadRole(ctx.vaiTro)) {
+      if (isPostProcessLeadRole(ctx.vaiTro) || ctx.isPostProcessHead || ctx.isPostProcessMember) {
         return NextResponse.json(
           {
             error:

@@ -21,6 +21,7 @@ import {
   parseDateTimeMs,
   parseViNumber,
 } from "./sheets";
+import { getPostProcessLeads, getPostProcessMembers, loadPostProcessTeams } from "./post-process";
 import { computeFactoryAiInsights } from "./ai-analytics";
 import { getAiConfig } from "./ai-gemini";
 import { resolveWorkDayAndShift, SHIFT_ORDER } from "./shift";
@@ -30,6 +31,7 @@ import {
   canHauKyAccessStatue,
   canUserAccessCluster,
   canUserOperateStatue,
+  getPostProcessTeamIds,
   loadTeamsSafe,
   type UserTeamContext,
 } from "./teams";
@@ -420,6 +422,7 @@ export interface AllocationRow {
   toDoi: string;
   slicerMaNv: string;
   slicerTenNv: string;
+  hauKyTeamId?: string;
   hauKyMaNv?: string;
   hauKyTenNv?: string;
 }
@@ -591,6 +594,7 @@ export function parseAllocationRows(rows: string[][]): AllocationRow[] {
       toDoi: (r[7] || "").trim(),
       slicerMaNv: slicerParts[0] || "",
       slicerTenNv: slicerParts[1] || slicerParts[0] || "",
+      hauKyTeamId: (r[10] || "").trim(),
       hauKyMaNv: hauKyParts[0] || "",
       hauKyTenNv: hauKyParts[1] || hauKyParts[0] || "",
     });
@@ -1230,6 +1234,10 @@ export async function buildFactoryBootstrap(
   ]);
   const webRows = snapshot.data["Tài khoản Web"] || [];
   const teamContext = buildUserTeamContext(user, webRows, teams);
+  const postProcessTeams = teamContext.isBoss || teamContext.isPostProcessHead || teamContext.isPostProcessLead || teamContext.isPostProcessMember
+    ? await loadPostProcessTeams(bypassCache)
+    : [];
+  teamContext.postProcessTeamIds = getPostProcessTeamIds(teamContext, postProcessTeams);
   const stats = computeDashboardStats(snapshot);
   const printOptionsByCluster = buildPrintOptionsByCluster(snapshot, teamContext);
 
@@ -1781,12 +1789,17 @@ export async function buildFactoryBootstrap(
   }
 
   const isRestrictedHauKy = Boolean(
-    teamContext.isPostProcessLead && !teamContext.isBoss
+    (teamContext.isPostProcessLead || teamContext.isPostProcessHead || teamContext.isPostProcessMember) && !teamContext.isBoss
   );
   if (isRestrictedHauKy) {
-    const assignedAllocations = allocations.filter(
-      (a) => canHauKyAccessStatue(teamContext, a).ok
-    );
+    const isHead = Boolean(teamContext.isPostProcessHead && !teamContext.isLocked);
+    const assignedAllocations = allocations.filter((a) => {
+      if (isHead) return true;
+      if (teamContext.isPostProcessMember) {
+        return Boolean(a.hauKyTeamId && teamContext.postProcessTeamIds?.includes(a.hauKyTeamId));
+      }
+      return canHauKyAccessStatue(teamContext, a).ok;
+    });
     const assignedKeys = new Set(
       assignedAllocations.map(
         (a) =>
@@ -1801,7 +1814,7 @@ export async function buildFactoryBootstrap(
       );
 
     const scopedProjectFiles = projectFiles
-      .filter((pf) => isAssigned(pf.duAn, pf.cumChiTiet))
+      .filter((pf) => isHead || isAssigned(pf.duAn, pf.cumChiTiet))
       .map((pf) => ({
         ...pf,
         mayIn: "",
@@ -1844,9 +1857,12 @@ export async function buildFactoryBootstrap(
         isBoss: false,
         canCreateOrEditProject: false,
         canFillProjectFiles: false,
-        canConfirmHauKy: true,
+        canConfirmHauKy: Boolean(teamContext.isPostProcessLead && !teamContext.isLocked),
       },
       teams: [],
+      postProcessManagement: isHead
+        ? { teams: postProcessTeams, leads: getPostProcessLeads(webRows), members: getPostProcessMembers(webRows) }
+        : null,
       teamContext,
       stats: {
         ...stats,
@@ -1866,9 +1882,9 @@ export async function buildFactoryBootstrap(
         "Cụm E": {},
         IEMAI: {},
       },
-      handoverItems: scopedHandoverItems,
-      receivedHandoverItems: scopedReceivedItems,
-      reprintRequests: scopedReprintRequests,
+      handoverItems: teamContext.isPostProcessMember ? [] : scopedHandoverItems,
+      receivedHandoverItems: teamContext.isPostProcessMember ? [] : scopedReceivedItems,
+      reprintRequests: teamContext.isPostProcessMember ? [] : scopedReprintRequests,
       completedFiles: scopedCompletedFiles,
       slicingItems: [],
       errorItems: [],
@@ -1919,6 +1935,9 @@ export async function buildFactoryBootstrap(
         teamContext.isBoss || isPostProcessLeadRole(teamContext.vaiTro),
     },
     teams,
+    postProcessManagement: teamContext.isBoss && !teamContext.isLocked
+      ? { teams: postProcessTeams, leads: getPostProcessLeads(webRows), members: getPostProcessMembers(webRows) }
+      : null,
     teamContext,
     stats,
     machines: snapshot.machines,

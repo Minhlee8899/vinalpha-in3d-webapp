@@ -3,6 +3,7 @@ import {
   isPostProcessLeadRole,
   isTopBossRole,
 } from "./auth";
+import { loadPostProcessTeams } from "./post-process";
 import type { ClusterTab } from "./constants";
 import {
   batchGetTabs,
@@ -16,6 +17,9 @@ import {
   overwriteTabRows,
 } from "./sheets";
 import {
+  getPostProcessTeamIds,
+  isPostProcessHeadRole,
+  isPostProcessMemberRole,
   normalizeClusterList,
   type TeamInfo,
   type UserTeamContext,
@@ -243,6 +247,8 @@ export function buildUserTeamContext(
     isManager,
     isSlicerOnly,
     isPostProcessLead: isPostProcessLeadRole(vaiTro),
+    isPostProcessHead: isPostProcessHeadRole(vaiTro),
+    isPostProcessMember: isPostProcessMemberRole(vaiTro),
     canCreateOrEditProject,
     canFillProjectFiles,
     teamNames,
@@ -263,5 +269,9 @@ export async function loadLiveUserTeamContext(
     loadTeamsSafe(bypassCache),
   ]);
   const ctx = buildUserTeamContext(sessionUser, webRows, teams);
+  if (ctx.isPostProcessLead && !ctx.isLocked) {
+    const postProcessTeams = await loadPostProcessTeams(bypassCache);
+    ctx.postProcessTeamIds = getPostProcessTeamIds(ctx, postProcessTeams);
+  }
   return { ctx, teams, webRows };
 }

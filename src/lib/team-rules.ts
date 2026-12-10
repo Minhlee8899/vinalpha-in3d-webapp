@@ -11,6 +11,19 @@ export interface TeamInfo {
   updatedAt: string;
 }
 
+export interface PostProcessTeam {
+  id: string;
+  name: string;
+  leadId: string;
+  memberIds: string[];
+}
+
+export interface PostProcessManagement {
+  teams: PostProcessTeam[];
+  leads: { id: string; name: string }[];
+  members: { id: string; name: string }[];
+}
+
 export interface UserTeamContext {
   maNv: string;
   tenNv: string;
@@ -20,10 +33,33 @@ export interface UserTeamContext {
   isManager: boolean;
   isSlicerOnly: boolean;
   isPostProcessLead?: boolean;
+  isPostProcessHead?: boolean;
+  isPostProcessMember?: boolean;
+  postProcessTeamIds?: string[];
   canCreateOrEditProject: boolean;
   canFillProjectFiles: boolean;
   teamNames: string[];
   allowedClusters: ClusterTab[] | null;
+}
+
+export const POST_PROCESS_HEAD_ROLE = "Trưởng bộ phận Hậu kỳ";
+export const POST_PROCESS_MEMBER_ROLE = "Nhân viên Hậu kỳ";
+
+export function isPostProcessHeadRole(role: string) {
+  return role.trim() === POST_PROCESS_HEAD_ROLE;
+}
+
+export function isPostProcessMemberRole(role: string) {
+  return role.trim() === POST_PROCESS_MEMBER_ROLE;
+}
+
+export function getPostProcessTeamIds(ctx: UserTeamContext, teams: PostProcessTeam[]) {
+  if (ctx.isLocked) return [];
+  return teams
+    .filter((team) => ctx.isPostProcessLead
+      ? team.leadId === ctx.maNv
+      : ctx.isPostProcessMember && team.memberIds.includes(ctx.maNv))
+    .map((team) => team.id);
 }
 
 export function isPostProcessLeadRole(vaiTro: string): boolean {
@@ -52,10 +88,10 @@ export function canUserAccessCluster(
   if (ctx.isBoss) {
     return { ok: true };
   }
-  if (ctx.isPostProcessLead) {
+  if (ctx.isPostProcessLead || ctx.isPostProcessHead || ctx.isPostProcessMember) {
     return {
       ok: false,
-      error: "Tài khoản Trưởng nhóm Hậu kỳ không có quyền thao tác phòng máy",
+      error: "Tài khoản Hậu kỳ không có quyền thao tác phòng máy",
     };
   }
   if (!ctx.allowedClusters) {
@@ -80,10 +116,10 @@ export function canUserOperateStatue(
   if (ctx.isBoss) {
     return { ok: true };
   }
-  if (ctx.isPostProcessLead) {
+  if (ctx.isPostProcessLead || ctx.isPostProcessHead || ctx.isPostProcessMember) {
     return {
       ok: false,
-      error: "Tài khoản Trưởng nhóm Hậu kỳ không có quyền thao tác in trên máy",
+      error: "Tài khoản Hậu kỳ không có quyền thao tác in trên máy",
     };
   }
   const team = String(alloc?.toDoi || "").trim();
@@ -159,6 +195,7 @@ export function canHauKyAccessStatue(
   alloc:
     | {
         cumChiTiet?: string;
+        hauKyTeamId?: string;
         hauKyMaNv?: string;
         hauKyTenNv?: string;
       }
@@ -175,6 +212,11 @@ export function canHauKyAccessStatue(
       ok: false,
       error: "Chỉ Trưởng nhóm Hậu kỳ hoặc TBP / Quản lý mới được thao tác bước Hậu kỳ",
     };
+  }
+  if (alloc?.hauKyTeamId) {
+    return ctx.postProcessTeamIds?.includes(alloc.hauKyTeamId)
+      ? { ok: true }
+      : { ok: false, error: "Tượng không thuộc tổ Hậu kỳ của bạn" };
   }
   const hkMa = String(alloc?.hauKyMaNv || "").trim();
   const hkTen = String(alloc?.hauKyTenNv || "").trim();

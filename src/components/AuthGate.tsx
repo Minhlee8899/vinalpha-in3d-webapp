@@ -1,5 +1,6 @@
 "use client";
 
+import { POST_PROCESS_HEAD_ROLE, POST_PROCESS_MEMBER_ROLE } from "@/lib/team-rules";
 import { useState } from "react";
 import { KeyRound, UserPlus, LogIn, ArrowLeft } from "lucide-react";
 
@@ -12,6 +13,9 @@ export interface AuthUser {
 const ROLES = [
   "Nhân viên vận hành",
   "Trưởng ca",
+  "Trưởng nhóm Hậu kỳ",
+  POST_PROCESS_HEAD_ROLE,
+  POST_PROCESS_MEMBER_ROLE,
   "Kỹ sư slicing",
   "Chuyên viên bảo trì và bảo dưỡng",
   "Trưởng Bộ phận In 3D",

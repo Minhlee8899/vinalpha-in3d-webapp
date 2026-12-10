@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Tài khoản của bạn đã bị khóa" }, { status: 403 });
     }
 
-    if (mode === "send_to_hauky" && isPostProcessLeadRole(ctx.vaiTro)) {
+    if (mode === "send_to_hauky" && (isPostProcessLeadRole(ctx.vaiTro) || ctx.isPostProcessHead || ctx.isPostProcessMember)) {
       return NextResponse.json(
         {
           error:

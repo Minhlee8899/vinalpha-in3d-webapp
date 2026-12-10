@@ -101,8 +101,10 @@ export async function upsertClusterAllocations(params: {
       : "";
 
     if (existing) {
+      const replaceTeam = existing.hauKyTeamId && hasHauKyUpdate && nextHauKyMa !== existing.hauKyMaNv;
+      const lastColumn = replaceTeam ? "K" : "J";
       updates.push({
-        range: `'Phân bổ Cụm máy'!A${existing.rowNum}:J${existing.rowNum}`,
+        range: `'Phân bổ Cụm máy'!A${existing.rowNum}:${lastColumn}${existing.rowNum}`,
         values: [
           [
             existing.id || id,
@@ -115,6 +117,7 @@ export async function upsertClusterAllocations(params: {
             nextToDoi,
             slicerCell,
             hauKyCell,
+            ...(replaceTeam ? [""] : []),
           ],
         ],
       });

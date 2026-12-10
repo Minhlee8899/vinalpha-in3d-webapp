@@ -32,7 +32,7 @@ import { SearchTab } from "@/components/SearchTab";
 import { ProjectsManagerView } from "@/components/ProjectsManagerView";
 import { HauKyProgressView } from "@/components/HauKyProgressView";
 import { StatueSummaryModal } from "@/components/StatueSummaryCard";
-import { isPostProcessLeadRole } from "@/lib/team-rules";
+import { isPostProcessHeadRole, isPostProcessLeadRole, isPostProcessMemberRole, type PostProcessManagement } from "@/lib/team-rules";
 import { FloorMapView } from "@/components/FloorMapView";
 import { ReportsView, type ReportSubTab } from "@/components/ReportsView";
 import { AiHubView } from "@/components/AiHubView";
@@ -85,6 +85,7 @@ interface FactoryBootstrap {
   machineNames: string[];
   accounts: WebAccountItem[];
   teams?: TeamInfo[];
+  postProcessManagement?: PostProcessManagement | null;
   teamContext?: UserTeamContext;
   unactivatedStaff: UnactivatedStaffItem[];
   roles: string[];
@@ -99,7 +100,7 @@ interface FactoryBootstrap {
   fetchedAt: string;
 }
 
-const CACHE_KEY = "vinalpha_factory_cache_v10";
+const CACHE_KEY = "vinalpha_factory_cache_v11";
 
 const ROUTE_TITLES: Record<AppViewRoute, string> = {
   dashboard: "Dashboard",
@@ -123,6 +124,7 @@ const ROUTE_TITLES: Record<AppViewRoute, string> = {
   inventory_tx: "Phiếu Nhựa & Linh kiện",
   audit: "Sổ cái Biến động",
   teams: "Chia Tổ đội & Nhân viên",
+  post_process: "Hậu kỳ",
   accounts: "Nhân viên & Chia Tổ",
   settings: "Settings",
 };
@@ -147,7 +149,7 @@ function LiveClockBadge() {
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
-      title="Đồng hồ chạy từng giây • Tự đồng bộ nền mỗi 2 giây"
+      title="Đồng hồ chạy từng giây • Đồng bộ khi mở tab, sau thao tác và mỗi 15 giây khi đang xem"
     >
       <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
       <span>Live</span>
@@ -186,9 +188,9 @@ export default function HomePage() {
   const [qrOpen, setQrOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const qrOpenRef = useRef(false);
-  const syncingRef = useRef(false);
+  const syncRequestRef = useRef<AbortController | null>(null);
   const lastSyncMsRef = useRef(0);
-  const lastFingerprintRef = useRef("");
+  const factoryEtagRef = useRef("");
   const failStreakRef = useRef(0);
   const bcRef = useRef<BroadcastChannel | null>(null);
 
@@ -197,17 +199,25 @@ export default function HomePage() {
   }, [qrOpen]);
 
   const syncFactory = useCallback(async (fresh = false, silent = false) => {
-    if (syncingRef.current && !fresh) return;
-    syncingRef.current = true;
+    if (syncRequestRef.current && !fresh) return;
+    syncRequestRef.current?.abort();
+    const request = new AbortController();
+    syncRequestRef.current = request;
     if (!silent) {
       setSyncing(true);
       setSyncError(null);
     }
     try {
+      const headers = factoryEtagRef.current ? { "If-None-Match": factoryEtagRef.current } : undefined;
       const res = await fetch(`/api/factory${fresh ? "?fresh=1" : ""}`, {
         cache: "no-store",
+        headers,
+        signal: request.signal,
       });
+      if (request.signal.aborted) return;
       if (res.status === 401) {
+        factoryEtagRef.current = "";
+        lastSyncMsRef.current = 0;
         setUser(null);
         setFactory(null);
         try {
@@ -215,18 +225,14 @@ export default function HomePage() {
         } catch {}
         return;
       }
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Không thể đồng bộ Google Sheets");
-      }
-      const typed = data as FactoryBootstrap;
-      failStreakRef.current = 0;
-      lastSyncMsRef.current = Date.now();
-      setSyncError(null);
-
-      const fingerprint = JSON.stringify({ ...typed, fetchedAt: "" });
-      if (fresh || fingerprint !== lastFingerprintRef.current) {
-        lastFingerprintRef.current = fingerprint;
+      if (res.status !== 304) {
+        const data = await res.json();
+        if (request.signal.aborted) return;
+        if (!res.ok) {
+          throw new Error(data.error || "Không thể đồng bộ Google Sheets");
+        }
+        const typed = data as FactoryBootstrap;
+        factoryEtagRef.current = res.headers.get("etag") || "";
         setFactory(typed);
         setSelectedMachine((prev) => {
           if (!prev) return null;
@@ -238,19 +244,23 @@ export default function HomePage() {
           localStorage.setItem(CACHE_KEY, JSON.stringify(typed));
         } catch {}
       }
-      if (fresh && bcRef.current) {
-        try {
-          bcRef.current.postMessage({ type: "mutated", at: Date.now() });
-        } catch {}
+      failStreakRef.current = 0;
+      lastSyncMsRef.current = Date.now();
+      setSyncError(null);
+      if (fresh && !silent) {
+        bcRef.current?.postMessage({ type: "mutated" });
       }
     } catch (err) {
+      if (request.signal.aborted) return;
       failStreakRef.current += 1;
       if (!silent || failStreakRef.current >= 3) {
         setSyncError(err instanceof Error ? err.message : "Mất kết nối máy chủ");
       }
     } finally {
-      syncingRef.current = false;
-      if (!silent) setSyncing(false);
+      if (syncRequestRef.current === request) {
+        syncRequestRef.current = null;
+        setSyncing(false);
+      }
     }
   }, []);
 
@@ -268,10 +278,6 @@ export default function HomePage() {
               if (cached) {
                 const parsed = JSON.parse(cached) as FactoryBootstrap;
                 if (parsed?.user?.maNv === data.user.maNv && parsed.stats) {
-                  lastFingerprintRef.current = JSON.stringify({
-                    ...parsed,
-                    fetchedAt: "",
-                  });
                   setFactory(parsed);
                 }
               }
@@ -297,10 +303,10 @@ export default function HomePage() {
       if (cancelled) return;
       const delay =
         failStreakRef.current === 0
-          ? 5000
+          ? 15000
           : failStreakRef.current === 1
-          ? 12000
-          : 25000;
+          ? 30000
+          : 60000;
       timerId = setTimeout(async () => {
         if (cancelled) return;
         if (document.visibilityState === "visible" && !qrOpenRef.current) {
@@ -317,7 +323,8 @@ export default function HomePage() {
     const handleWakeup = () => {
       if (
         document.visibilityState === "visible" &&
-        Date.now() - lastSyncMsRef.current > 1500
+        !qrOpenRef.current &&
+        Date.now() - lastSyncMsRef.current > 10000
       ) {
         void syncFactory(false, true);
       }
@@ -329,14 +336,21 @@ export default function HomePage() {
     if (typeof BroadcastChannel !== "undefined") {
       bc = new BroadcastChannel("vinalpha_live_sync");
       bcRef.current = bc;
-      bc.onmessage = () => {
-        void syncFactory(true, true);
+      bc.onmessage = (event) => {
+        if (event.data?.type === "mutated" && document.visibilityState === "visible" &&
+            !qrOpenRef.current && !syncRequestRef.current) {
+          void syncFactory(true, true);
+        }
       };
     }
 
     return () => {
       cancelled = true;
       if (timerId) clearTimeout(timerId);
+      syncRequestRef.current?.abort();
+      syncRequestRef.current = null;
+      factoryEtagRef.current = "";
+      setSyncing(false);
       window.removeEventListener("focus", handleWakeup);
       document.removeEventListener("visibilitychange", handleWakeup);
       if (bc) {
@@ -470,21 +484,20 @@ export default function HomePage() {
 
   const pendingAccountsCount =
     factory?.accounts.filter((a) => a.trangThai === "Chờ duyệt").length || 0;
-  const effectiveIsBoss = Boolean(
-    factory?.permissions.isBoss ||
-      ["Trưởng Bộ phận In 3D", "Quản lý", "TBP", "Trưởng bộ phận"].includes(
-        user.vaiTro.trim()
-      )
-  );
-  const isHauKyRestricted = Boolean(
-    !effectiveIsBoss &&
-      (factory?.teamContext?.isPostProcessLead || isPostProcessLeadRole(user.vaiTro))
-  );
-  const effectiveRoute: AppViewRoute = isHauKyRestricted
-    ? activeRoute === "projects"
+  const role = factory?.teamContext?.vaiTro || user.vaiTro;
+  const effectiveIsBoss = factory?.permissions.isBoss ??
+    ["Trưởng Bộ phận In 3D", "Quản lý", "TBP", "Trưởng bộ phận"].includes(role.trim());
+  const isHauKyHead = isPostProcessHeadRole(role);
+  const isHauKyLead = isPostProcessLeadRole(role);
+  const isHauKyMember = isPostProcessMemberRole(role);
+  const isHauKyRestricted = isHauKyHead || isHauKyLead || isHauKyMember;
+  const effectiveRoute: AppViewRoute = isHauKyHead
+    ? "post_process"
+    : isHauKyMember
       ? "projects"
-      : "handover"
-    : activeRoute;
+      : isHauKyLead
+      ? activeRoute === "projects" ? "projects" : "handover"
+      : activeRoute === "post_process" && !effectiveIsBoss ? "dashboard" : activeRoute;
 
   const openErrorsCount = factory?.stats.openErrorsCount || 0;
   const hauKyWaitingCount =
@@ -748,11 +761,22 @@ export default function HomePage() {
           />
         )}
 
+        {effectiveRoute === "post_process" && (
+          <HauKyProgressView
+            projectFiles={factory?.projectFiles || []}
+            allocations={factory?.allocations || []}
+            management={factory?.postProcessManagement}
+            readOnly
+            onAfterMutate={() => syncFactory(true)}
+          />
+        )}
+
         {effectiveRoute === "projects" &&
           (isHauKyRestricted ? (
             <HauKyProgressView
               projectFiles={factory?.projectFiles || []}
               allocations={factory?.allocations || []}
+              readOnly={isHauKyMember}
               onAfterMutate={() => syncFactory(true)}
             />
           ) : (
@@ -840,7 +864,7 @@ export default function HomePage() {
       </main>
 
       {/* Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md">
+      {!isHauKyHead && !isHauKyMember && <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md">
         {isHauKyRestricted ? (
           <div className="mx-auto grid max-w-2xl grid-cols-2 px-2 py-1.5">
             {[
@@ -880,7 +904,7 @@ export default function HomePage() {
             })}
           </div>
         ) : (
-          <div className="mx-auto grid max-w-2xl grid-cols-6 px-1 py-1.5">
+          <div className={`mx-auto grid max-w-2xl px-1 py-1.5 ${effectiveIsBoss ? "grid-cols-7" : "grid-cols-6"}`}>
             {[
               {
                 key: "dashboard" as AppViewRoute,
@@ -918,6 +942,9 @@ export default function HomePage() {
                 icon: BarChart3,
                 badge: 0,
               },
+              ...(effectiveIsBoss
+                ? [{ key: "post_process" as AppViewRoute, label: "Hậu kỳ", icon: FolderKanban, badge: 0 }]
+                : []),
             ].map((item) => {
               const Icon = item.icon;
               const active =
@@ -955,14 +982,17 @@ export default function HomePage() {
             })}
           </div>
         )}
-      </nav>
+      </nav>}
 
       {/* AppSheet Drawer Menu (☰) */}
       <AppDrawerMenu
         open={drawerOpen}
         activeRoute={effectiveRoute}
         user={user}
-        isPostProcessLead={isHauKyRestricted}
+        isPostProcessLead={isHauKyLead}
+        isPostProcessHead={isHauKyHead}
+        isPostProcessMember={isHauKyMember}
+        canManagePostProcess={Boolean(factory?.postProcessManagement)}
         counts={{
           handover: handoverCount,
           slicing: slicingCount,

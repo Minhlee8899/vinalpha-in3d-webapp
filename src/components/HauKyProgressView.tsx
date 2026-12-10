@@ -11,13 +11,18 @@ import {
   XCircle,
 } from "lucide-react";
 import type { AllocationRow, ProjectRow } from "@/lib/factory";
+import type { PostProcessManagement, PostProcessTeam } from "@/lib/team-rules";
 import { DeckThumb, type PhotoItem } from "./ImageWidgets";
 
 interface HauKyProgressViewProps {
   projectFiles: ProjectRow[];
   allocations?: AllocationRow[];
+  management?: PostProcessManagement | null;
+  readOnly?: boolean;
   onAfterMutate: () => Promise<void>;
 }
+
+const EMPTY_TEAM: PostProcessTeam = { id: "", name: "", leadId: "", memberIds: [] };
 
 function progressBadgeClass(status: string) {
   const s = status.trim();
@@ -38,6 +43,8 @@ function progressBadgeClass(status: string) {
 export function HauKyProgressView({
   projectFiles,
   allocations = [],
+  management,
+  readOnly = false,
   onAfterMutate,
 }: HauKyProgressViewProps) {
   const [query, setQuery] = useState("");
@@ -51,6 +58,37 @@ export function HauKyProgressView({
   const [returnReason, setReturnReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
+  const [teamDraft, setTeamDraft] = useState<PostProcessTeam>(EMPTY_TEAM);
+  const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
+
+  async function saveManagement(
+    payload:
+      | (PostProcessTeam & { action: "save_team" })
+      | { action: "assign_statue"; duAn: string; cumChiTiet: string; teamId: string },
+    success: string
+  ) {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/post-process", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Lỗi lưu phân công Hậu kỳ");
+      }
+      await onAfterMutate();
+      setMsg({ type: "ok", text: success });
+      return true;
+    } catch (error) {
+      setMsg({ type: "err", text: error instanceof Error ? error.message : "Lỗi lưu phân công Hậu kỳ" });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const allocMap = useMemo(() => {
     const m = new Map<string, AllocationRow>();
@@ -211,6 +249,114 @@ export function HauKyProgressView({
 
   return (
     <div className="space-y-3 p-3 pb-28">
+      {management && (
+        <details className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" open>
+          <summary className="cursor-pointer text-sm font-bold text-slate-900">
+            Quản lý tổ Hậu kỳ ({management.teams.length})
+          </summary>
+          <div className="mt-3 space-y-3">
+            {management.teams.map((team) => (
+              <div key={team.id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2 text-sm">
+                <div>
+                  <div className="font-semibold text-slate-900">{team.name}</div>
+                  <div className="text-xs text-slate-600">
+                    {management.leads.find((lead) => lead.id === team.leadId)?.name || "Chưa có trưởng nhóm hoạt động"}
+                    {" · "}{team.memberIds.length} thành viên
+                  </div>
+                </div>
+                <button type="button" className="px-2 py-1 text-xs font-bold text-indigo-700" onClick={() => setTeamDraft(team)}>
+                  Sửa
+                </button>
+              </div>
+            ))}
+            <form
+              className="grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (await saveManagement({ action: "save_team", ...teamDraft }, `Đã lưu tổ ${teamDraft.name.trim()}`)) {
+                  setTeamDraft(EMPTY_TEAM);
+                }
+              }}
+            >
+              <label className="text-xs font-semibold text-slate-700">
+                Tên tổ
+                <input
+                  required
+                  maxLength={100}
+                  value={teamDraft.name}
+                  onChange={(event) => setTeamDraft({ ...teamDraft, name: event.target.value })}
+                  className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                Trưởng nhóm
+                <select
+                  value={teamDraft.leadId}
+                  onChange={(event) => setTeamDraft({ ...teamDraft, leadId: event.target.value })}
+                  className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Chưa chọn trưởng nhóm</option>
+                  {teamDraft.leadId && !management.leads.some((lead) => lead.id === teamDraft.leadId) && (
+                    <option value={teamDraft.leadId} disabled>Trưởng nhóm cũ đã ngừng hoạt động</option>
+                  )}
+                  {management.leads.map((lead) => (
+                    <option key={lead.id} value={lead.id}>{lead.name} ({lead.id})</option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit" disabled={busy || !teamDraft.name.trim()} className="rounded-xl bg-indigo-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">
+                {teamDraft.id ? "Lưu tổ" : "Thêm tổ"}
+              </button>
+              {teamDraft.id && (
+                <button type="button" className="rounded-xl px-3 py-2 text-sm font-semibold text-slate-600" onClick={() => setTeamDraft(EMPTY_TEAM)}>
+                  Hủy sửa
+                </button>
+              )}
+              <fieldset className="rounded-xl border border-slate-200 p-2 sm:col-span-full">
+                <legend className="px-1 text-xs font-semibold text-slate-700">
+                  Thành viên Hậu kỳ ({teamDraft.memberIds.length} đã chọn)
+                </legend>
+                {management.members.length === 0 && (
+                  <p className="px-1 py-1 text-xs text-slate-600">
+                    Chưa có tài khoản Nhân viên Hậu kỳ đang hoạt động.
+                  </p>
+                )}
+                <div className="grid max-h-48 gap-1 overflow-y-auto sm:grid-cols-2">
+                  {[
+                    ...management.members,
+                    ...teamDraft.memberIds
+                      .filter((id) => !management.members.some((member) => member.id === id))
+                      .map((id) => ({ id, name: "Tài khoản chưa hoạt động" })),
+                  ].map((member) => (
+                    <label key={member.id} className="flex min-h-9 items-center gap-2 rounded-lg px-2 text-xs text-slate-700 hover:bg-slate-50">
+                      <input
+                        type="checkbox"
+                        checked={teamDraft.memberIds.includes(member.id)}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setTeamDraft((draft) => ({
+                            ...draft,
+                            memberIds: checked
+                              ? [...draft.memberIds, member.id]
+                              : draft.memberIds.filter((id) => id !== member.id),
+                          }));
+                        }}
+                        className="size-4 accent-indigo-700"
+                      />
+                      {member.name} ({member.id})
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </form>
+            {management.leads.length === 0 && (
+              <p className="text-xs text-slate-600">
+                Chưa có tài khoản Trưởng nhóm Hậu kỳ đang hoạt động. Tạo hoặc duyệt tài khoản trong mục Nhân viên.
+              </p>
+            )}
+          </div>
+        </details>
+      )}
       {/* KPI Tổng quan các tượng được phân */}
       <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm text-center">
         <button
@@ -221,7 +367,7 @@ export function HauKyProgressView({
           }`}
         >
           <div className="text-base font-extrabold">{statueGroups.length}</div>
-          <div className="text-[10px] font-bold">Tượng phụ trách</div>
+          <div className="text-[10px] font-bold">{management ? "Tất cả tượng" : "Tượng phụ trách"}</div>
         </button>
         <button
           type="button"
@@ -292,6 +438,8 @@ export function HauKyProgressView({
       ) : (
         <div className="space-y-2.5">
           {statueGroups.map((g) => {
+            const currentTeam = g.alloc?.hauKyTeamId || (g.alloc?.hauKyMaNv ? "legacy" : "");
+            const selectedTeam = assignmentDrafts[g.key] ?? currentTeam;
             const isExpanded =
               Boolean(expandedStatues[g.key]) ||
               Boolean(query.trim()) ||
@@ -376,6 +524,46 @@ export function HauKyProgressView({
                   </div>
                 </button>
 
+                {management && (
+                  <form
+                    className="flex items-end gap-2 border-t border-slate-100 px-3.5 py-2.5"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      if (selectedTeam === currentTeam || selectedTeam === "legacy") return;
+                      const saved = await saveManagement({
+                        action: "assign_statue",
+                        duAn: g.duAn,
+                        cumChiTiet: g.cumChiTiet,
+                        teamId: selectedTeam,
+                      }, `Đã lưu phân công cho ${g.cumChiTiet}`);
+                      if (saved) setAssignmentDrafts((drafts) => {
+                        const next = { ...drafts };
+                        delete next[g.key];
+                        return next;
+                      });
+                    }}
+                  >
+                    <label className="min-w-0 flex-1 text-xs font-semibold text-slate-700">
+                      Tổ Hậu kỳ
+                      <select
+                        value={selectedTeam}
+                        onChange={(event) => setAssignmentDrafts((drafts) => ({ ...drafts, [g.key]: event.target.value }))}
+                        className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                      >
+                        <option value="">Chưa giao tổ</option>
+                        {currentTeam === "legacy" && <option value="legacy" disabled>{g.alloc?.hauKyTenNv} · giao trực tiếp</option>}
+                        {management.teams.map((team) => {
+                          const lead = management.leads.find((item) => item.id === team.leadId);
+                          return <option key={team.id} value={team.id} disabled={!lead}>{team.name} · {lead?.name || "Chưa có trưởng nhóm hoạt động"}</option>;
+                        })}
+                      </select>
+                    </label>
+                    <button type="submit" disabled={busy || selectedTeam === currentTeam || selectedTeam === "legacy"} className="rounded-xl bg-indigo-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+                      Lưu phân công
+                    </button>
+                  </form>
+                )}
+
                 {isExpanded && (
                   <div className="divide-y divide-slate-100 border-t border-slate-100 bg-slate-50/50">
                     {g.visibleFiles.length === 0 ? (
@@ -429,7 +617,7 @@ export function HauKyProgressView({
                               </div>
                             </div>
 
-                            {isDone && (
+                            {isDone && !readOnly && (
                               <button
                                 type="button"
                                 disabled={busy}
