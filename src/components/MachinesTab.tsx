@@ -478,6 +478,7 @@ export function MachineActionDrawer({
 
   const openedMachineIdRef = useRef<string | null>(null);
   const loadedOptionsKeyRef = useRef<string | null>(null);
+  const sendingPrintErrorRef = useRef(false);
 
   // Effect A: Reset drawer mode & form inputs ONLY when opening a different machine or reopening after close
   useEffect(() => {
@@ -665,7 +666,7 @@ export function MachineActionDrawer({
 
   const handleErrorPrint = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedMachine) return;
+    if (!selectedMachine || sendingPrintErrorRef.current) return;
     const errGram = Number(klLoi);
     if (!Number.isFinite(errGram) || errGram <= 0) {
       setMsg({ type: "err", text: "Khối lượng phải lớn hơn 0 (Gram)" });
@@ -701,6 +702,7 @@ export function MachineActionDrawer({
       return;
     }
 
+    sendingPrintErrorRef.current = true;
     setBusy(true);
     setMsg(null);
     try {
@@ -730,6 +732,7 @@ export function MachineActionDrawer({
     } catch {
       setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
     } finally {
+      sendingPrintErrorRef.current = false;
       setBusy(false);
     }
   };
