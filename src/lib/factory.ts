@@ -612,7 +612,8 @@ export function buildAllocationMap(rows: string[][]): Map<string, Set<ClusterTab
 
 export async function loadFactorySnapshot(
   bypassCache = false,
-  extraTabs: string[] = []
+  extraTabs: string[] = [],
+  { allowStale = true }: { allowStale?: boolean } = {}
 ) {
   const baseTabs = [
     "Danh sách Máy",
@@ -627,7 +628,8 @@ export async function loadFactorySnapshot(
   const data = await batchGetTabs(
     [...baseTabs, ...extraTabs],
     "AB",
-    bypassCache
+    bypassCache,
+    allowStale
   );
 
   const runs: PrintRun[] = [];
