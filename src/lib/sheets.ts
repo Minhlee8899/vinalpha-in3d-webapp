@@ -167,7 +167,8 @@ export function invalidateCache(tabs?: string[]) {
 export async function batchGetTabs(
   tabs: string[],
   _maxCols = "AB",
-  bypassCache = false
+  bypassCache = false,
+  allowStale = true
 ): Promise<Record<string, string[][]>> {
   const uniqueTabs = Array.from(new Set(tabs));
   const result: Record<string, string[][]> = {};
@@ -187,7 +188,8 @@ export async function batchGetTabs(
     const generation = sheetCacheGeneration;
     const batchKey = `${generation}:${[...missing].sort().join("|")}`;
     // A post-save refresh must not reuse a request started before the save.
-    let pending = bypassCache ? undefined : inflightBatch.get(batchKey);
+    const useSharedRead = !bypassCache && allowStale;
+    let pending = useSharedRead ? inflightBatch.get(batchKey) : undefined;
     if (!pending) {
       pending = (async () => {
         try {
@@ -223,7 +225,7 @@ export async function batchGetTabs(
         } catch (err) {
           // Stale-if-error resilience so transient 429s never crash live polling
           const allHaveStale = missing.every((t) => sheetCache.has(t));
-          if (allHaveStale) {
+          if (allowStale && allHaveStale) {
             const recoveryExpiry = Date.now() + 4000;
             const staleOut: Record<string, string[][]> = {};
             for (const t of missing) {
@@ -236,9 +238,9 @@ export async function batchGetTabs(
           throw err;
         }
       })().finally(() => {
-        if (!bypassCache) inflightBatch.delete(batchKey);
+        if (useSharedRead) inflightBatch.delete(batchKey);
       });
-      if (!bypassCache) inflightBatch.set(batchKey, pending);
+      if (useSharedRead) inflightBatch.set(batchKey, pending);
     }
 
     const fetched = await pending;

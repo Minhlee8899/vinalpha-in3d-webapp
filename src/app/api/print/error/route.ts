@@ -19,10 +19,15 @@ import {
   notifyMachineError,
 } from "@/lib/telegram";
 
+// Prevent concurrent double-submission within this server instance. Replays after
+// the save are blocked by the persisted print status, even on another instance.
+const inFlightErrorReports = new Set<string>();
+
 export async function POST(req: NextRequest) {
   const user = getCurrentUser();
   if (!user) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
 
+  let lockedRun: string | undefined;
   try {
     const body = (await req.json()) as {
       tab?: ClusterTab;
@@ -95,8 +100,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const key = JSON.stringify([tab, runId]);
+    if (inFlightErrorReports.has(key)) {
+      return NextResponse.json(
+        { error: "Phiếu in đang được báo lỗi. Hãy chờ tải lại trạng thái.", code: "ERROR_REPORT_IN_PROGRESS" },
+        { status: 409 }
+      );
+    }
+    inFlightErrorReports.add(key);
+    lockedRun = key;
+
     const [snapshot, { ctx }] = await Promise.all([
-      loadFactorySnapshot(true),
+      loadFactorySnapshot(true, [], { allowStale: false }),
       loadLiveUserTeamContext(user, true),
     ]);
     const clusterCheck = canUserAccessCluster(ctx, tab);
@@ -117,6 +132,19 @@ export async function POST(req: NextRequest) {
     );
     if (!statueCheck.ok) {
       return NextResponse.json({ error: statueCheck.error }, { status: 403 });
+    }
+
+    if (run.trangThai === "Lỗi") {
+      return NextResponse.json(
+        { error: "Phiếu này đã được báo lỗi. Không ghi lại hoặc gửi lại Telegram.", code: "ERROR_ALREADY_REPORTED" },
+        { status: 409 }
+      );
+    }
+    if (run.trangThai !== "Đang in") {
+      return NextResponse.json(
+        { error: "Phiếu này không còn ở trạng thái Đang in. Hãy tải lại danh sách máy.", code: "PRINT_RUN_NOT_ACTIVE" },
+        { status: 409 }
+      );
     }
 
     const vn = getVnNowParts();
@@ -296,7 +324,7 @@ export async function POST(req: NextRequest) {
       ghiChu: `${nhomLoi} • ${tinhTrangLoi}${storedChiTietKhac ? ` — ${storedChiTietKhac}` : ""}`,
     });
 
-    const tgTasks: Promise<unknown>[] = [];
+    const tgTasks: Array<Promise<{ ok: boolean }>> = [];
     const descForTg =
       storedChiTietKhac && storedChiTietKhac !== tinhTrangLoi
         ? `${tinhTrangLoi} — ${storedChiTietKhac}`
@@ -344,7 +372,11 @@ export async function POST(req: NextRequest) {
       );
     }
     if (tgTasks.length > 0) {
-      await Promise.allSettled(tgTasks);
+      const results = await Promise.allSettled(tgTasks);
+      if (results.some((result) => result.status === "rejected" || !result.value.ok)) {
+        // Do not retry the business submission to resend a message that may have arrived.
+        console.warn("[print-error] One or more Telegram alerts did not confirm delivery");
+      }
     }
 
     return NextResponse.json({ ok: true });
@@ -353,5 +385,7 @@ export async function POST(req: NextRequest) {
       { error: err instanceof Error ? err.message : "Lỗi báo sự cố" },
       { status: 500 }
     );
+  } finally {
+    if (lockedRun) inFlightErrorReports.delete(lockedRun);
   }
 }
