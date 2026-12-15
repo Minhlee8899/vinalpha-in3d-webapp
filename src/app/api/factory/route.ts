@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { buildFactoryBootstrap } from "@/lib/factory";
+import { FACTORY_PARTS, FACTORY_PARTS_HEADER, FACTORY_REUSE_HEADER } from "@/lib/factory-parts";
 import { isFactoryView, selectFactoryView } from "@/lib/factory-view";
 
 export async function GET(req: NextRequest) {
@@ -41,7 +42,32 @@ export async function GET(req: NextRequest) {
     if (previousEtags?.includes(etag)) {
       return new NextResponse(null, { status: 304, headers });
     }
-    return NextResponse.json(data, { headers });
+    const knownParts = req.headers.get(FACTORY_PARTS_HEADER);
+    if (view === null || knownParts === null) return NextResponse.json(data, { headers });
+
+    const previousParts = new Set(knownParts.split(","));
+    const body: Record<string, unknown> = { ...data };
+    const parts: string[] = [];
+    const unchanged: string[] = [];
+    for (const key of FACTORY_PARTS) {
+      const json = JSON.stringify(body[key]);
+      // Small fields cost less to resend than to negotiate individually.
+      if (!json || json.length < 1024) continue;
+      const hash = createHash("sha256").update(json).digest("base64url").slice(0, 22);
+      const part = key + "=" + hash;
+      parts.push(part);
+      if (previousParts.has(part)) {
+        unchanged.push(key);
+        delete body[key];
+      }
+    }
+    return NextResponse.json(body, {
+      headers: {
+        ...headers,
+        [FACTORY_PARTS_HEADER]: parts.join(","),
+        [FACTORY_REUSE_HEADER]: unchanged.join(","),
+      },
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Lỗi đồng bộ dữ liệu xưởng" },

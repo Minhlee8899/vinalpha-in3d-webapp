@@ -30,6 +30,7 @@ import {
   type SliceItem,
 } from "@/components/HandoverTab";
 import type { FactorySearch, SearchProjectSummary } from "@/lib/factory-search";
+import { FACTORY_PARTS, FACTORY_PARTS_HEADER, FACTORY_REUSE_HEADER } from "@/lib/factory-parts";
 import { ProjectsManagerView } from "@/components/ProjectsManagerView";
 import { HauKyProgressView } from "@/components/HauKyProgressView";
 import { StatueSummaryModal } from "@/components/StatueSummaryCard";
@@ -117,6 +118,13 @@ interface FactoryBootstrap {
     unallocated: number;
     aiAlerts: number;
   };
+}
+
+interface FactorySnapshot {
+  query: string;
+  data: FactoryBootstrap;
+  etag: string;
+  parts: string;
 }
 
 const CACHE_KEY = "vinalpha_factory_view_v13";
@@ -214,11 +222,11 @@ export default function HomePage() {
   const qrOpenRef = useRef(false);
   const syncRequestRef = useRef<AbortController | null>(null);
   const lastSyncMsRef = useRef(0);
-  const factoryEtagRef = useRef("");
+  const factorySnapshotRef = useRef<FactorySnapshot | null>(null);
   const failStreakRef = useRef(0);
   const bcRef = useRef<BroadcastChannel | null>(null);
   const viewRef = useRef({ key: "", query: "", report: false, onDemand: false });
-  const reportCacheRef = useRef(new Map<string, { data: FactoryBootstrap; etag: string }>());
+  const reportCacheRef = useRef(new Map<string, FactorySnapshot>());
 
   const role = factory?.teamContext?.vaiTro || user?.vaiTro || "";
   const effectiveIsBoss = factory?.permissions.isBoss ??
@@ -282,13 +290,17 @@ export default function HomePage() {
     syncRequestRef.current?.abort();
     const request = new AbortController();
     const view = viewRef.current;
+    const snapshot = factorySnapshotRef.current;
+    const baseline = snapshot?.query === view.query ? snapshot : null;
     syncRequestRef.current = request;
     if (!silent) {
       setSyncing(true);
       setSyncError(null);
     }
     try {
-      const headers = factoryEtagRef.current ? { "If-None-Match": factoryEtagRef.current } : undefined;
+      const headers = new Headers();
+      if (baseline?.etag) headers.set("If-None-Match", baseline.etag);
+      if (!view.onDemand) headers.set(FACTORY_PARTS_HEADER, baseline?.parts || "");
       const res = await fetch(`/api/factory?${view.query}${fresh ? "&fresh=1" : ""}`, {
         cache: "no-store",
         headers,
@@ -296,7 +308,7 @@ export default function HomePage() {
       });
       if (request.signal.aborted) return;
       if (res.status === 401) {
-        factoryEtagRef.current = "";
+        factorySnapshotRef.current = null;
         lastSyncMsRef.current = 0;
         setUser(null);
         setFactory(null);
@@ -315,12 +327,30 @@ export default function HomePage() {
           throw new Error(data.error || "Không thể đồng bộ Google Sheets");
         }
         const typed = data as FactoryBootstrap;
-        factoryEtagRef.current = res.headers.get("etag") || "";
+        const reused = res.headers.get(FACTORY_REUSE_HEADER);
+        if (reused) {
+          const keys = reused.split(",");
+          if (!baseline || keys.some((key) => !FACTORY_PARTS.some((part) => part === key) ||
+            !Object.prototype.hasOwnProperty.call(baseline.data, key))) {
+            factorySnapshotRef.current = null;
+            throw new Error("Cần tải lại dữ liệu màn hình");
+          }
+          for (const key of FACTORY_PARTS) {
+            if (keys.includes(key)) Object.assign(typed, { [key]: baseline.data[key] });
+          }
+        }
+        const current: FactorySnapshot = {
+          query: view.query,
+          data: typed,
+          etag: res.headers.get("etag") || "",
+          parts: res.headers.get(FACTORY_PARTS_HEADER) || "",
+        };
+        factorySnapshotRef.current = current;
         setFactory(typed);
         setLoadedView(view.key);
         setLoadedQuery(view.query);
         if (view.report && !new URLSearchParams(view.query).has("statue")) {
-          reportCacheRef.current.set(view.query, { data: typed, etag: factoryEtagRef.current });
+          reportCacheRef.current.set(view.query, current);
         }
         setSelectedMachine((prev) => {
           if (!prev || !typed.machines || !new URLSearchParams(view.query).has("machine")) return prev;
@@ -411,7 +441,7 @@ export default function HomePage() {
 
     const report = isReport ? reportCacheRef.current.get(factoryQuery) : undefined;
     if (report) {
-      factoryEtagRef.current = report.etag;
+      factorySnapshotRef.current = report;
       setFactory(report.data);
       setLoadedView(viewKey);
       setLoadedQuery(factoryQuery);
@@ -450,7 +480,7 @@ export default function HomePage() {
       if (timerId) clearTimeout(timerId);
       syncRequestRef.current?.abort();
       syncRequestRef.current = null;
-      factoryEtagRef.current = "";
+      factorySnapshotRef.current = null;
       setSyncing(false);
       window.removeEventListener("focus", handleWakeup);
       document.removeEventListener("visibilitychange", handleWakeup);
@@ -549,6 +579,8 @@ export default function HomePage() {
   async function handleLogout() {
     reportCacheRef.current.clear();
     await fetch("/api/auth/logout", { method: "POST" });
+    syncRequestRef.current?.abort();
+    factorySnapshotRef.current = null;
     setUser(null);
     setFactory(null);
     setLoadedView("");
