@@ -95,3 +95,25 @@ test('one atomic request, no replay after quota rejection', async t => {
   assert.deepEqual(writes[0][0].updateCells.start, {sheetId:0,rowIndex:11,columnIndex:8});
   assert.equal(writes[0][2].appendCells.sheetId, 7);
 });
+
+test('only a missing optional team tab may be treated as empty', async t => {
+  const { loadPostProcessTeams } = require('../src/lib/post-process.ts');
+  const { privateKey } = require('node:crypto').generateKeyPairSync('rsa', { modulusLength: 2048 });
+  process.env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+    client_email: 'test@example.invalid', private_key: privateKey.export({type:'pkcs8',format:'pem'}),
+  });
+  let message = "Unable to parse range: 'Tổ Hậu kỳ'";
+  t.mock.method(global, 'fetch', async url => {
+    if (url.endsWith('/token')) return Response.json({access_token:'mock'});
+    return Response.json({error:{message}}, {status:400});
+  });
+  assert.deepEqual(await loadPostProcessTeams(true), []);
+  message = "Unable to parse range: 'Máy lỗi'";
+  await assert.rejects(sheets.getTabRows('Máy lỗi', true), sheets.MissingSheetRangeError);
+  message = 'Invalid argument';
+  await assert.rejects(loadPostProcessTeams(true), /HTTP 400/);
+  t.mock.method(sheets, 'getTabRows', async () => [[], ['team', 'Tổ 1', 'lead', '', 'a,b']]);
+  assert.deepEqual(await loadPostProcessTeams(true), [
+    {id:'team', name:'Tổ 1', leadId:'lead', memberIds:['a','b']},
+  ]);
+});

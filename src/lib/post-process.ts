@@ -10,6 +10,7 @@ import {
   ensureTabExists,
   ensureTabMinColumns,
   getTabRows,
+  MissingSheetRangeError,
   getVnNowParts,
 } from "./sheets";
 
@@ -42,7 +43,7 @@ export async function loadPostProcessTeams(fresh = false): Promise<PostProcessTe
     rows = await getTabRows(TAB, fresh);
   } catch (error) {
     // Existing installations have no team sheet until the first team is saved.
-    if (error instanceof Error && /unable to parse range/i.test(error.message) && error.message.includes(TAB)) {
+    if (error instanceof MissingSheetRangeError && error.range === `'${TAB}'`) {
       return [];
     }
     throw error;

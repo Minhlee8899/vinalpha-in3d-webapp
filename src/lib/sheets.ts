@@ -170,6 +170,12 @@ export class SheetsBusyError extends Error {
   }
 }
 
+export class MissingSheetRangeError extends Error {
+  constructor(readonly range: string) {
+    super("Không tìm thấy vùng dữ liệu Google Sheets.");
+  }
+}
+
 export async function readSheetRanges(ranges: string[]): Promise<string[][][]> {
   const token = await getAccessToken();
   const query = ranges.map(range => "ranges=" + encodeURIComponent(range)).join("&");
@@ -178,6 +184,13 @@ export async function readSheetRanges(ranges: string[]): Promise<string[][][]> {
     { headers: { Authorization: `Bearer ${token}` } }
   );
   if (res.status === 429 || res.status === 503) throw new SheetsBusyError();
+  if (res.status === 400) {
+    // Preserve the failed range for optional tabs without exposing Google's response.
+    const body = await res.json().catch(() => null);
+    const message = body?.error?.message;
+    const failed = ranges.find(range => message === `Unable to parse range: ${range}`);
+    if (failed) throw new MissingSheetRangeError(failed);
+  }
   if (!res.ok) throw new Error(`Không đọc được Google Sheets (HTTP ${res.status})`);
   const json = await res.json() as { valueRanges?: Array<{ values?: string[][] }> };
   if (!json.valueRanges || json.valueRanges.length !== ranges.length) {
