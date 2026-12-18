@@ -351,7 +351,7 @@ export function computeFactoryAiInsights(params: {
   // 2. Chronic Machines Detection
   const errorsByMachine = new Map<string, MachineErrorRow[]>();
   for (const e of errorRows) {
-    if (!e.tenMay) continue;
+    if (!e.tenMay || e.isMaintenance) continue;
     const arr = errorsByMachine.get(e.tenMay) || [];
     arr.push(e);
     errorsByMachine.set(e.tenMay, arr);

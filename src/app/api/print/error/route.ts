@@ -4,10 +4,10 @@ import { ERROR_GROUPS, validateErrorDescription } from "@/lib/constants";
 import {
   ClusterTab,
   CLUSTER_TABS,
-  loadFactorySnapshot,
+  loadPrintErrorSnapshot,
   parseAllocationRows,
 } from "@/lib/factory";
-import { appendAuditLog, appendRow, batchUpdateCells, getVnNowParts } from "@/lib/sheets";
+import { appendAuditLog, commitSheetRows, getVnNowParts, SheetsBusyError } from "@/lib/sheets";
 import {
   canUserAccessCluster,
   canUserOperateStatue,
@@ -110,10 +110,8 @@ export async function POST(req: NextRequest) {
     inFlightErrorReports.add(key);
     lockedRun = key;
 
-    const [snapshot, { ctx }] = await Promise.all([
-      loadFactorySnapshot(true, [], { allowStale: false }),
-      loadLiveUserTeamContext(user, true),
-    ]);
+    const snapshot = await loadPrintErrorSnapshot(tab);
+    const { ctx } = await loadLiveUserTeamContext(user, true, snapshot.data);
     const clusterCheck = canUserAccessCluster(ctx, tab);
     if (!clusterCheck.ok) {
       return NextResponse.json({ error: clusterCheck.error }, { status: 403 });
@@ -151,6 +149,7 @@ export async function POST(req: NextRequest) {
     const storedChiTietKhac = nhomLoi === "Khác" ? chiTietKhac : "";
     const storedBienBan = phuongAn === "Bỏ" ? anhBienBan : "";
 
+    const appends: Array<{ tab: string; row: (string | number | boolean)[] }> = [];
     const updates: Array<{ range: string; values: (string | number | boolean)[][] }> = [
       {
         range: `'${tab}'!I${run.rowNum}`,
@@ -256,7 +255,7 @@ export async function POST(req: NextRequest) {
         partARow[10] = vn.dateTimeStr;
         partARow[16] = "Lê Hoàng Minh";
         partARow[20] = 1;
-        await appendRow("Dự án", partARow);
+        appends.push({ tab: "Dự án", row: partARow });
       }
 
       if (!dupB) {
@@ -275,13 +274,13 @@ export async function POST(req: NextRequest) {
         partBRow[16] = projMatch?.nguoiTao || "Lê Hoàng Minh";
         partBRow[19] = projMatch?.ngayGiaoHang || "";
         partBRow[20] = 1;
-        await appendRow("Dự án", partBRow);
+        appends.push({ tab: "Dự án", row: partBRow });
       }
     }
 
     const hasOpenError = snapshot.errorRows.some(
       (e) =>
-        e.tenMay === run.tenMay &&
+        e.tenMay === run.tenMay && !e.isMaintenance &&
         !["Đã khắc phục", "Hoàn thành", "Đã sửa xong"].includes(e.trangThaiXuLy)
     );
     const hasSameRunError = snapshot.errorRows.some((e) => e.id === run.id);
@@ -307,10 +306,10 @@ export async function POST(req: NextRequest) {
       mlRow[13] = "";
       mlRow[14] = run.cumChiTiet;
       mlRow[15] = "Chờ sửa";
-      await appendRow("Máy lỗi", mlRow);
+      appends.push({ tab: "Máy lỗi", row: mlRow });
     }
 
-    await batchUpdateCells(updates, [tab, "Dự án", "Máy lỗi"]);
+    await commitSheetRows(updates, appends);
 
     await appendAuditLog({
       nghiepVu: `Báo lỗi in (${phuongAn})`,
@@ -381,8 +380,12 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true });
   } catch (err) {
+    if (err instanceof SheetsBusyError) {
+      return NextResponse.json({ error: err.message }, { status: 429, headers: { "Retry-After": "60" } });
+    }
+    console.error("[print-error] Không xác nhận được giao dịch", err instanceof Error ? err.name : "unknown");
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Lỗi báo sự cố" },
+      { error: "Chưa xác nhận được phiếu. Hãy kiểm tra trạng thái máy trước khi gửi lại." },
       { status: 500 }
     );
   } finally {

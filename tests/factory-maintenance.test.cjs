@@ -1,0 +1,97 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const ts = require('typescript');
+const { readFileSync } = require('node:fs');
+
+require.extensions['.ts'] = (mod, path) => {
+  mod._compile(ts.transpileModule(readFileSync(path, 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText, path);
+};
+const sheets = require('../src/lib/sheets.ts');
+const factory = require('../src/lib/factory.ts');
+const { getWebImage } = require('../src/lib/web-images.ts');
+
+function ticket(id, state, maintenance) {
+  const row = Array(16).fill('');
+  row[0] = id;
+  row[2] = 'Máy A01';
+  row[8] = row[9] = maintenance ? 'Bảo trì' : 'Không';
+  row[15] = state;
+  return row;
+}
+for (const [state, expected] of [['Chờ sửa', 'Bảo trì'], ['Đang sửa', 'Bảo trì'], ['Đã khắc phục', 'Rảnh']]) {
+  test('scheduled service: ' + state, async t => {
+    const data = {
+      'Danh sách Máy': [[], ['1', 'Cụm A', 'Máy A01']],
+      'Máy lỗi': [[], ticket('A01-BT-123', state, true)],
+      'Cụm A': [[], ['A01-BT-123', 'Máy A01', '', '', '', '', '', '', 'Bảo trì']],
+    };
+    if (expected === 'Rảnh') data['Cụm A'].push(['done', 'Máy A01', '', '', '', '', '', '', 'Rảnh']);
+    t.mock.method(sheets, 'batchGetTabs', async () => data);
+    const snapshot = await factory.loadFactorySnapshot();
+    const m = snapshot.machines.find(m => m.id === '1');
+    assert.equal(m.status, expected);
+    assert.equal(Boolean(m.openError), expected !== 'Rảnh');
+    const stats = factory.computeDashboardStats(snapshot);
+    assert.equal(stats.machineCounts.error, 0);
+    assert.equal(stats.openErrorsCount, 0);
+    assert.equal(stats.machineCounts.maintenance, expected === 'Rảnh' ? 0 : 1);
+  });
+}
+
+test('real fault takes priority over scheduled service', async t => {
+  t.mock.method(sheets, 'batchGetTabs', async () => ({
+    'Danh sách Máy': [[], ['1', 'Cụm A', 'Máy A01']],
+    'Máy lỗi': [[], ticket('fault', 'Chờ sửa', false), ticket('old', 'Chờ sửa', true)],
+  }));
+  const snapshot = await factory.loadFactorySnapshot();
+  assert.equal(snapshot.machines[0].status, 'Lỗi');
+  assert.equal(factory.computeDashboardStats(snapshot).openErrorsCount, 1);
+});
+
+test('report uses one fresh scoped read, no stale fallback', async t => {
+  const read = t.mock.method(sheets, 'batchGetTabs', async tabs => Object.fromEntries(tabs.map(tab => [tab, []])));
+  await factory.loadPrintErrorSnapshot('Cụm A');
+  assert.equal(read.mock.callCount(), 1);
+  assert.deepEqual(read.mock.calls[0].arguments, [
+    ['Cụm A','Dự án','Máy lỗi','Phân bổ Cụm máy','Tài khoản Web','Tổ đội'], 'AB', true, false,
+  ]);
+});
+
+test('concurrent photos share the ID index and only fetch selected rows', async t => {
+  const read = t.mock.method(sheets, 'readSheetRanges', async ranges => {
+    if (ranges[0].endsWith('A2:A')) return [[['one'],['two'],['three']]];
+    return [['one'],['three']].map(([id]) => [[id,'','','data:image/jpeg;base64,YWJj']]);
+  });
+  const [one, again, three] = await Promise.all(['one','one','three'].map(getWebImage));
+  assert.equal(one, again);
+  assert.equal(three.buf.toString(), 'abc');
+  assert.equal(read.mock.callCount(), 2);
+  assert.deepEqual(read.mock.calls[1].arguments[0], ["'Kho Ảnh Web'!A2:D2","'Kho Ảnh Web'!A4:D4"]);
+});
+
+test('one atomic request, no replay after quota rejection', async t => {
+  const { privateKey } = require('node:crypto').generateKeyPairSync('rsa', { modulusLength: 2048 });
+  process.env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+    client_email: 'test@example.invalid', private_key: privateKey.export({type:'pkcs8',format:'pem'}),
+  });
+  const writes = [];
+  t.mock.method(global, 'fetch', async (url, init) => {
+    if (url.endsWith('/token')) return Response.json({access_token:'mock'});
+    if (url.includes('?fields=')) return Response.json({ sheets: [
+      {properties:{title:'Cụm A',sheetId:0}}, {properties:{title:'Máy lỗi',sheetId:7}},
+    ] });
+    assert.ok(url.endsWith(':batchUpdate'));
+    writes.push(JSON.parse(init.body).requests);
+    return new Response('', {status:429});
+  });
+  await assert.rejects(sheets.commitSheetRows([
+    {range:"'Cụm A'!I12",values:[['Lỗi']]},
+    {range:"'Cụm A'!J12:K12",values:[['image','']]},
+  ], [{tab:'Máy lỗi',row:['id', 3]}]), sheets.SheetsBusyError);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].length, 3);
+  assert.deepEqual(writes[0][0].updateCells.start, {sheetId:0,rowIndex:11,columnIndex:8});
+  assert.equal(writes[0][2].appendCells.sheetId, 7);
+});

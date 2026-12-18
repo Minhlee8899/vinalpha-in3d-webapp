@@ -164,6 +164,28 @@ export function invalidateCache(tabs?: string[]) {
   for (const t of tabs) sheetCache.delete(t);
 }
 
+export class SheetsBusyError extends Error {
+  constructor() {
+    super("Google Sheets đang quá tải. Vui lòng đợi một phút rồi thử lại.");
+  }
+}
+
+export async function readSheetRanges(ranges: string[]): Promise<string[][][]> {
+  const token = await getAccessToken();
+  const query = ranges.map(range => "ranges=" + encodeURIComponent(range)).join("&");
+  const res = await fetchWithRetry(
+    `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchGet?${query}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (res.status === 429 || res.status === 503) throw new SheetsBusyError();
+  if (!res.ok) throw new Error(`Không đọc được Google Sheets (HTTP ${res.status})`);
+  const json = await res.json() as { valueRanges?: Array<{ values?: string[][] }> };
+  if (!json.valueRanges || json.valueRanges.length !== ranges.length) {
+    throw new Error("Google Sheets trả về dữ liệu chưa đầy đủ.");
+  }
+  return json.valueRanges.map(range => (range.values || []).map(row => row.map(c => String(c ?? ""))));
+}
+
 export async function batchGetTabs(
   tabs: string[],
   _maxCols = "AB",
@@ -193,29 +215,11 @@ export async function batchGetTabs(
     if (!pending) {
       pending = (async () => {
         try {
-          const token = await getAccessToken();
-          const ranges = missing
-            .map((t) => encodeURIComponent(`'${t}'`))
-            .join("&ranges=");
-          const res = await fetchWithRetry(
-            `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchGet?ranges=${ranges}`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          );
-          const json = (await res.json()) as {
-            valueRanges?: Array<{ values?: string[][] }>;
-            error?: unknown;
-          };
-          if (!res.ok || json.error) {
-            throw new Error(
-              `Sheets batchGet error: ${JSON.stringify(json.error || json)}`
-            );
-          }
+          const ranges = await readSheetRanges(missing.map(t => `'${t}'`));
           const expiresAt = Date.now() + CACHE_TTL_MS;
           const fetched: Record<string, string[][]> = {};
           for (let i = 0; i < missing.length; i++) {
-            const rows = (json.valueRanges?.[i]?.values || []).map((r) =>
-              r.map((c) => String(c ?? ""))
-            );
+            const rows = ranges[i];
             fetched[missing[i]] = rows;
             if (generation === sheetCacheGeneration) {
               sheetCache.set(missing[i], { data: rows, expiresAt });
@@ -391,6 +395,75 @@ export async function overwriteTabRows(
     }
   }
   invalidateCache([tabName]);
+}
+
+let sheetIds: { expires: number; ids: Map<string, number> } | undefined;
+
+async function loadSheetIds(token: string) {
+  if (sheetIds && sheetIds.expires > Date.now()) return sheetIds.ids;
+  const res = await fetchWithRetry(
+    `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}?fields=sheets(properties(sheetId,title))`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (res.status === 429 || res.status === 503) throw new SheetsBusyError();
+  if (!res.ok) throw new Error("Không đọc được danh sách bảng.");
+  const data = await res.json() as { sheets: { properties: { sheetId: number; title: string } }[] };
+  const ids = new Map(data.sheets.map(({ properties: p }) => [p.title, p.sheetId]));
+  sheetIds = { expires: Date.now() + 300000, ids };
+  return ids;
+}
+
+// Commit related edits and appends together. Never replay an ambiguous append.
+export async function commitSheetRows(
+  updates: Array<{ range: string; values: CellValue[][] }>,
+  appends: Array<{ tab: string; row: CellValue[] }>
+) {
+  const token = await getAccessToken();
+  const ids = await loadSheetIds(token);
+  const touched = new Set<string>();
+  function sheetId(tab: string) {
+    const id = ids.get(tab);
+    if (id === undefined) throw new Error("Không tìm thấy bảng ghi dữ liệu.");
+    touched.add(tab);
+    return id;
+  }
+  function cells(row: CellValue[]) {
+    return { values: row.map(value => ({
+      userEnteredValue: typeof value === "number" ? { numberValue: value }
+        : typeof value === "boolean" ? { boolValue: value } : { stringValue: value },
+    })) };
+  }
+  const fields = "userEnteredValue";
+  const requests = [
+    ...updates.map(({ range, values }) => {
+      // Only the single-row A:Z ranges built by our report handlers are supported.
+      const match = /^'([^']+)'!([A-Z])([1-9]\d*)(?::([A-Z])\3)?$/.exec(range);
+      if (!match || values.length !== 1 ||
+          values[0].length !== (match[4] || match[2]).charCodeAt(0) - match[2].charCodeAt(0) + 1) {
+        throw new Error("Vùng ghi phiếu không hợp lệ.");
+      }
+      const start = { sheetId: sheetId(match[1]), rowIndex: Number(match[3]) - 1,
+        columnIndex: match[2].charCodeAt(0) - 65 };
+      return { updateCells: { start, rows: values.map(cells), fields } };
+    }),
+    ...appends.map(({ tab, row }) => ({
+      appendCells: { sheetId: sheetId(tab), rows: [cells(row)], fields },
+    })),
+  ];
+  try {
+    const res = await fetchWithRetry(
+      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}:batchUpdate`,
+      { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ requests }) }, 0
+    );
+    if (res.status === 429) throw new SheetsBusyError();
+    if (!res.ok) {
+      console.error("[commitSheetRows] Sheets HTTP", res.status);
+      throw new Error("Chưa xác nhận được giao dịch. Hãy kiểm tra lại trạng thái máy.");
+    }
+  } finally {
+    invalidateCache(Array.from(touched));
+  }
 }
 
 export async function batchUpdateCells(

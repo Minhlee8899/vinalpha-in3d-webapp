@@ -27,7 +27,7 @@ function harness({ initialState = 'Đang in', allow = true } = {}) {
     '@/lib/constants': { ERROR_GROUPS: ['Lỗi do máy', 'Lỗi do file'], validateErrorDescription: () => null },
     '@/lib/factory': {
       CLUSTER_TABS: ['Cụm A'],
-      loadFactorySnapshot: async (...args) => {
+      loadPrintErrorSnapshot: async (...args) => {
         calls.loads.push(args);
         await hooks.beforeLoad();
         return { runs: [{ ...run }], data: {}, errorRows: [], projectRows: [] };
@@ -35,9 +35,10 @@ function harness({ initialState = 'Đang in', allow = true } = {}) {
       parseAllocationRows: () => [],
     },
     '@/lib/sheets': {
-      appendRow: async (...args) => { calls.appends.push(args); },
-      batchUpdateCells: async (updates) => {
+      SheetsBusyError: class extends Error {},
+      commitSheetRows: async (updates, appends) => {
         await hooks.beforeWrite();
+        calls.appends.push(...appends);
         calls.batches.push(updates);
         const update = updates.find((u) => u.range === "'Cụm A'!I12");
         assert.ok(update, 'save includes the status transition');
@@ -61,7 +62,7 @@ function harness({ initialState = 'Đang in', allow = true } = {}) {
   const exports = {};
   runInNewContext(outputText, {
     exports,
-    console: { warn() {} },
+    console: { warn() {}, error() {} },
     require(name) {
       assert.ok(Object.hasOwn(modules, name), `Unexpected dependency: ${name}`);
       return modules[name];
@@ -98,11 +99,7 @@ test('fresh report saves and sends; repeating it does not write or send again', 
   assert.equal(calls.appends.length, 1);
   assert.equal(calls.audits.length, 1);
   assert.equal(calls.loads.length, 2);
-  for (const [bypass, tabs, options] of calls.loads) {
-    assert.equal(bypass, true);
-    assert.equal(tabs.length, 0);
-    assert.equal(options.allowStale, false);
-  }
+  assert.deepEqual(calls.loads, [['Cụm A'], ['Cụm A']]);
 });
 
 test('same report submitted concurrently is not processed twice', async () => {

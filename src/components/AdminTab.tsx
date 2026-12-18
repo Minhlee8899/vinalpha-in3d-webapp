@@ -175,6 +175,7 @@ export function AdminTab({
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Maintenance state
+  const [maintenanceOnly, setMaintenanceOnly] = useState(false);
   const [showAllErrors, setShowAllErrors] = useState(false);
   const [fixNotes, setFixNotes] = useState<Record<string, string>>({});
   const [fixPhotos, setFixPhotos] = useState<Record<string, string>>({});
@@ -682,8 +683,13 @@ export function AdminTab({
     }
   }
 
-  const openErrors = errorItems.filter((e) => !RESOLVED_STATES.has(e.trangThaiXuLy));
-  const displayedErrors = showAllErrors ? errorItems : openErrors;
+  const allOpen = errorItems.filter((e) => !RESOLVED_STATES.has(e.trangThaiXuLy));
+  const serviceCount = allOpen.filter((e) => e.isMaintenance).length;
+  const faultCount = allOpen.length - serviceCount;
+  const matchesType = (e: MachineErrorRow) => Boolean(e.isMaintenance) === maintenanceOnly;
+  const tickets = errorItems.filter(matchesType);
+  const openErrors = allOpen.filter(matchesType);
+  const displayedErrors = showAllErrors ? tickets : openErrors;
   const pendingAccountsCount = accounts.filter((a) => a.trangThai === "Chờ duyệt").length;
   const activeAccounts = accounts.filter((a) => a.trangThai !== "Đã khóa");
   const allActiveStaff = [
@@ -856,7 +862,7 @@ export function AdminTab({
           {/* 5 Subtabs */}
           <div className="grid grid-cols-5 gap-1 rounded-2xl bg-slate-200 p-1">
             {[
-              { key: "errors" as AdminSubTab, label: "Máy lỗi", icon: Wrench, badge: openErrors.length },
+              { key: "errors" as AdminSubTab, label: "Máy lỗi", icon: Wrench, badge: faultCount },
               { key: "inventory" as AdminSubTab, label: "Kho", icon: Package, badge: 0 },
               { key: "allocations" as AdminSubTab, label: "Phân bổ", icon: Layers, badge: 0 },
               {
@@ -909,10 +915,20 @@ export function AdminTab({
       {/* SUBTAB 1: ERRORS */}
       {subTab === "errors" && (
         <div className="space-y-2.5">
+          <div className="flex gap-2">
+            {[false, true].map((maintenance) => (
+              <button key={String(maintenance)} type="button"
+                aria-pressed={maintenanceOnly === maintenance}
+                onClick={() => setMaintenanceOnly(maintenance)}
+                className={`rounded-lg px-3 py-2 text-xs font-bold ${maintenanceOnly === maintenance ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700"}`}>
+                {maintenance ? "Bảo trì" : "Máy lỗi"} ({maintenance ? serviceCount : faultCount})
+              </button>
+            ))}
+          </div>
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-bold text-slate-700">
               {showAllErrors
-                ? `Tất cả phiếu (${errorItems.length})`
+                ? `Tất cả phiếu (${tickets.length})`
                 : `Chờ sửa / Đang sửa (${openErrors.length})`}
             </span>
             <button
@@ -920,7 +936,7 @@ export function AdminTab({
               onClick={() => setShowAllErrors((v) => !v)}
               className="text-xs font-bold text-blue-700"
             >
-              {showAllErrors ? "Chỉ xem máy đang lỗi" : "Xem cả lịch sử đã sửa"}
+              {showAllErrors ? "Chỉ xem phiếu đang mở" : "Xem cả lịch sử đã sửa"}
             </button>
           </div>
 
@@ -949,7 +965,7 @@ export function AdminTab({
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           done
                             ? "bg-emerald-100 text-emerald-800"
-                            : fixing
+                            : fixing || err.isMaintenance
                             ? "bg-amber-100 text-amber-800"
                             : "bg-red-100 text-red-700"
                         }`}

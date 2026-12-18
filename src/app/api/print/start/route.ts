@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
     }
 
     const [snapshot, { ctx }] = await Promise.all([
-      loadFactorySnapshot(true),
+      loadFactorySnapshot(true, [], { allowStale: false }),
       loadLiveUserTeamContext(user, true),
     ]);
     const machine = snapshot.machines.find(
@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
-    if (machine.status === "Lỗi" || machine.status === "Đang sửa") {
+    if (machine.openError || machine.status === "Lỗi" || machine.status === "Đang sửa") {
       return NextResponse.json(
         { error: `${machine.tenMay} đang ở trạng thái ${machine.status}, cần sửa trước khi in` },
         { status: 409 }

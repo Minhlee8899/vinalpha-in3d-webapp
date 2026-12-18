@@ -1,3 +1,4 @@
+import { getWebImage } from "./web-images";
 import {
   CLUSTER_TABS,
   RESOLVED_ERROR_STATES,
@@ -204,24 +205,10 @@ async function loadLocalWebImage(
   const id = extractLocalImageId(photoUrl);
   if (!id) return null;
   try {
-    const rows = await getTabRows("Kho Ảnh Web", true);
-    for (let i = rows.length - 1; i >= 1; i--) {
-      const r = rows[i];
-      if ((r?.[0] || "").trim() !== id) continue;
-      const dataUrl = (r?.[3] || "").trim();
-      const m = /^data:(image\/([a-zA-Z0-9.+-]+));base64,(.+)$/.exec(dataUrl);
-      if (!m) return null;
-      const rawExt = m[2].toLowerCase().replace("jpeg", "jpg");
-      return {
-        mime: m[1],
-        ext: rawExt || "jpg",
-        buf: Buffer.from(m[3], "base64"),
-      };
-    }
+    return await getWebImage(id);
   } catch {
     return null;
   }
-  return null;
 }
 
 export function resolvePublicPhotoUrl(url?: string): string {

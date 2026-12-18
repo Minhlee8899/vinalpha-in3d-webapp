@@ -258,16 +258,19 @@ export function buildUserTeamContext(
 
 export async function loadLiveUserTeamContext(
   sessionUser: { maNv: string; tenNv: string; vaiTro: string },
-  bypassCache = false
+  bypassCache = false,
+  prefetched?: Record<string, string[][]>
 ): Promise<{
   ctx: UserTeamContext;
   teams: TeamInfo[];
   webRows: string[][];
 }> {
-  const [webRows, teams] = await Promise.all([
-    getTabRows("Tài khoản Web", bypassCache),
-    loadTeamsSafe(bypassCache),
-  ]);
+  const [webRows, teams] = prefetched
+    ? [prefetched["Tài khoản Web"], parseTeamsRows(prefetched[TEAMS_TAB])] as const
+    : await Promise.all([
+        getTabRows("Tài khoản Web", bypassCache),
+        loadTeamsSafe(bypassCache),
+      ]);
   const ctx = buildUserTeamContext(sessionUser, webRows, teams);
   if (ctx.isPostProcessLead && !ctx.isLocked) {
     const postProcessTeams = await loadPostProcessTeams(bypassCache);

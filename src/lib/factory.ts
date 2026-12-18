@@ -33,6 +33,7 @@ import {
   canUserOperateStatue,
   getPostProcessTeamIds,
   loadTeamsSafe,
+  TEAMS_TAB,
   type UserTeamContext,
 } from "./teams";
 
@@ -111,6 +112,7 @@ export interface ProjectRow {
 
 export interface MachineErrorRow {
   rowNum: number;
+  isMaintenance: boolean;
   id: string;
   cum: string;
   tenMay: string;
@@ -540,6 +542,8 @@ export function parseMachineErrors(rows: string[][]): MachineErrorRow[] {
       rowNum: i + 1,
       id: (r[0] || "").trim(),
       cum: (r[1] || "").trim(),
+      isMaintenance: r[0].includes("-BT-") ||
+        (r[8]?.trim() === "Bảo trì" && r[9]?.trim() === "Bảo trì"),
       tenMay: (r[2] || "").trim(),
       ngay: (r[3] || "").trim(),
       gio: (r[4] || "").trim(),
@@ -610,6 +614,20 @@ export function buildAllocationMap(rows: string[][]): Map<string, Set<ClusterTab
   return map;
 }
 
+// Reports need fresh permissions and the selected cluster, not the entire factory.
+export async function loadPrintErrorSnapshot(tab: ClusterTab) {
+  const data = await batchGetTabs(
+    [tab, "Dự án", "Máy lỗi", "Phân bổ Cụm máy", "Tài khoản Web", TEAMS_TAB],
+    "AB", true, false
+  );
+  return {
+    data,
+    runs: parseClusterRuns(tab, data[tab]),
+    projectRows: parseProjectRows(data["Dự án"]),
+    errorRows: parseMachineErrors(data["Máy lỗi"]),
+  };
+}
+
 export async function loadFactorySnapshot(
   bypassCache = false,
   extraTabs: string[] = [],
@@ -650,7 +668,10 @@ export async function loadFactorySnapshot(
   const openErrorByMachine = new Map<string, MachineErrorRow>();
   for (const err of errorRows) {
     if (!RESOLVED_ERROR_STATES.has(err.trangThaiXuLy)) {
-      openErrorByMachine.set(err.tenMay, err);
+      // An actual fault must not be hidden by a later scheduled service ticket.
+      if (!err.isMaintenance || openErrorByMachine.get(err.tenMay)?.isMaintenance !== false) {
+        openErrorByMachine.set(err.tenMay, err);
+      }
     }
   }
 
@@ -702,7 +723,9 @@ export async function loadFactorySnapshot(
     const latestRun = mRuns.length > 0 ? mRuns[mRuns.length - 1] : null;
 
     let status: MachineInfo["status"] = "Rảnh";
-    if (openErr && openErr.trangThaiXuLy === "Đang sửa") {
+    if (openErr?.isMaintenance && !activeRuns.length) {
+      status = "Bảo trì";
+    } else if (openErr && openErr.trangThaiXuLy === "Đang sửa") {
       status = "Đang sửa";
     } else if (activeRuns.length > 0) {
       status = "Đang in";
@@ -1112,7 +1135,7 @@ export function computeDashboardStats(
     .sort((a, b) => b.total - a.total);
 
   const openErrorsCount = snapshot.errorRows.filter(
-    (e) => !RESOLVED_ERROR_STATES.has(e.trangThaiXuLy)
+    (e) => !e.isMaintenance && !RESOLVED_ERROR_STATES.has(e.trangThaiXuLy)
   ).length;
 
   const reprintCount = Math.max(0, (data["Yêu cầu In bù"] || []).length - 1);

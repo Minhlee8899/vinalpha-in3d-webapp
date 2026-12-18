@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, isTechRole } from "@/lib/auth";
-import { clusterTabFromMachine, loadFactorySnapshot } from "@/lib/factory";
+import { clusterTabFromMachine, loadFactorySnapshot, RESOLVED_ERROR_STATES } from "@/lib/factory";
 import {
   appendAuditLog,
-  appendRow,
+  commitSheetRows,
   batchUpdateCells,
   ensureTabMinColumns,
   getVnNowParts,
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
     const anhLoi = String(body.anhLoi || "").trim();
     const anhSuaXong = String(body.anhSuaXong || "").trim();
     const vn = getVnNowParts();
-    const snapshot = await loadFactorySnapshot(true);
+    const snapshot = await loadFactorySnapshot(true, [], { allowStale: false });
 
     if (action === "report_maintenance") {
       const m = snapshot.machines.find(
@@ -63,6 +63,9 @@ export async function POST(req: NextRequest) {
       const clusterCheck = canUserAccessCluster(ctx, m.cum);
       if (!clusterCheck.ok) {
         return NextResponse.json({ error: clusterCheck.error }, { status: 403 });
+      }
+      if (m.openError || m.activeRuns.length) {
+        return NextResponse.json({ error: "Máy đang in hoặc đã có phiếu chưa hoàn tất." }, { status: 409 });
       }
       const id = `${vn.shortDateStr}-${m.qrCode}-BT-${shortUid(3)}`;
       const row: (string | number | boolean)[] = new Array(m.cum === "IEMAI" ? 28 : 26).fill("");
@@ -80,7 +83,6 @@ export async function POST(req: NextRequest) {
         row[11] = anhLoi;
       }
       row[14] = user.maNv;
-      await appendRow(m.cum, row);
 
       const mlRow: (string | number | boolean)[] = new Array(24).fill("");
       mlRow[0] = id;
@@ -96,7 +98,7 @@ export async function POST(req: NextRequest) {
       mlRow[10] = body.moTa || "Bảo trì định kỳ / kiểm tra";
       if (anhLoi) mlRow[11] = anhLoi;
       mlRow[15] = "Chờ sửa";
-      await appendRow("Máy lỗi", mlRow);
+      await commitSheetRows([], [{ tab: m.cum, row }, { tab: "Máy lỗi", row: mlRow }]);
 
       await appendAuditLog({
         nghiepVu: "Báo bảo trì máy",
@@ -128,6 +130,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Không tìm thấy phiếu lỗi" }, { status: 404 });
     }
 
+    if (RESOLVED_ERROR_STATES.has(errRow.trangThaiXuLy)) {
+      return NextResponse.json({ error: "Phiếu đã hoàn tất." }, { status: 409 });
+    }
     if (action === "claim") {
       await batchUpdateCells(
         [
@@ -173,28 +178,25 @@ export async function POST(req: NextRequest) {
       await ensureTabMinColumns("Máy lỗi", 25, [
         { colLetter: "Y", colIndex0: 24, title: "Ảnh sửa xong" },
       ]);
-      await batchUpdateCells(
-        [
-          {
-            range: `'Máy lỗi'!P${errRow.rowNum}:Y${errRow.rowNum}`,
-            values: [
-              [
-                "Đã khắc phục",
-                user.tenNv,
-                bienPhap,
-                vn.dateTimeStr,
-                user.maNv,
-                user.vaiTro,
-                vn.dateStr,
-                vn.timeStr,
-                vn.shift,
-                anhSuaXong,
-              ],
+      const resolution = [
+        {
+          range: `'Máy lỗi'!P${errRow.rowNum}:Y${errRow.rowNum}`,
+          values: [
+            [
+              "Đã khắc phục",
+              user.tenNv,
+              bienPhap,
+              vn.dateTimeStr,
+              user.maNv,
+              user.vaiTro,
+              vn.dateStr,
+              vn.timeStr,
+              vn.shift,
+              anhSuaXong,
             ],
-          },
-        ],
-        ["Máy lỗi"]
-      );
+          ],
+        },
+      ];
 
       const tab = clusterTabFromMachine(errRow.tenMay, errRow.cum);
       const suaId = `${errRow.id}-SUA-${shortUid(3)}`;
@@ -217,7 +219,7 @@ export async function POST(req: NextRequest) {
       suaRow[21] = user.tenNv;
       suaRow[22] = vn.dateTimeStr;
       suaRow[23] = user.maNv;
-      await appendRow(tab, suaRow);
+      await commitSheetRows(resolution, [{ tab, row: suaRow }]);
 
       await appendAuditLog({
         nghiepVu: "Hoàn tất sửa máy",

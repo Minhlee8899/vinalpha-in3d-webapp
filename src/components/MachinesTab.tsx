@@ -354,7 +354,7 @@ export function MachinesTab({
                     </div>
                   </div>
                 ) : m.openError ? (
-                  <div className="mt-2 flex items-center gap-2 rounded-lg bg-red-50 p-1.5 text-[11px] font-medium text-red-700">
+                  <div className={`mt-2 flex items-center gap-2 rounded-lg p-1.5 text-[11px] font-medium ${m.openError.isMaintenance ? "bg-amber-50 text-amber-800" : "bg-red-50 text-red-700"}`}>
                     {(m.openError.anhLoi || m.openError.anhMau || m.openError.anhBienBan) && (
                       /* eslint-disable-next-line @next/next/no-img-element */
                       <img
@@ -534,7 +534,7 @@ export function MachineActionDrawer({
   // Effect C: Load print options once per opened idle/maintenance machine without overwriting user selections
   useEffect(() => {
     if (
-      !selectedMachine ||
+      !selectedMachine || selectedMachine.openError ||
       (selectedMachine.status !== "Rảnh" && selectedMachine.status !== "Bảo trì")
     ) {
       return;
@@ -1044,7 +1044,7 @@ export function MachineActionDrawer({
       c.tenMay === selectedMachine.tenMay
   );
   const bestDispatch =
-    aiInsights &&
+    aiInsights && !selectedMachine.openError &&
     (selectedMachine.status === "Rảnh" || selectedMachine.status === "Bảo trì")
       ? pickBestDispatchForMachine(
           selectedMachine,
@@ -1574,7 +1574,7 @@ export function MachineActionDrawer({
 
             {/* Case 2: Rảnh / Bảo trì -> Bắt đầu in, lắp nhựa hoặc báo bảo trì */}
             {(selectedMachine.status === "Rảnh" ||
-              selectedMachine.status === "Bảo trì") &&
+              selectedMachine.status === "Bảo trì") && !selectedMachine.openError &&
               mode !== "plastic" && (
               <div className="space-y-3">
                 {!clusterAccess.ok ? (
@@ -2065,14 +2065,15 @@ export function MachineActionDrawer({
 
             {/* Case 3: Máy đang Lỗi / Đang sửa -> KTV nhận sửa & hoàn tất ngay tại đây */}
             {(selectedMachine.status === "Lỗi" ||
-              selectedMachine.status === "Đang sửa") && (
+              selectedMachine.status === "Đang sửa" ||
+              (selectedMachine.status === "Bảo trì" && selectedMachine.openError)) && (
               <div className="space-y-3">
-                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                <div className={`rounded-xl border p-3 text-sm ${selectedMachine.openError?.isMaintenance ? "border-amber-200 bg-amber-50 text-amber-900" : "border-red-200 bg-red-50 text-red-900"}`}>
                   <div className="font-bold">
                     Máy đang ở trạng thái: {selectedMachine.status}
                   </div>
                   <div className="mt-1 text-xs">
-                    Sự cố: {selectedMachine.openError?.moTaLoi || "Chưa rõ mô tả"}
+                    {selectedMachine.openError?.isMaintenance ? "Hạng mục" : "Sự cố"}: {selectedMachine.openError?.moTaLoi || "Chưa rõ mô tả"}
                   </div>
                   <div className="mt-0.5 text-xs">
                     Người báo: {selectedMachine.openError?.nhanVien || "—"} • KTV:{" "}
@@ -2121,7 +2122,7 @@ export function MachineActionDrawer({
                           onClick={() => void handleRepairInDrawer("claim")}
                           className="flex-1 rounded-xl border border-amber-400 bg-amber-100 py-2 text-xs font-bold text-amber-900"
                         >
-                          Nhận sửa máy
+                          {selectedMachine.openError.isMaintenance ? "Nhận bảo trì" : "Nhận sửa máy"}
                         </button>
                       )}
                       <button
@@ -2130,7 +2131,7 @@ export function MachineActionDrawer({
                         onClick={() => void handleRepairInDrawer("resolve")}
                         className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white disabled:opacity-50"
                       >
-                        Đã sửa xong (Trả máy Rảnh)
+                        {selectedMachine.openError.isMaintenance ? "Hoàn tất bảo trì" : "Đã sửa xong"} (Trả máy Rảnh)
                       </button>
                     </div>
                   </div>
