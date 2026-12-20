@@ -1,5 +1,7 @@
 "use client";
 
+import { usePhotoDraft } from "./usePhotoDraft";
+
 import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -177,17 +179,30 @@ export function AdminTab({
   // Maintenance state
   const [maintenanceOnly, setMaintenanceOnly] = useState(false);
   const [showAllErrors, setShowAllErrors] = useState(false);
-  const [fixNotes, setFixNotes] = useState<Record<string, string>>({});
-  const [fixPhotos, setFixPhotos] = useState<Record<string, string>>({});
+  const repairs = usePhotoDraft(user.maNv, "repairs", {
+    notes: {} as Record<string, string>, photos: {} as Record<string, string>,
+  });
+  const [fixNotes, setFixNotes] = repairs.field("notes");
+  const [fixPhotos, setFixPhotos] = repairs.field("photos");
 
   // Inventory form state (default Lấy nhựa lắp máy like AppSheet)
-  const [loaiPhieu, setLoaiPhieu] = useState("Lấy nhựa lắp máy");
-  const [maVt, setMaVt] = useState(materials[0]?.maVt || "NHUA-1KG");
-  const [soLuong, setSoLuong] = useState("1");
-  const [doiTuong, setDoiTuong] = useState(projectNames[0] || "");
-  const [anhChungTu, setAnhChungTu] = useState("");
-  const [ghiChu, setGhiChu] = useState("");
-  const [plCumChiTiet, setPlCumChiTiet] = useState("");
+  const inventory = usePhotoDraft(user.maNv, "inventory", {
+    loaiPhieu: "Lấy nhựa lắp máy",
+    maVt: materials[0]?.maVt || "NHUA-1KG",
+    soLuong: "1",
+    doiTuong: projectNames[0] || "",
+    anhChungTu: "",
+    ghiChu: "",
+    plCumChiTiet: "",
+  });
+  const [loaiPhieu, setLoaiPhieu] = inventory.field("loaiPhieu");
+  const [maVt, setMaVt] = inventory.field("maVt");
+  const [soLuong, setSoLuong] = inventory.field("soLuong");
+  const [doiTuong, setDoiTuong] = inventory.field("doiTuong");
+  const [anhChungTu, setAnhChungTu] = inventory.field("anhChungTu");
+  const [ghiChu, setGhiChu] = inventory.field("ghiChu");
+  const [plCumChiTiet, setPlCumChiTiet] = inventory.field("plCumChiTiet");
+
   const [expandedCoilDay, setExpandedCoilDay] = useState<string | null>(null);
   const [plasticProjectFilter, setPlasticProjectFilter] = useState("ALL");
 
@@ -308,6 +323,11 @@ export function AdminTab({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Thao tác bảo trì thất bại");
       if (action === "resolve") {
+        setFixNotes(prev => {
+          const next = { ...prev };
+          delete next[errorId];
+          return next;
+        });
         setFixPhotos((prev) => {
           const next = { ...prev };
           delete next[errorId];
@@ -395,6 +415,7 @@ export function AdminTab({
       setAnhChungTu("");
       setGhiChu("");
       setPlCumChiTiet("");
+      inventory.clear();
       await onAfterMutate();
     } catch (err) {
       setBanner({
@@ -940,6 +961,7 @@ export function AdminTab({
             </button>
           </div>
 
+          {repairs.failed && <p role="alert">Thiết bị không lưu được nháp sửa máy.</p>}
           {displayedErrors.map((err) => {
             const done = RESOLVED_STATES.has(err.trangThaiXuLy);
             const fixing = err.trangThaiXuLy === "Đang sửa";
@@ -1091,6 +1113,7 @@ export function AdminTab({
             onSubmit={handleInventorySubmit}
             className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-3"
           >
+            {inventory.notice}
             <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
               <PlusCircle className="h-4 w-4 text-blue-600" />
               {isCoilPickup
@@ -1308,7 +1331,7 @@ export function AdminTab({
             )}
 
             {!isSplitCluster && !isCoilPickup && (
-              <PhotoCaptureInput
+              <PhotoCaptureInput key={loaiPhieu}
                 label="Ảnh chứng từ kho"
                 source={`Kho - ${loaiPhieu}`}
                 value={anhChungTu}

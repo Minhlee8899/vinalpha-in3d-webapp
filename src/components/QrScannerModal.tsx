@@ -150,7 +150,7 @@ export function QrScannerModal({
         !navigator.mediaDevices.getUserMedia
       ) {
         setCamStatus(
-          "Trình duyệt chưa hỗ trợ bật camera trực tiếp — hãy dùng nút \"Chụp ảnh mã QR\" hoặc nhập mã máy bên dưới."
+          "Trình duyệt chưa hỗ trợ bật camera trực tiếp — hãy dùng nút \"Chọn ảnh QR từ thư viện\" hoặc nhập mã máy bên dưới."
         );
         return;
       }
@@ -310,11 +310,11 @@ export function QrScannerModal({
         const name = err instanceof DOMException ? err.name : "";
         if (name === "NotAllowedError" || name === "SecurityError") {
           setCamStatus(
-            "Chưa được cấp quyền Camera. Hãy cho phép quyền Camera trong trình duyệt hoặc dùng \"Chụp ảnh mã QR\"."
+            "Chưa được cấp quyền Camera. Hãy cho phép quyền Camera trong trình duyệt hoặc dùng \"Chọn ảnh QR từ thư viện\"."
           );
         } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
           setCamStatus(
-            "Không tìm thấy camera trên thiết bị. Hãy dùng \"Chụp ảnh mã QR\" hoặc nhập mã bên dưới."
+            "Không tìm thấy camera trên thiết bị. Hãy dùng \"Chọn ảnh QR từ thư viện\" hoặc nhập mã bên dưới."
           );
         } else if (name === "NotReadableError" || name === "TrackStartError") {
           setCamStatus(
@@ -322,7 +322,7 @@ export function QrScannerModal({
           );
         } else {
           setCamStatus(
-            "Không mở được camera trực tiếp. Hãy bấm \"Chụp ảnh mã QR\" hoặc nhập mã bên dưới."
+            "Không mở được camera trực tiếp. Hãy bấm \"Chọn ảnh QR từ thư viện\" hoặc nhập mã bên dưới."
           );
         }
       }
@@ -557,13 +557,12 @@ export function QrScannerModal({
               className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:bg-sky-700 disabled:opacity-50"
             >
               <ImagePlus className="h-4 w-4" />
-              Chụp ảnh mã QR
+              Chọn ảnh QR từ thư viện
             </button>
             <input
               ref={fileInputRef}
               type="file"
               accept="image/*"
-              capture="environment"
               onChange={(e) => void handlePhotoFile(e)}
               className="hidden"
             />

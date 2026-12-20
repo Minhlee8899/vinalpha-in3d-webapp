@@ -48,6 +48,7 @@ import {
   ERROR_SUGGESTIONS_FILE,
   validateErrorDescription,
 } from "@/lib/constants";
+import { usePhotoDraft } from "./usePhotoDraft";
 import { PhotoCaptureInput, PhotoStrip, type PhotoStage } from "./ImageWidgets";
 import { VoiceInputButton } from "./VoiceInputButton";
 
@@ -427,10 +428,22 @@ export function MachineActionDrawer({
     }
   };
   // Print form state inside drawer
-  const [mode, setMode] = useState<
-    "main" | "finish" | "error" | "maint" | "plastic"
-  >("main");
-  const [activeRunId, setActiveRunId] = useState("");
+  const [activeRunId, setActiveRunId] = useState(selectedMachine?.activeRuns[0]?.id || "");
+  const scope = selectedMachine ? JSON.stringify(["machine", selectedMachine.id,
+    selectedMachine.openError?.id || (selectedMachine.activeRuns.length ? activeRunId : ["idle", selectedMachine.totalRuns])]) : "";
+  const draft = usePhotoDraft(currentUserMaNv, scope, {
+    mode: "main" as "main" | "finish" | "error" | "maint",
+    klTong: "", finAnhMau: "", nhomLoi: "", tinhTrangLoi: "", chiTietKhac: "",
+    phuongAn: "" as "" | "Cắt" | "Bỏ", chieuCaoCat: "", klLoi: "", errAnhMau: "", errAnhBb: "",
+    maintDesc: "", maintAnh: "", fixNote: "", fixPhoto: "",
+  });
+  const [savedMode, setSavedMode] = draft.field("mode");
+  const [plastic, setPlastic] = useState(false);
+  const mode = plastic ? "plastic" : savedMode;
+  function setMode(next: typeof mode) {
+    setPlastic(next === "plastic");
+    if (next !== "plastic") setSavedMode(next);
+  }
   const [optionsTree, setOptionsTree] = useState<PrintOptionsTree>({});
   const [loadingOpts, setLoadingOpts] = useState(false);
 
@@ -441,24 +454,24 @@ export function MachineActionDrawer({
   const [cumDau2, setCumDau2] = useState("");
 
   // Finish state
-  const [klTong, setKlTong] = useState("");
-  const [finAnhMau, setFinAnhMau] = useState("");
+  const [klTong, setKlTong] = draft.field("klTong");
+  const [finAnhMau, setFinAnhMau] = draft.field("finAnhMau");
 
   // Error state
-  const [nhomLoi, setNhomLoi] = useState("");
-  const [tinhTrangLoi, setTinhTrangLoi] = useState("");
-  const [chiTietKhac, setChiTietKhac] = useState("");
-  const [phuongAn, setPhuongAn] = useState<"" | "Cắt" | "Bỏ">("");
-  const [chieuCaoCat, setChieuCaoCat] = useState("");
-  const [klLoi, setKlLoi] = useState("");
-  const [errAnhMau, setErrAnhMau] = useState("");
-  const [errAnhBb, setErrAnhBb] = useState("");
+  const [nhomLoi, setNhomLoi] = draft.field("nhomLoi");
+  const [tinhTrangLoi, setTinhTrangLoi] = draft.field("tinhTrangLoi");
+  const [chiTietKhac, setChiTietKhac] = draft.field("chiTietKhac");
+  const [phuongAn, setPhuongAn] = draft.field("phuongAn");
+  const [chieuCaoCat, setChieuCaoCat] = draft.field("chieuCaoCat");
+  const [klLoi, setKlLoi] = draft.field("klLoi");
+  const [errAnhMau, setErrAnhMau] = draft.field("errAnhMau");
+  const [errAnhBb, setErrAnhBb] = draft.field("errAnhBb");
 
   // Maintenance & Repair state
-  const [maintDesc, setMaintDesc] = useState("");
-  const [maintAnh, setMaintAnh] = useState("");
-  const [fixNote, setFixNote] = useState("");
-  const [fixPhoto, setFixPhoto] = useState("");
+  const [maintDesc, setMaintDesc] = draft.field("maintDesc");
+  const [maintAnh, setMaintAnh] = draft.field("maintAnh");
+  const [fixNote, setFixNote] = draft.field("fixNote");
+  const [fixPhoto, setFixPhoto] = draft.field("fixPhoto");
   const [showHistory, setShowHistory] = useState(false);
 
   // Plastic mount state ("Lắp nhựa cho máy")
@@ -494,22 +507,7 @@ export function MachineActionDrawer({
     openedMachineIdRef.current = selectedMachine.id;
     loadedOptionsKeyRef.current = null;
 
-    setMode("main");
     setMsg(null);
-    setKlTong("");
-    setFinAnhMau("");
-    setNhomLoi("");
-    setTinhTrangLoi("");
-    setChiTietKhac("");
-    setPhuongAn("");
-    setChieuCaoCat("");
-    setKlLoi("");
-    setErrAnhMau("");
-    setErrAnhBb("");
-    setMaintDesc("");
-    setMaintAnh("");
-    setFixNote("");
-    setFixPhoto("");
     setShowHistory(false);
     setChayDau2(false);
     setCumDau2("");
@@ -520,7 +518,6 @@ export function MachineActionDrawer({
     setFinAnhDataUrl("");
     setErrAnhDataUrl("");
     setAiHint(null);
-    setActiveRunId(selectedMachine.activeRuns[0]?.id || "");
   }, [selectedMachine]);
 
   // Effect B: Keep activeRunId valid if background sync updates activeRuns without resetting mode or inputs
@@ -530,6 +527,15 @@ export function MachineActionDrawer({
       setActiveRunId(selectedMachine.activeRuns[0].id);
     }
   }, [selectedMachine, activeRunId]);
+
+  useEffect(() => {
+    setFinAnhDataUrl("");
+    setErrAnhDataUrl("");
+    setAiHint(null);
+    setMsg(null);
+  }, [scope]);
+  useEffect(() => { if (!finAnhMau) setFinAnhDataUrl(""); }, [finAnhMau]);
+  useEffect(() => { if (!errAnhMau) setErrAnhDataUrl(""); }, [errAnhMau]);
 
   // Effect C: Load print options once per opened idle/maintenance machine without overwriting user selections
   useEffect(() => {
@@ -615,6 +621,7 @@ export function MachineActionDrawer({
       if (!res.ok) {
         setMsg({ type: "err", text: json.error || "Không bắt đầu in được" });
       } else {
+        draft.clear();
         await onRefresh();
         onSelectMachine(null);
       }
@@ -654,6 +661,7 @@ export function MachineActionDrawer({
       if (!res.ok) {
         setMsg({ type: "err", text: json.error || "Lỗi cập nhật hoàn thành" });
       } else {
+        draft.clear();
         await onRefresh();
         onSelectMachine(null);
       }
@@ -726,6 +734,7 @@ export function MachineActionDrawer({
       if (!res.ok) {
         setMsg({ type: "err", text: json.error || "Lỗi báo sự cố" });
       } else {
+        draft.clear();
         await onRefresh();
         onSelectMachine(null);
       }
@@ -757,6 +766,7 @@ export function MachineActionDrawer({
       if (!res.ok) {
         setMsg({ type: "err", text: json.error || "Không hủy được lệnh in" });
       } else {
+        draft.clear();
         await onRefresh();
         onSelectMachine(null);
       }
@@ -787,6 +797,7 @@ export function MachineActionDrawer({
       if (!res.ok) {
         setMsg({ type: "err", text: json.error || "Lỗi báo bảo trì" });
       } else {
+        draft.clear();
         await onRefresh();
         onSelectMachine(null);
       }
@@ -827,7 +838,7 @@ export function MachineActionDrawer({
       if (!res.ok) {
         setMsg({ type: "err", text: json.error || "Lỗi cập nhật sửa máy" });
       } else {
-        if (action === "resolve") setFixPhoto("");
+        if (action === "resolve") draft.clear();
         await onRefresh();
         if (action === "resolve") onSelectMachine(null);
         else setMsg({ type: "ok", text: "Đã nhận sửa máy" });
@@ -971,8 +982,9 @@ export function MachineActionDrawer({
   };
 
   const handleRunVision = async (task: "scale" | "error") => {
-    const dataUrl = task === "scale" ? finAnhDataUrl : errAnhDataUrl;
-    if (!dataUrl) {
+    let dataUrl = task === "scale" ? finAnhDataUrl : errAnhDataUrl;
+    const savedPhoto = task === "scale" ? finAnhMau : errAnhMau;
+    if (!dataUrl && !savedPhoto.startsWith("/api/image/")) {
       setMsg({ type: "err", text: "Vui lòng chụp ảnh trước rồi bấm AI phân tích" });
       return;
     }
@@ -980,6 +992,19 @@ export function MachineActionDrawer({
     setAiHint(null);
     setMsg(null);
     try {
+      if (!dataUrl) {
+        // Restored drafts store a URL only. Fetch its compressed image on explicit AI use.
+        const photo = await fetch(savedPhoto);
+        if (!photo.ok) throw new Error("Không đọc được ảnh");
+        const blob = await photo.blob();
+        if (!blob.type.startsWith("image/") || blob.size > 49000) throw new Error("Ảnh không hợp lệ");
+        dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+      }
       const res = await fetch("/api/ai/vision", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1089,6 +1114,7 @@ export function MachineActionDrawer({
               </button>
             </div>
 
+            {draft.notice}
             {msg && (
               <div
                 className={`mb-3 rounded-xl px-3 py-2 text-sm font-medium ${
@@ -1319,14 +1345,14 @@ export function MachineActionDrawer({
                         );
                       })()}
                     </div>
-                    <PhotoCaptureInput
+                    <PhotoCaptureInput key={scope}
                       label="Ảnh mẫu *"
                       source={`${selectedMachine.tenMay} - Hoàn thành`}
                       value={finAnhMau}
                       onChange={setFinAnhMau}
                       onDataUrlReady={setFinAnhDataUrl}
                     />
-                    {finAnhDataUrl && (
+                    {finAnhMau && (
                       <button
                         type="button"
                         disabled={aiVisionBusy}
@@ -1378,14 +1404,14 @@ export function MachineActionDrawer({
                       />
                     </div>
 
-                    <PhotoCaptureInput
+                    <PhotoCaptureInput key={scope}
                       label="Ảnh mẫu *"
                       source={`${selectedMachine.tenMay} - Lỗi`}
                       value={errAnhMau}
                       onChange={setErrAnhMau}
                       onDataUrlReady={setErrAnhDataUrl}
                     />
-                    {errAnhDataUrl && (
+                    {errAnhMau && (
                       <button
                         type="button"
                         disabled={aiVisionBusy}
@@ -1543,7 +1569,7 @@ export function MachineActionDrawer({
                     )}
 
                     {phuongAn === "Bỏ" && (
-                      <PhotoCaptureInput
+                      <PhotoCaptureInput key={scope}
                         label="Ảnh biên bản *"
                         source={`${selectedMachine.tenMay} - Biên bản lỗi`}
                         value={errAnhBb}
@@ -1810,7 +1836,7 @@ export function MachineActionDrawer({
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                       />
                     </div>
-                    <PhotoCaptureInput
+                    <PhotoCaptureInput key={scope}
                       label="Ảnh tình trạng máy"
                       source={`${selectedMachine.tenMay} - Bảo trì`}
                       value={maintAnh}
@@ -2108,7 +2134,7 @@ export function MachineActionDrawer({
                         onResult={(v) => setFixNote(v.cleanText)}
                       />
                     </div>
-                    <PhotoCaptureInput
+                    <PhotoCaptureInput key={scope}
                       label="Ảnh xác nhận đã sửa xong *"
                       source={`${selectedMachine.tenMay} - Đã sửa xong`}
                       value={fixPhoto}

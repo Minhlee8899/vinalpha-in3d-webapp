@@ -21,6 +21,7 @@ import { matchMachineByQrCode } from "@/lib/constants";
 import { AppDrawerMenu, type AppViewRoute } from "@/components/AppDrawerMenu";
 import { QrScannerModal } from "@/components/QrScannerModal";
 import { DashboardTab, type DashboardStats } from "@/components/DashboardTab";
+import { forgetPhotoDrafts, ResumeMachineDraft } from "@/components/usePhotoDraft";
 import { MachinesTab, MachineActionDrawer } from "@/components/MachinesTab";
 import {
   HandoverTab,
@@ -310,6 +311,7 @@ export default function HomePage() {
       if (res.status === 401) {
         factorySnapshotRef.current = null;
         lastSyncMsRef.current = 0;
+        forgetPhotoDrafts();
         setUser(null);
         setFactory(null);
         setLoadedView("");
@@ -577,6 +579,7 @@ export default function HomePage() {
   }
 
   async function handleLogout() {
+    forgetPhotoDrafts();
     reportCacheRef.current.clear();
     await fetch("/api/auth/logout", { method: "POST" });
     syncRequestRef.current?.abort();
@@ -747,6 +750,8 @@ export default function HomePage() {
         {loadedView !== viewKey && !syncError && (
           <p role="status" className="p-4 text-center text-sm text-slate-500">Đang tải dữ liệu màn hình…</p>
         )}
+        {!isHauKyRestricted && effectiveRoute === "dashboard" && !selectedMachine &&
+          <ResumeMachineDraft key={user.maNv} user={user.maNv} />}
         {loadedView === viewKey && <>
         {!isHauKyRestricted && effectiveRoute === "dashboard" && (
           <DashboardTab
@@ -811,6 +816,7 @@ export default function HomePage() {
 
         {isHandoverFamily && (
           <HandoverTab
+            userId={user.maNv}
             subTab={handoverSubTab}
             standaloneMode={true}
             onChangeSubTab={(s) =>
@@ -1139,6 +1145,7 @@ export default function HomePage() {
         <>
           {/* Global Machine Action Drawer (opens over any screen) */}
           <MachineActionDrawer
+            key={JSON.stringify([user.maNv, selectedMachine?.id, selectedMachine?.openError?.id, selectedMachine?.status])}
             selectedMachine={selectedMachine}
             printOptionsByCluster={factory?.printOptionsByCluster}
             projectNames={factory?.projectNames}

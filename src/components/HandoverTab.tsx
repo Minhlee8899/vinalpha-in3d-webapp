@@ -1,5 +1,7 @@
 "use client";
 
+import { usePhotoDraft } from "./usePhotoDraft";
+
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -83,7 +85,12 @@ export interface SliceItem {
   anhLoi?: string;
 }
 
+function sliceKey(s: SliceItem) {
+  return JSON.stringify([s.rowNum, s.duAn, s.cumChiTiet, s.tenFile, s.chieuCaoCat]);
+}
+
 export function HandoverTab({
+  userId,
   subTab,
   standaloneMode = false,
   onChangeSubTab,
@@ -109,6 +116,7 @@ export function HandoverTab({
   onClearPrefill,
   onAfterMutate,
 }: {
+  userId: string;
   subTab: "bg" | "reprint" | "slice";
   standaloneMode?: boolean;
   onChangeSubTab: (s: "bg" | "reprint" | "slice") => void;
@@ -153,16 +161,29 @@ export function HandoverTab({
   const [rejectReason, setRejectReason] = useState("");
 
   const [showReprintForm, setShowReprintForm] = useState(false);
-  const [rpDuAn, setRpDuAn] = useState("");
-  const [rpCum, setRpCum] = useState("");
-  const [rpFile, setRpFile] = useState("");
-  const [rpNguyenNhan, setRpNguyenNhan] = useState("Hậu kỳ làm mất");
-  const [rpPhuongAn, setRpPhuongAn] = useState("In bù ngay (File cũ OK)");
-  const [rpThuHoi, setRpThuHoi] = useState("Không có mẫu (Làm mất)");
-  const [rpNguoiHK, setRpNguoiHK] = useState("");
-  const [rpAnhMinhChung, setRpAnhMinhChung] = useState("");
-  const [rpGhiChu, setRpGhiChu] = useState("");
-  const [slicePhotoMap, setSlicePhotoMap] = useState<Record<number, string>>({});
+  const rp = usePhotoDraft(userId, "reprint", {
+    rpDuAn: "",
+    rpCum: "",
+    rpFile: "",
+    rpNguyenNhan: "Hậu kỳ làm mất",
+    rpPhuongAn: "In bù ngay (File cũ OK)",
+    rpThuHoi: "Không có mẫu (Làm mất)",
+    rpNguoiHK: "",
+    rpAnhMinhChung: "",
+    rpGhiChu: "",
+  });
+  const [rpDuAn, setRpDuAn] = rp.field("rpDuAn");
+  const [rpCum, setRpCum] = rp.field("rpCum");
+  const [rpFile, setRpFile] = rp.field("rpFile");
+  const [rpNguyenNhan, setRpNguyenNhan] = rp.field("rpNguyenNhan");
+  const [rpPhuongAn, setRpPhuongAn] = rp.field("rpPhuongAn");
+  const [rpThuHoi, setRpThuHoi] = rp.field("rpThuHoi");
+  const [rpNguoiHK, setRpNguoiHK] = rp.field("rpNguoiHK");
+  const [rpAnhMinhChung, setRpAnhMinhChung] = rp.field("rpAnhMinhChung");
+  const [rpGhiChu, setRpGhiChu] = rp.field("rpGhiChu");
+
+  const slices = usePhotoDraft(userId, "slicing", { photos: {} as Record<string, string> });
+  const [slicePhotoMap, setSlicePhotoMap] = slices.field("photos");
   const [fillShellTarget, setFillShellTarget] = useState<{
     duAn: string;
     cumChiTiet: string;
@@ -180,6 +201,11 @@ export function HandoverTab({
       const cleanFile = prefillReprint.tenFile.includes(" (Bù ")
         ? prefillReprint.tenFile.split(" (Bù ")[0]
         : prefillReprint.tenFile;
+      if (prefillReprint.duAn !== rpDuAn || prefillReprint.cumChiTiet !== rpCum || cleanFile !== rpFile) {
+        setRpAnhMinhChung("");
+        setRpGhiChu("");
+        setRpNguoiHK("");
+      }
       setRpFile(cleanFile);
       onClearPrefill();
     }
@@ -468,6 +494,7 @@ export function HandoverTab({
       const json = await res.json();
       if (!res.ok) setMsg({ type: "err", text: json.error || "Lỗi tạo phiếu" });
       else {
+        rp.clear();
         setShowReprintForm(false);
         setRpGhiChu("");
         setRpAnhMinhChung("");
@@ -506,7 +533,9 @@ export function HandoverTab({
     }
   };
 
-  const handleSliceAction = async (rowNum: number, action: "done" | "reprint") => {
+  const handleSliceAction = async (item: SliceItem, action: "done" | "reprint") => {
+    const { rowNum } = item;
+    const key = sliceKey(item);
     setBusy(true);
     setMsg(null);
     try {
@@ -516,12 +545,17 @@ export function HandoverTab({
         body: JSON.stringify({
           rowNum,
           action,
-          anhFileCat: action === "done" ? slicePhotoMap[rowNum] || "" : "",
+          anhFileCat: action === "done" ? slicePhotoMap[key] || "" : "",
         }),
       });
       const json = await res.json();
       if (!res.ok) setMsg({ type: "err", text: json.error || "Lỗi cập nhật cắt" });
       else {
+        setSlicePhotoMap(prev => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
         setMsg({
           type: "ok",
           text:
@@ -1053,6 +1087,7 @@ export function HandoverTab({
               onSubmit={handleCreateReprint}
               className="space-y-3 rounded-2xl border border-sky-200 bg-white p-3.5 shadow-sm"
             >
+              {rp.notice}
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-600">
                   Dự án (đã có mảnh Hoàn thành) *
@@ -1060,6 +1095,7 @@ export function HandoverTab({
                 <select
                   value={rpDuAn}
                   onChange={(e) => {
+                    setRpAnhMinhChung("");
                     const da = e.target.value;
                     setRpDuAn(da);
                     const c = completedFiles.find((x) => x.duAn === da);
@@ -1085,6 +1121,7 @@ export function HandoverTab({
                   value={rpCum}
                   onChange={(e) => {
                     const c = e.target.value;
+                    setRpAnhMinhChung("");
                     setRpCum(c);
                     const f = completedFiles.find(
                       (x) => x.duAn === rpDuAn && x.cumChiTiet === c
@@ -1108,7 +1145,7 @@ export function HandoverTab({
                 </label>
                 <select
                   value={rpFile}
-                  onChange={(e) => setRpFile(e.target.value)}
+                  onChange={(e) => { setRpAnhMinhChung(""); setRpFile(e.target.value); }}
                   required
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
                 >
@@ -1207,7 +1244,7 @@ export function HandoverTab({
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
               </div>
-              <PhotoCaptureInput
+              <PhotoCaptureInput key={JSON.stringify([rpDuAn, rpCum, rpFile])}
                 label="Ảnh minh chứng / mẫu trả"
                 source={`In bù - ${rpFile || "File"}`}
                 value={rpAnhMinhChung}
@@ -1336,7 +1373,7 @@ export function HandoverTab({
           ) : (
             filteredSlice.map((s) => (
               <div
-                key={`${s.rowNum}-${s.tenFile}`}
+                key={sliceKey(s)}
                 className="rounded-2xl border border-purple-200 bg-white p-3.5 shadow-sm space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
@@ -1368,16 +1405,16 @@ export function HandoverTab({
                     <PhotoCaptureInput
                       label="Ảnh file cắt (nếu cần)"
                       source={`Cắt file - ${s.tenFile}`}
-                      value={slicePhotoMap[s.rowNum] || ""}
+                      value={slicePhotoMap[sliceKey(s)] || ""}
                       onChange={(url) =>
-                        setSlicePhotoMap((prev) => ({ ...prev, [s.rowNum]: url }))
+                        setSlicePhotoMap((prev) => ({ ...prev, [sliceKey(s)]: url }))
                       }
                     />
                     <div className="flex gap-2">
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleSliceAction(s.rowNum, "done")}
+                      onClick={() => void handleSliceAction(s, "done")}
                       className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-purple-600 py-2 text-xs font-bold text-white active:bg-purple-700"
                     >
                       <Scissors className="h-3.5 w-3.5" />
@@ -1386,7 +1423,7 @@ export function HandoverTab({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleSliceAction(s.rowNum, "reprint")}
+                      onClick={() => void handleSliceAction(s, "reprint")}
                       className="flex items-center justify-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700"
                     >
                       <Undo2 className="h-3.5 w-3.5" />
