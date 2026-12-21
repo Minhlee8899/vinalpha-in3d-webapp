@@ -8,6 +8,7 @@ import {
   resolveImageUrl,
 } from "./constants";
 import {
+  hasFullAccessGrant,
   isManagerRole,
   isPostProcessLeadRole,
   isSlicerRole,
@@ -1694,6 +1695,7 @@ export async function buildFactoryBootstrap(
     const ma = (r[0] || "").trim();
     accounts.push({
       rowNum: i + 1,
+      fullAccess: hasFullAccessGrant(r),
       maNv: ma,
       tenNv: (r[1] || "").trim(),
       vaiTro: (r[2] || "").trim(),

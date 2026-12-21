@@ -15,6 +15,7 @@ export interface SessionUser {
   maNv: string;
   tenNv: string;
   vaiTro: string;
+  chucVu?: string;
   exp: number;
 }
 
@@ -96,6 +97,19 @@ export function getCurrentUser(options?: { allowPostProcessAccess?: boolean }): 
     return null;
   }
   return user;
+}
+
+// Column J is administered in the account sheet, never through a role request.
+// Bind the grant to the employee number so a copied cell cannot grant another user access.
+export function hasFullAccessGrant(row: string[]): boolean {
+  const id = row[0]?.trim();
+  return Boolean(id && row[9]?.trim() === `Toàn quyền: ${id}`);
+}
+
+export function effectiveAccountRole(row: string[]): string {
+  if (row[4]?.trim() !== "Hoạt động") return "";
+  const title = row[2]?.trim() || "Nhân viên vận hành";
+  return hasFullAccessGrant(row) && !isTopBossRole(title) ? "Quản lý" : title;
 }
 
 export function isManagerRole(vaiTro: string): boolean {

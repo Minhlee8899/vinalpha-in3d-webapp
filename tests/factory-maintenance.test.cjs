@@ -117,3 +117,33 @@ test('only a missing optional team tab may be treated as empty', async t => {
     {id:'team', name:'Tổ 1', leadId:'lead', memberIds:['a','b']},
   ]);
 });
+
+test('independent grant keeps management across all job changes', () => {
+  const auth = require('../src/lib/auth.ts');
+  const {buildUserTeamContext} = require('../src/lib/teams.ts');
+  for (const title of auth.ROLE_OPTIONS) {
+    const row = ['test-id','Minh',title,'','Hoạt động','','','','','Toàn quyền: test-id'];
+    const role = auth.effectiveAccountRole(row);
+    assert.ok(auth.isTopBossRole(role) && auth.isTechRole(role) && auth.isSlicerRole(role));
+    const ctx = buildUserTeamContext({maNv:'test-id',tenNv:'Minh',vaiTro:title}, [[],row], []);
+    assert.ok(ctx.isBoss && ctx.isManager && ctx.canCreateOrEditProject && ctx.canFillProjectFiles);
+    assert.equal(ctx.allowedClusters,null);
+    assert.equal(ctx.isPostProcessMember || ctx.isPostProcessHead || ctx.isPostProcessLead,false);
+    assert.equal(row[2],title);
+  }
+});
+
+test('no grant by name, copied cell, locked account or pending approval', () => {
+  const auth = require('../src/lib/auth.ts');
+  const {buildUserTeamContext} = require('../src/lib/teams.ts');
+  const user = {maNv:'other',tenNv:'Minh',vaiTro:'Quản lý'};
+  const row = ['other','Minh','Nhân viên vận hành','','Hoạt động','','','','','Toàn quyền: test-id'];
+  assert.equal(buildUserTeamContext(user,[[],row],[]).isBoss,false);
+  row[9]='Toàn quyền: other';
+  for (const status of ['Đã khóa','Chờ duyệt','']) {
+    row[4]=status;
+    assert.equal(auth.effectiveAccountRole(row),'');
+    const ctx=buildUserTeamContext(user,[[],row],[]);
+    assert.ok(ctx.isLocked && !ctx.isBoss && !ctx.canCreateOrEditProject);
+  }
+});

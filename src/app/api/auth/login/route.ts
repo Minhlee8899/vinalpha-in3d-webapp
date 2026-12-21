@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getTabRows } from "@/lib/sheets";
-import { SESSION_COOKIE_NAME, signSessionToken, verifyPin } from "@/lib/auth";
+import { batchGetTabs } from "@/lib/sheets";
+import { effectiveAccountRole, SESSION_COOKIE_NAME, signSessionToken, verifyPin } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const webRows = await getTabRows("Tài khoản Web", true);
+    const webRows = (await batchGetTabs(["Tài khoản Web"], "J", true, false))["Tài khoản Web"] || [];
     for (let i = 1; i < webRows.length; i++) {
       const r = webRows[i];
       if ((r[0] || "").trim() === maNv) {
@@ -37,7 +37,8 @@ export async function POST(req: NextRequest) {
         const user = {
           maNv,
           tenNv: (r[1] || "").trim(),
-          vaiTro: (r[2] || "").trim() || "Nhân viên vận hành",
+          vaiTro: effectiveAccountRole(r),
+          chucVu: r[2]?.trim(),
         };
         const token = signSessionToken(user);
         const res = NextResponse.json({ ok: true, user });

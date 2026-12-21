@@ -1,4 +1,5 @@
 import {
+  effectiveAccountRole,
   isManagerRole,
   isPostProcessLeadRole,
   isTopBossRole,
@@ -194,9 +195,9 @@ export function buildUserTeamContext(
   const accRow = webRows.find(
     (r, idx) => idx > 0 && (r[0] || "").trim() === sessionUser.maNv
   );
-  const vaiTro = (accRow?.[2] || sessionUser.vaiTro || "").trim();
+  const vaiTro = accRow ? effectiveAccountRole(accRow) : sessionUser.vaiTro.trim();
   const tenNv = (accRow?.[1] || sessionUser.tenNv || "").trim();
-  const isLocked = (accRow?.[4] || "").trim() === "Đã khóa";
+  const isLocked = Boolean(accRow && !vaiTro);
 
   const colTeams = String(accRow?.[8] || "")
     .split(",")

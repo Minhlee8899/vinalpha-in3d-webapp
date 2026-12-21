@@ -10,6 +10,7 @@ import {
 import {
   getCurrentUser,
   hashPin,
+  hasFullAccessGrant,
   isManagerRole,
   isTopBossRole,
   ROLE_OPTIONS,
@@ -27,7 +28,7 @@ export async function GET() {
 
   try {
     const [data, teams] = await Promise.all([
-      batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true),
+      batchGetTabs(["Tài khoản Web", "Nhân viên"], "J", true),
       loadTeamsSafe(true),
     ]);
     const webRows = data["Tài khoản Web"] || [];
@@ -48,6 +49,7 @@ export async function GET() {
       const maNv = (r[0] || "").trim();
       accounts.push({
         rowNum: i + 1,
+        fullAccess: hasFullAccessGrant(r),
         maNv,
         tenNv: (r[1] || "").trim(),
         vaiTro: (r[2] || "").trim(),
@@ -132,7 +134,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true);
+    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "J", true, false);
     const webRows = data["Tài khoản Web"] || [];
     const nvRows = data["Nhân viên"] || [];
 
@@ -259,7 +261,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "I", true);
+    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "J", true, false);
     const webRows = data["Tài khoản Web"] || [];
     const nvRows = data["Nhân viên"] || [];
 
@@ -351,6 +353,9 @@ export async function PATCH(req: NextRequest) {
         nguoiThucHien: user.tenNv,
       });
     } else if (action === "reset_pin") {
+      if (hasFullAccessGrant(curRow) && (user.maNv !== maNv || !body.newPin?.trim())) {
+        return NextResponse.json({ error: "Chỉ chủ tài khoản toàn quyền được đổi PIN và không thể xóa PIN." }, { status: 403 });
+      }
       const newPin = String(body.newPin || "").trim();
       if (newPin !== "" && !/^\d{4,8}$/.test(newPin)) {
         return NextResponse.json(

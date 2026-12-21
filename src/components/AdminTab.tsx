@@ -75,6 +75,7 @@ export interface InventoryTx {
 }
 
 export interface WebAccountItem {
+  fullAccess?: boolean;
   rowNum: number;
   maNv: string;
   tenNv: string;
@@ -867,7 +868,7 @@ export function AdminTab({
               <div className="truncate text-sm font-extrabold text-slate-900">
                 {user.tenNv} <span className="text-blue-700">({user.maNv})</span>
               </div>
-              <div className="text-xs font-bold text-emerald-700">{user.vaiTro}</div>
+              <div className="text-xs font-bold text-emerald-700">{user.chucVu || user.vaiTro}</div>
             </div>
             <button
               type="button"
@@ -2422,7 +2423,7 @@ export function AdminTab({
             <div className="text-base font-extrabold text-slate-900">
               {user.tenNv} ({user.maNv})
             </div>
-            <div className="text-sm font-bold text-blue-700">{user.vaiTro}</div>
+            <div className="text-sm font-bold text-blue-700">{user.chucVu || user.vaiTro}</div>
             <div className="pt-2">
               <button
                 type="button"
@@ -3126,6 +3127,7 @@ export function AdminTab({
                         {acc.tenNv} <span className="text-blue-700">({acc.maNv})</span>
                       </div>
                       <div className="text-xs text-slate-600">
+                        {acc.fullAccess && <span className="mr-2 font-bold text-emerald-700">Toàn quyền • Không phụ thuộc chức vụ</span>}
                         Vai trò: <span className="font-bold text-slate-900">{acc.vaiTro}</span>{" "}
                         • Tổ đội:{" "}
                         <span className="font-bold text-indigo-700">
@@ -3270,9 +3272,10 @@ export function AdminTab({
                         )}
                         <button
                           type="button"
-                          disabled={busyKey === `acc-reset_pin-${acc.maNv}`}
+                          disabled={(acc.fullAccess && user.maNv !== acc.maNv) || busyKey === `acc-reset_pin-${acc.maNv}`}
                           onClick={() => {
                             const pin = window.prompt(
+                              acc.fullAccess ? "Nhập PIN mới (4-8 số). Không thể xóa PIN toàn quyền." :
                               `Nhập PIN mới (4-8 số) cho ${acc.tenNv} (${acc.maNv}), hoặc để trống rồi OK để xóa PIN cho NV tự đặt lại:`
                             );
                             if (pin === null) return;

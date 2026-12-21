@@ -5,6 +5,7 @@ import { useState } from "react";
 import { KeyRound, UserPlus, LogIn, ArrowLeft } from "lucide-react";
 
 export interface AuthUser {
+  chucVu?: string;
   maNv: string;
   tenNv: string;
   vaiTro: string;

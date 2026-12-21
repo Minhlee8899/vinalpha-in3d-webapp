@@ -6,7 +6,7 @@ import {
   batchUpdateCells,
   getVnNowParts,
 } from "@/lib/sheets";
-import { hashPin, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth";
+import { hasFullAccessGrant, hashPin, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "H", true);
+    const data = await batchGetTabs(["Tài khoản Web", "Nhân viên"], "J", true, false);
     const webRows = data["Tài khoản Web"] || [];
     const nvRows = data["Nhân viên"] || [];
     const vn = getVnNowParts();
@@ -42,6 +42,9 @@ export async function POST(req: NextRequest) {
             { error: `Tài khoản đang ở trạng thái ${status}` },
             { status: 403 }
           );
+        }
+        if (hasFullAccessGrant(r)) {
+          return NextResponse.json({ error: "Tài khoản toàn quyền cần khôi phục PIN qua quản trị hệ thống." }, { status: 403 });
         }
         const rowNum = i + 1;
         const tenNv = (r[1] || "").trim();

@@ -682,7 +682,7 @@ export default function HomePage() {
                 {!onDemand && <LiveClockBadge />}
               </div>
               <div className="truncate text-[11px] font-medium text-slate-500">
-                {user.tenNv} ({user.maNv}) • {user.vaiTro}
+                {user.tenNv} ({user.maNv}) • {user.chucVu || user.vaiTro}
               </div>
             </div>
           </div>
