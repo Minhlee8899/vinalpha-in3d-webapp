@@ -22,6 +22,7 @@ const viewFields = {
   report_projects: [],
   report_errors: [],
   errors: ["errorItems", "materials"],
+  maintenance: ["errorItems", "materials"],
   stock: ["materials", "projectPlasticPools", "clusterPlasticBalances", "dailyPlasticDays"],
   inventory_tx: ["materials", "transactions", "projectNames", "machineNames", "projectFiles", "projectPlasticPools", "clusterPlasticBalances", "dailyPlasticDays"],
   allocations: ["allocations", "projectNames", "projectFiles", "teams", "accounts", "clusterPlasticBalances"],

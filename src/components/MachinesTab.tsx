@@ -292,7 +292,7 @@ export function MachinesTab({
                     : "border border-slate-200 bg-white text-slate-600"
                 }`}
               >
-                {st}
+                {st === "Bảo trì" ? "Bảo trì / BD" : st}
               </button>
             ))}
           </div>
@@ -432,10 +432,10 @@ export function MachineActionDrawer({
   const scope = selectedMachine ? JSON.stringify(["machine", selectedMachine.id,
     selectedMachine.openError?.id || (selectedMachine.activeRuns.length ? activeRunId : ["idle", selectedMachine.totalRuns])]) : "";
   const draft = usePhotoDraft(currentUserMaNv, scope, {
-    mode: "main" as "main" | "finish" | "error" | "maint",
+    mode: "main" as "main" | "finish" | "error" | "maint" | "fault",
     klTong: "", finAnhMau: "", nhomLoi: "", tinhTrangLoi: "", chiTietKhac: "",
     phuongAn: "" as "" | "Cắt" | "Bỏ", chieuCaoCat: "", klLoi: "", errAnhMau: "", errAnhBb: "",
-    maintDesc: "", maintAnh: "", fixNote: "", fixPhoto: "",
+    faultDesc: "", faultAnh: "", maintDesc: "", maintAnh: "", fixNote: "", fixPhoto: "",
   });
   const [savedMode, setSavedMode] = draft.field("mode");
   const [plastic, setPlastic] = useState(false);
@@ -468,6 +468,8 @@ export function MachineActionDrawer({
   const [errAnhBb, setErrAnhBb] = draft.field("errAnhBb");
 
   // Maintenance & Repair state
+  const [faultDesc, setFaultDesc] = draft.field("faultDesc");
+  const [faultAnh, setFaultAnh] = draft.field("faultAnh");
   const [maintDesc, setMaintDesc] = draft.field("maintDesc");
   const [maintAnh, setMaintAnh] = draft.field("maintAnh");
   const [fixNote, setFixNote] = draft.field("fixNote");
@@ -777,6 +779,41 @@ export function MachineActionDrawer({
     }
   };
 
+  const handleReportFault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMachine) return;
+    if (!faultDesc.trim()) {
+      setMsg({ type: "err", text: "Vui lòng nhập mô tả lỗi máy" });
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/maintenance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "report_error",
+          machineId: selectedMachine.id,
+          moTa: faultDesc.trim(),
+          anhLoi: faultAnh,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setMsg({ type: "err", text: json.error || "Lỗi báo máy lỗi" });
+      } else {
+        draft.clear();
+        await onRefresh();
+        onSelectMachine(null);
+      }
+    } catch {
+      setMsg({ type: "err", text: "Lỗi kết nối máy chủ" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleReportMaint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMachine) return;
@@ -795,7 +832,7 @@ export function MachineActionDrawer({
       });
       const json = await res.json();
       if (!res.ok) {
-        setMsg({ type: "err", text: json.error || "Lỗi báo bảo trì" });
+        setMsg({ type: "err", text: json.error || "Lỗi báo bảo trì / bảo dưỡng" });
       } else {
         draft.clear();
         await onRefresh();
@@ -1793,33 +1830,124 @@ export function MachineActionDrawer({
                       </>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-2">
                       <button
                         type="button"
                         onClick={openPlasticMode}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 py-2.5 text-xs font-bold text-teal-800 active:bg-teal-100"
+                        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 py-2.5 text-xs font-bold text-teal-800 active:bg-teal-100"
                       >
                         <Package className="h-4 w-4" />
                         Lắp nhựa cho máy
                       </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMsg(null);
+                            setMode("fault");
+                          }}
+                          className="flex items-center justify-center gap-1.5 rounded-xl border border-red-300 bg-red-50 py-2.5 text-xs font-bold text-red-700 active:bg-red-100"
+                        >
+                          <AlertTriangle className="h-4 w-4" />
+                          Báo lỗi máy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMsg(null);
+                            setMode("maint");
+                          }}
+                          className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-800 active:bg-amber-100"
+                        >
+                          <Wrench className="h-4 w-4" />
+                          Bảo trì / Bảo dưỡng
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
+
+                {mode === "fault" && (
+                  <form onSubmit={handleReportFault} className="space-y-3 rounded-xl border border-red-200 bg-red-50/40 p-3">
+                    <div className="text-xs font-extrabold text-red-800">
+                      Báo lỗi máy (Hiển thị ở cột Máy lỗi)
+                    </div>
+                    <div>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="block text-xs font-bold text-slate-700">
+                          Mô tả lỗi máy *
+                        </label>
+                        <VoiceInputButton
+                          context="error"
+                          compact
+                          onResult={(v) => setFaultDesc(v.cleanText)}
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        value={faultDesc}
+                        onChange={(e) => setFaultDesc(e.target.value)}
+                        placeholder="VD: Kẹt nhựa cụm đùn, lỗi màn hình, hỏng nguồn..."
+                        className="w-full rounded-xl border border-red-300 bg-white px-3 py-2 text-sm text-slate-900"
+                      />
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {[
+                          "Kẹt nhựa cụm đùn",
+                          "Lỗi màn hình",
+                          "Lỗi main / nguồn",
+                          "Hỏng đầu phun / nhiệt",
+                          "Trượt bước / trục",
+                        ].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setFaultDesc(preset)}
+                            className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-700 active:bg-red-100"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <PhotoCaptureInput
+                      key={`${scope}-fault`}
+                      label="Ảnh lỗi máy"
+                      source={`${selectedMachine.tenMay} - Báo lỗi máy`}
+                      value={faultAnh}
+                      onChange={setFaultAnh}
+                    />
+                    <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => setMode("maint")}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-800 active:bg-amber-100"
+                        onClick={() => {
+                          setMsg(null);
+                          setMode("main");
+                        }}
+                        className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"
                       >
-                        <Wrench className="h-4 w-4" />
-                        Báo Bảo trì máy
+                        Quay lại
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busy || !faultDesc.trim()}
+                        className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                      >
+                        Xác nhận Báo lỗi
                       </button>
                     </div>
                   </form>
                 )}
 
                 {mode === "maint" && (
-                  <form onSubmit={handleReportMaint} className="space-y-3">
+                  <form onSubmit={handleReportMaint} className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-3">
+                    <div className="text-xs font-extrabold text-amber-900">
+                      Bảo trì / Bảo dưỡng máy (Hiển thị ở mục Bảo trì / Bảo dưỡng)
+                    </div>
                     <div>
                       <div className="mb-1 flex items-center justify-between gap-2">
-                        <label className="block text-xs font-bold text-slate-600">
-                          Lý do / Hạng mục bảo trì *
+                        <label className="block text-xs font-bold text-slate-700">
+                          Hạng mục bảo trì / bảo dưỡng *
                         </label>
                         <VoiceInputButton
                           context="maint"
@@ -1832,30 +1960,33 @@ export function MachineActionDrawer({
                         required
                         value={maintDesc}
                         onChange={(e) => setMaintDesc(e.target.value)}
-                        placeholder="VD: Thay đầu phun, căn bàn..."
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                        placeholder="VD: Vệ sinh trục, tra dầu, thay đầu phun định kỳ, căn bàn..."
+                        className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
                     </div>
                     <PhotoCaptureInput key={scope}
                       label="Ảnh tình trạng máy"
-                      source={`${selectedMachine.tenMay} - Bảo trì`}
+                      source={`${selectedMachine.tenMay} - Bảo trì / Bảo dưỡng`}
                       value={maintAnh}
                       onChange={setMaintAnh}
                     />
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => setMode("main")}
-                        className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700"
+                        onClick={() => {
+                          setMsg(null);
+                          setMode("main");
+                        }}
+                        className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"
                       >
                         Quay lại
                       </button>
                       <button
                         type="submit"
                         disabled={busy}
-                        className="flex-1 rounded-xl bg-amber-600 py-2.5 text-sm font-bold text-white"
+                        className="flex-1 rounded-xl bg-amber-600 py-2.5 text-sm font-bold text-white disabled:opacity-50"
                       >
-                        Xác nhận Bảo trì
+                        Xác nhận Bảo trì / Bảo dưỡng
                       </button>
                     </div>
                   </form>

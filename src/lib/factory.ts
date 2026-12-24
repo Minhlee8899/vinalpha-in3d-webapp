@@ -1139,6 +1139,10 @@ export function computeDashboardStats(
     (e) => !e.isMaintenance && !RESOLVED_ERROR_STATES.has(e.trangThaiXuLy)
   ).length;
 
+  const openMaintenanceCount = snapshot.errorRows.filter(
+    (e) => e.isMaintenance && !RESOLVED_ERROR_STATES.has(e.trangThaiXuLy)
+  ).length;
+
   const reprintCount = Math.max(0, (data["Yêu cầu In bù"] || []).length - 1);
 
   return {
@@ -1148,6 +1152,7 @@ export function computeDashboardStats(
     clusterOverview,
     errorGroups,
     openErrorsCount,
+    openMaintenanceCount,
     lowStockCount,
     reprintCount,
     totalsKg: {
@@ -1898,6 +1903,7 @@ export async function buildFactoryBootstrap(
         clusterOverview: [],
         errorGroups: [],
         openErrorsCount: 0,
+        openMaintenanceCount: 0,
         lowStockCount: 0,
       },
       machines: [],

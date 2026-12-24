@@ -47,7 +47,55 @@ test('real fault takes priority over scheduled service', async t => {
   }));
   const snapshot = await factory.loadFactorySnapshot();
   assert.equal(snapshot.machines[0].status, 'Lỗi');
-  assert.equal(factory.computeDashboardStats(snapshot).openErrorsCount, 1);
+  const stats = factory.computeDashboardStats(snapshot);
+  assert.equal(stats.openErrorsCount, 1);
+  assert.equal(stats.openMaintenanceCount, 1);
+});
+
+test('idle machine error and maintenance stay completely separated', async t => {
+  const errRow = Array(16).fill('');
+  errRow[0] = '24/12/26-A02-LOI-123';
+  errRow[1] = 'Cụm A';
+  errRow[2] = 'Máy A02';
+  errRow[7] = 'Báo lỗi máy';
+  errRow[8] = 'Lỗi máy';
+  errRow[9] = 'Không';
+  errRow[10] = 'Lỗi màn hình';
+  errRow[15] = 'Chờ sửa';
+
+  const maintRow = Array(16).fill('');
+  maintRow[0] = '24/12/26-A01-BT-123';
+  maintRow[1] = 'Cụm A';
+  maintRow[2] = 'Máy A01';
+  maintRow[7] = 'Bảo trì / Bảo dưỡng';
+  maintRow[8] = 'Bảo trì';
+  maintRow[9] = 'Bảo trì';
+  maintRow[10] = 'Vệ sinh định kỳ';
+  maintRow[15] = 'Chờ sửa';
+
+  t.mock.method(sheets, 'batchGetTabs', async () => ({
+    'Danh sách Máy': [[], ['1', 'Cụm A', 'Máy A01'], ['2', 'Cụm A', 'Máy A02']],
+    'Máy lỗi': [[], maintRow, errRow],
+    'Cụm A': [
+      [],
+      ['24/12/26-A01-BT-123', 'Máy A01', '', '', '', '', 'Bảo trì / Bảo dưỡng', 'Vệ sinh định kỳ', 'Bảo trì'],
+      ['24/12/26-A02-LOI-123', 'Máy A02', '', '', '', '', 'Báo lỗi máy', 'Lỗi màn hình', 'Lỗi'],
+    ],
+  }));
+
+  const snapshot = await factory.loadFactorySnapshot();
+  const a01 = snapshot.machines.find(m => m.tenMay === 'Máy A01');
+  const a02 = snapshot.machines.find(m => m.tenMay === 'Máy A02');
+  assert.equal(a01.status, 'Bảo trì');
+  assert.equal(a01.openError.isMaintenance, true);
+  assert.equal(a02.status, 'Lỗi');
+  assert.equal(a02.openError.isMaintenance, false);
+
+  const stats = factory.computeDashboardStats(snapshot);
+  assert.equal(stats.machineCounts.maintenance, 1);
+  assert.equal(stats.machineCounts.error, 1);
+  assert.equal(stats.openMaintenanceCount, 1);
+  assert.equal(stats.openErrorsCount, 1);
 });
 
 test('report uses one fresh scoped read, no stale fallback', async t => {

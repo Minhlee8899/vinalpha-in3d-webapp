@@ -41,6 +41,7 @@ import { VoiceInputButton } from "./VoiceInputButton";
 
 export type AdminSubTab =
   | "errors"
+  | "maintenance"
   | "inventory"
   | "stock"
   | "inventory_tx"
@@ -178,7 +179,7 @@ export function AdminTab({
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Maintenance state
-  const [maintenanceOnly, setMaintenanceOnly] = useState(false);
+  const maintenanceOnly = subTab === "maintenance";
   const [showAllErrors, setShowAllErrors] = useState(false);
   const repairs = usePhotoDraft(user.maNv, "repairs", {
     notes: {} as Record<string, string>, photos: {} as Record<string, string>,
@@ -299,12 +300,18 @@ export function AdminTab({
     }
   }
 
-  async function handleMaintenanceAction(errorId: string, action: "claim" | "resolve") {
+  async function handleMaintenanceAction(
+    errorId: string,
+    action: "claim" | "resolve",
+    isMaint = false
+  ) {
     const anhSuaXong = (fixPhotos[errorId] || "").trim();
     if (action === "resolve" && !anhSuaXong) {
       setBanner({
         type: "err",
-        text: "Vui lòng chụp ảnh xác nhận sau khi sửa xong máy",
+        text: isMaint
+          ? "Vui lòng chụp ảnh xác nhận sau khi bảo trì xong máy"
+          : "Vui lòng chụp ảnh xác nhận sau khi sửa xong máy",
       });
       return;
     }
@@ -339,7 +346,11 @@ export function AdminTab({
         type: "ok",
         text:
           action === "claim"
-            ? "Đã nhận sửa máy → Đang sửa"
+            ? isMaint
+              ? "Đã nhận bảo trì máy → Đang bảo trì"
+              : "Đã nhận sửa máy → Đang sửa"
+            : isMaint
+            ? "Đã hoàn tất bảo trì → Máy về Rảnh"
             : "Đã xác nhận khắc phục → Máy về Rảnh",
       });
       await onAfterMutate();
@@ -934,23 +945,41 @@ export function AdminTab({
         </div>
       )}
 
-      {/* SUBTAB 1: ERRORS */}
-      {subTab === "errors" && (
+      {/* SUBTAB 1: ERRORS & MAINTENANCE */}
+      {(subTab === "errors" || subTab === "maintenance") && (
         <div className="space-y-2.5">
           <div className="flex gap-2">
-            {[false, true].map((maintenance) => (
-              <button key={String(maintenance)} type="button"
-                aria-pressed={maintenanceOnly === maintenance}
-                onClick={() => setMaintenanceOnly(maintenance)}
-                className={`rounded-lg px-3 py-2 text-xs font-bold ${maintenanceOnly === maintenance ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700"}`}>
-                {maintenance ? "Bảo trì" : "Máy lỗi"} ({maintenance ? serviceCount : faultCount})
-              </button>
-            ))}
+            <button
+              type="button"
+              aria-pressed={!maintenanceOnly}
+              onClick={() => onChangeSubTab("errors")}
+              className={`rounded-lg px-3 py-2 text-xs font-bold ${
+                !maintenanceOnly
+                  ? "bg-red-600 text-white"
+                  : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              Máy lỗi ({faultCount})
+            </button>
+            <button
+              type="button"
+              aria-pressed={maintenanceOnly}
+              onClick={() => onChangeSubTab("maintenance")}
+              className={`rounded-lg px-3 py-2 text-xs font-bold ${
+                maintenanceOnly
+                  ? "bg-amber-600 text-white"
+                  : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              Bảo trì / Bảo dưỡng ({serviceCount})
+            </button>
           </div>
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-bold text-slate-700">
               {showAllErrors
                 ? `Tất cả phiếu (${tickets.length})`
+                : maintenanceOnly
+                ? `Đang bảo trì / Chờ bảo trì (${openErrors.length})`
                 : `Chờ sửa / Đang sửa (${openErrors.length})`}
             </span>
             <button
@@ -958,7 +987,11 @@ export function AdminTab({
               onClick={() => setShowAllErrors((v) => !v)}
               className="text-xs font-bold text-blue-700"
             >
-              {showAllErrors ? "Chỉ xem phiếu đang mở" : "Xem cả lịch sử đã sửa"}
+              {showAllErrors
+                ? "Chỉ xem phiếu đang mở"
+                : maintenanceOnly
+                ? "Xem cả lịch sử đã bảo trì"
+                : "Xem cả lịch sử đã sửa"}
             </button>
           </div>
 
@@ -966,11 +999,22 @@ export function AdminTab({
           {displayedErrors.map((err) => {
             const done = RESOLVED_STATES.has(err.trangThaiXuLy);
             const fixing = err.trangThaiXuLy === "Đang sửa";
+            const statusLabel = err.isMaintenance
+              ? done
+                ? "Đã bảo trì"
+                : fixing
+                ? "Đang bảo trì"
+                : "Chờ bảo trì"
+              : err.trangThaiXuLy || "Chờ sửa";
             const errPhotos: PhotoItem[] = [
-              { url: err.anhLoi, label: "Ảnh lỗi", stage: "error" },
+              { url: err.anhLoi, label: err.isMaintenance ? "Ảnh máy" : "Ảnh lỗi", stage: "error" },
               { url: err.anhMau, label: "Ảnh mẫu", stage: "error" },
               { url: err.anhBienBan, label: "Biên bản", stage: "error" },
-              { url: err.anhSuaXong || "", label: "Ảnh sửa xong", stage: "done" },
+              {
+                url: err.anhSuaXong || "",
+                label: err.isMaintenance ? "Ảnh bảo trì xong" : "Ảnh sửa xong",
+                stage: "done",
+              },
             ];
             const validCount = errPhotos.filter((p) => p.url).length;
             return (
@@ -993,11 +1037,14 @@ export function AdminTab({
                             : "bg-red-100 text-red-700"
                         }`}
                       >
-                        {err.trangThaiXuLy || "Chờ sửa"}
+                        {statusLabel}
                       </span>
                     </div>
                     <div className="text-sm font-bold text-slate-900">
-                      {err.moTaLoi || "(Chưa ghi mô tả lỗi)"}
+                      {err.moTaLoi ||
+                        (err.isMaintenance
+                          ? "(Chưa ghi hạng mục bảo trì)"
+                          : "(Chưa ghi mô tả lỗi)")}
                     </div>
                     <div className="text-[11px] text-slate-500">
                       Báo lúc {err.ngay} {err.gio} • {err.nhanVien}
@@ -1028,7 +1075,11 @@ export function AdminTab({
                         onChange={(e) =>
                           setFixNotes((prev) => ({ ...prev, [err.id]: e.target.value }))
                         }
-                        placeholder="Biện pháp sửa chữa (VD: Thay đầu phun, căn bàn...)"
+                        placeholder={
+                          err.isMaintenance
+                            ? "Nội dung bảo trì / bảo dưỡng đã thực hiện..."
+                            : "Biện pháp sửa chữa (VD: Thay đầu phun, căn bàn...)"
+                        }
                         className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900"
                       />
                       <VoiceInputButton
@@ -1040,8 +1091,14 @@ export function AdminTab({
                       />
                     </div>
                     <PhotoCaptureInput
-                      label="Ảnh xác nhận đã sửa xong *"
-                      source={`${err.tenMay} - Đã sửa xong`}
+                      label={
+                        err.isMaintenance
+                          ? "Ảnh xác nhận đã bảo trì xong *"
+                          : "Ảnh xác nhận đã sửa xong *"
+                      }
+                      source={`${err.tenMay} - ${
+                        err.isMaintenance ? "Đã bảo trì xong" : "Đã sửa xong"
+                      }`}
                       value={fixPhotos[err.id] || ""}
                       onChange={(url) =>
                         setFixPhotos((prev) => ({ ...prev, [err.id]: url }))
@@ -1052,10 +1109,16 @@ export function AdminTab({
                         <button
                           type="button"
                           disabled={busyKey === `claim-${err.id}`}
-                          onClick={() => void handleMaintenanceAction(err.id, "claim")}
+                          onClick={() =>
+                            void handleMaintenanceAction(
+                              err.id,
+                              "claim",
+                              err.isMaintenance
+                            )
+                          }
                           className="flex-1 rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-bold text-amber-800"
                         >
-                          Nhận sửa máy
+                          {err.isMaintenance ? "Nhận bảo trì" : "Nhận sửa máy"}
                         </button>
                       )}
                       <button
@@ -1063,10 +1126,18 @@ export function AdminTab({
                         disabled={
                           busyKey === `resolve-${err.id}` || !fixPhotos[err.id]
                         }
-                        onClick={() => void handleMaintenanceAction(err.id, "resolve")}
+                        onClick={() =>
+                          void handleMaintenanceAction(
+                            err.id,
+                            "resolve",
+                            err.isMaintenance
+                          )
+                        }
                         className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white active:bg-emerald-700 disabled:opacity-50"
                       >
-                        Đã khắc phục (Rảnh)
+                        {err.isMaintenance
+                          ? "Hoàn tất bảo trì (Rảnh)"
+                          : "Đã khắc phục (Rảnh)"}
                       </button>
                     </div>
                   </div>
@@ -1076,7 +1147,9 @@ export function AdminTab({
           })}
           {displayedErrors.length === 0 && (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-8 text-center text-xs text-slate-500">
-              Không có phiếu máy lỗi nào cần xử lý.
+              {maintenanceOnly
+                ? "Không có máy nào đang bảo trì / bảo dưỡng."
+                : "Không có phiếu máy lỗi nào cần xử lý."}
             </div>
           )}
         </div>

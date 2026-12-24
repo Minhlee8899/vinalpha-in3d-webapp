@@ -71,6 +71,7 @@ export interface DashboardStats {
   clusterOverview?: ClusterOverviewRow[];
   errorGroups?: ErrorGroupRow[];
   openErrorsCount: number;
+  openMaintenanceCount?: number;
   lowStockCount: number;
   reprintCount: number;
   totalsKg: {
@@ -188,12 +189,12 @@ export function DashboardTab({
             <div className="text-[11px] font-semibold text-slate-600">Đang in</div>
           </button>
           <button
-            onClick={() => onNavigate("machines", "Bảo trì")}
+            onClick={() => onNavigate("admin", "maintenance")}
             className="rounded-xl border border-amber-100 bg-amber-50/70 p-2 text-center active:bg-amber-100"
           >
             <Wrench className="mx-auto mb-1 h-4 w-4 text-amber-600" />
             <div className="text-lg font-extrabold text-amber-700">{mc.maintenance}</div>
-            <div className="text-[11px] font-semibold text-slate-600">Bảo trì</div>
+            <div className="text-[11px] font-semibold text-slate-600">Bảo trì / BD</div>
           </button>
           <button
             onClick={() => onNavigate("admin", "errors")}
@@ -552,8 +553,10 @@ export function DashboardTab({
                     <td className="py-1.5 px-1.5 text-right">
                       <span className="font-bold text-blue-700">{co.printing}</span>/{co.total}
                     </td>
-                    <td className="py-1.5 px-1.5 text-right font-semibold text-red-600">
-                      {co.error}/{co.maintenance}
+                    <td className="py-1.5 px-1.5 text-right font-semibold">
+                      <span className="text-red-600">{co.error}</span>
+                      <span className="text-slate-400">/</span>
+                      <span className="text-amber-700">{co.maintenance}</span>
                     </td>
                     <td className="py-1.5 px-1.5 text-right font-bold">
                       {co.pctLoi}%

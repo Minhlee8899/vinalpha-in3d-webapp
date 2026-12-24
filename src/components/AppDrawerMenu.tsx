@@ -23,6 +23,7 @@ import {
   Sliders,
   Sparkles,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 import type { AuthUser } from "./AuthGate";
@@ -35,6 +36,7 @@ export type AppViewRoute =
   | "reprint"
   | "slicing"
   | "errors"
+  | "maintenance"
   | "search"
   | "projects"
   | "allocations"
@@ -65,6 +67,7 @@ interface AppDrawerMenuProps {
     handover: number;
     slicing: number;
     errors: number;
+    maintenance: number;
     reprint: number;
     lowStock: number;
     pendingAccounts: number;
@@ -173,6 +176,13 @@ export function AppDrawerMenu({
           icon: AlertTriangle,
           badge: counts.errors,
           badgeColor: "bg-red-600 text-white",
+        },
+        {
+          route: "maintenance",
+          label: "Bảo trì / Bảo dưỡng",
+          icon: Wrench,
+          badge: counts.maintenance,
+          badgeColor: "bg-amber-600 text-white",
         },
         { route: "search", label: "Tra cứu", icon: Search },
       ],

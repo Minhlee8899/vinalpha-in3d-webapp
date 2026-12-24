@@ -366,7 +366,7 @@ export async function notifyMaintenanceCreated(p: {
 }) {
   const link = machineQuickLink(p.tenMay);
   const text = [
-    `🔧 <b>BẢO TRÌ MÁY — ${escHtml(p.tenMay)}</b> (${escHtml(p.cum)})`,
+    `🔧 <b>BẢO TRÌ / BẢO DƯỠNG — ${escHtml(p.tenMay)}</b> (${escHtml(p.cum)})`,
     `📌 Nội dung: <b>${escHtml(p.moTa)}</b>`,
     `👤 Báo: ${escHtml(p.nvBao)} • <a href="${link}">Mở phiếu máy</a>`,
   ].join("\n");
@@ -378,11 +378,14 @@ export async function notifyMaintenanceClaimed(p: {
   cum: string;
   moTa: string;
   ktv: string;
+  isMaintenance?: boolean;
 }) {
   const link = machineQuickLink(p.tenMay);
   const text = [
-    `🛠️ <b>ĐANG SỬA — ${escHtml(p.tenMay)}</b> (${escHtml(p.cum)})`,
-    `📌 Lỗi: ${escHtml(p.moTa)}`,
+    p.isMaintenance
+      ? `🔧 <b>ĐANG BẢO TRÌ / BẢO DƯỠNG — ${escHtml(p.tenMay)}</b> (${escHtml(p.cum)})`
+      : `🛠️ <b>ĐANG SỬA — ${escHtml(p.tenMay)}</b> (${escHtml(p.cum)})`,
+    `📌 ${p.isMaintenance ? "Hạng mục" : "Lỗi"}: ${escHtml(p.moTa)}`,
     `👨‍🔧 KTV nhận: <b>${escHtml(p.ktv)}</b> • <a href="${link}">Xem máy</a>`,
   ].join("\n");
   return sendTelegramAlert("baotri", text);
@@ -395,12 +398,15 @@ export async function notifyMaintenanceResolved(p: {
   bienPhapSua: string;
   ktv: string;
   anhUrl?: string;
+  isMaintenance?: boolean;
 }) {
   const link = machineQuickLink(p.tenMay);
   const text = [
-    `✅ <b>ĐÃ SỬA XONG → RẢNH — ${escHtml(p.tenMay)}</b> (${escHtml(p.cum)})`,
+    p.isMaintenance
+      ? `✅ <b>ĐÃ BẢO TRÌ XONG → RẢNH — ${escHtml(p.tenMay)}</b> (${escHtml(p.cum)})`
+      : `✅ <b>ĐÃ SỬA XONG → RẢNH — ${escHtml(p.tenMay)}</b> (${escHtml(p.cum)})`,
     `🔧 Biện pháp: <b>${escHtml(p.bienPhapSua)}</b>`,
-    `📌 Lỗi gốc: ${escHtml(p.moTa)}`,
+    `📌 ${p.isMaintenance ? "Hạng mục" : "Lỗi gốc"}: ${escHtml(p.moTa)}`,
     `👨‍🔧 KTV: ${escHtml(p.ktv)} • <a href="${link}">Mở máy</a>`,
   ].join("\n");
   return sendTelegramAlert("baotri", text, p.anhUrl);

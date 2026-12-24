@@ -138,6 +138,7 @@ const ROUTE_TITLES: Record<AppViewRoute, string> = {
   reprint: "In bù Sau BG",
   slicing: "File cần cắt",
   errors: "Máy lỗi",
+  maintenance: "Bảo trì / Bảo dưỡng",
   search: "Tra cứu",
   projects: "Dự án",
   allocations: "Phân bổ Cụm máy",
@@ -568,6 +569,7 @@ export default function HomePage() {
       else setActiveRoute("handover");
     } else if (tab === "admin") {
       if (sub === "inventory") setActiveRoute("stock");
+      else if (sub === "maintenance") setActiveRoute("maintenance");
       else if (sub === "inventory_tx") setActiveRoute("inventory_tx");
       else if (sub === "allocations") setActiveRoute("allocations");
       else if (sub === "accounts") setActiveRoute("accounts");
@@ -628,6 +630,7 @@ export default function HomePage() {
   const isAdminFamily =
     !isHauKyRestricted &&
     (effectiveRoute === "errors" ||
+      effectiveRoute === "maintenance" ||
       effectiveRoute === "stock" ||
       effectiveRoute === "inventory_tx" ||
       effectiveRoute === "allocations" ||
@@ -653,6 +656,8 @@ export default function HomePage() {
       ? "audit"
       : effectiveRoute === "settings"
       ? "settings"
+      : effectiveRoute === "maintenance"
+      ? "maintenance"
       : "errors";
 
   return (
@@ -953,6 +958,7 @@ export default function HomePage() {
             standalone={true}
             onChangeSubTab={(s) => {
               if (s === "errors") setActiveRoute("errors");
+              else if (s === "maintenance") setActiveRoute("maintenance");
               else if (s === "stock") setActiveRoute("stock");
               else if (s === "inventory_tx" || s === "inventory")
                 setActiveRoute("inventory_tx");
@@ -1122,6 +1128,10 @@ export default function HomePage() {
           handover: handoverCount,
           slicing: slicingCount,
           errors: openErrorsCount,
+          maintenance:
+            factory?.stats.openMaintenanceCount ??
+            factory?.stats.machineCounts.maintenance ??
+            0,
           reprint: factory?.stats.reprintCount || 0,
           lowStock: factory?.stats.lowStockCount || 0,
           pendingAccounts: pendingAccountsCount,
