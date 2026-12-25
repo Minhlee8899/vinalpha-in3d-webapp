@@ -3,6 +3,7 @@ import {
   ERROR_SUGGESTIONS_DEFAULT,
   ERROR_SUGGESTIONS_FILE,
 } from "./constants";
+import { classifyPrintFault } from "./error-classifier";
 import {
   buildDeterministicTelegramAiNote,
   buildFactoryAiSummaryPayload,
@@ -430,6 +431,7 @@ export async function analyzeErrorPhoto(
   nhomLoi: string;
   tinhTrangLoi: string;
   phuongAn: "Cắt" | "Bỏ" | "";
+  needsHardwareRepair: boolean;
   confidence: "high" | "medium" | "low";
   note: string;
 }> {
@@ -456,8 +458,9 @@ export async function analyzeErrorPhoto(
 - nhomLoi CHỈ ĐƯỢC CHỌN 1 trong: ${JSON.stringify(ERROR_GROUPS)}
 - tinhTrangLoi: ưu tiên chọn từ gợi ý chuẩn (${JSON.stringify(suggestions)}) hoặc mô tả sự cố kỹ thuật cụ thể bằng tiếng Việt dưới 80 ký tự (TUYỆT ĐỐI KHÔNG ghi "Đang sửa chữa", "Lỗi", "Hỏng").
 - phuongAn: "Cắt" (nếu phần thân dưới còn đẹp, lỗi ở tầng trên có thể cắt giữ lại phần dưới in nối tiếp) hoặc "Bỏ" (nếu bong bàn từ đáy, lệch nghiêm trọng toàn thân, nát mẫu) hoặc "" nếu chưa rõ.
+- needsHardwareRepair: true CHỈ KHI có dấu hiệu hỏng phần cứng máy (gãy bánh răng, kẹt/tắc đầu phun, hỏng trục/dây đai/main/màn/cảm biến/nhiệt/quạt); false cho lỗi lệch bước thoáng qua, thiếu/gãy support, bong bàn, tách lớp, hết nhựa, mất điện (máy về Rảnh in tiếp được luôn).
 Trả về JSON:
-{"nhomLoi": string, "tinhTrangLoi": string, "phuongAn": "Cắt" | "Bỏ" | "", "confidence": "high" | "medium" | "low", "note": string}`,
+{"nhomLoi": string, "tinhTrangLoi": string, "phuongAn": "Cắt" | "Bỏ" | "", "needsHardwareRepair": boolean, "confidence": "high" | "medium" | "low", "note": string}`,
           },
           { inlineData: { mimeType, data } },
         ],
@@ -469,6 +472,7 @@ Trả về JSON:
     nhomLoi?: string;
     tinhTrangLoi?: string;
     phuongAn?: string;
+    needsHardwareRepair?: boolean;
     confidence?: string;
     note?: string;
   };
@@ -481,6 +485,14 @@ Trả về JSON:
     parsed.phuongAn === "Cắt" || parsed.phuongAn === "Bỏ"
       ? parsed.phuongAn
       : "";
+  const tinhTrangLoi = String(parsed.tinhTrangLoi || "Lệch bước / Trượt bước");
+  const ruleCheck = classifyPrintFault({ nhomLoi: validGroup, tinhTrangLoi });
+  const needsHardwareRepair =
+    ruleCheck.confidence === "high"
+      ? ruleCheck.needsHardwareRepair
+      : typeof parsed.needsHardwareRepair === "boolean"
+      ? parsed.needsHardwareRepair
+      : ruleCheck.needsHardwareRepair;
   const conf =
     parsed.confidence === "high" ||
     parsed.confidence === "medium" ||
@@ -489,11 +501,74 @@ Trả về JSON:
       : "medium";
   return {
     nhomLoi: validGroup,
-    tinhTrangLoi: String(parsed.tinhTrangLoi || "Lệch bước / Trượt bước"),
+    tinhTrangLoi,
     phuongAn: validPlan,
+    needsHardwareRepair,
     confidence: conf,
     note: String(parsed.note || ""),
   };
+}
+
+export async function classifyFaultWithGemini(params: {
+  nhomLoi?: string;
+  description: string;
+  examples?: Array<{ text: string; needsHardwareRepair: boolean }>;
+}): Promise<{ needsHardwareRepair: boolean; reason: string } | null> {
+  try {
+    const cfg = await getAiConfig();
+    if (!cfg.apiKey) return null;
+
+    const fewShot = (params.examples || [])
+      .slice(0, 12)
+      .map(
+        (ex) =>
+          `- "${ex.text}" => ${ex.needsHardwareRepair ? "hardware_repair (cần KTV sửa)" : "ready_to_print (máy về Rảnh luôn)"}`
+      )
+      .join("\n");
+
+    const raw = await callGemini({
+      apiKey: cfg.apiKey,
+      model: cfg.model,
+      jsonMode: true,
+      temperature: 0.1,
+      maxOutputTokens: 200,
+      timeoutMs: 4500,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Bạn là kỹ sư trưởng xưởng in 3D FDM VinAlpha. Hãy phân loại sự cố sau thành 1 trong 2 loại:
+- needsHardwareRepair = true (Cần KTV sửa phần cứng): hỏng/gãy bánh răng đùn, kẹt/tắc đầu phun/cụm đùn, lỗi trục X/Y/Z, đứt/trùng dây đai, lỗi nhiệt/bàn nhiệt, hỏng quạt/cảm biến/BLTouch, lỗi Main/MCU/màn hình/nguồn/dây điện, máy đơ phần cứng.
+- needsHardwareRepair = false (Máy về Rảnh in tiếp luôn): lệch bước/trượt bước thoáng qua, thiếu/gãy support, bong bàn/tuột mẫu, cong vênh, tách lớp, hết nhựa/gãy sợi nhựa, mất điện thoáng qua, lỗi file/gcode, lỗi thao tác nhân viên.
+${fewShot ? `\nVÍ DỤ LỊCH SỬ XƯỞNG ĐÃ HỌC:\n${fewShot}\n` : ""}
+Sự cố cần phân loại:
+- Nhóm lỗi: "${params.nhomLoi || ""}"
+- Mô tả: "${params.description}"
+
+Trả về JSON: {"needsHardwareRepair": boolean, "reason": "giải thích ngắn dưới 90 ký tự tiếng Việt"}`,
+            },
+          ],
+        },
+      ],
+    });
+
+    const parsed = JSON.parse(stripJsonFences(raw)) as {
+      needsHardwareRepair?: boolean;
+      reason?: string;
+    };
+    if (typeof parsed.needsHardwareRepair !== "boolean") return null;
+    return {
+      needsHardwareRepair: parsed.needsHardwareRepair,
+      reason:
+        String(parsed.reason || "").trim() ||
+        (parsed.needsHardwareRepair
+          ? "AI đánh giá cần KTV kiểm tra phần cứng"
+          : "AI đánh giá không hỏng phần cứng, máy về Rảnh luôn"),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function analyzePlasticPhoto(

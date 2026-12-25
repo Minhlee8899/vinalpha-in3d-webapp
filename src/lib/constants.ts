@@ -47,16 +47,22 @@ export const ERROR_SUGGESTIONS_FILE = [
 ] as const;
 
 export const ERROR_SUGGESTIONS_DEFAULT = [
-  "Lỗi trục X / Y / Z",
   "Lệch bước / Trượt bước",
-  "Kẹt nhựa cụm đùn",
-  "Tắc đầu phun / Tắc nhựa",
   "Bong bàn / Tuột mẫu",
+  "Tách lớp / Tách nhựa",
   "Hết nhựa / Gãy sợi nhựa",
-  "Gãy bánh răng đùn",
-  "Lỗi nhiệt đầu phun / Bàn nhiệt",
   "Mất điện / Đứng máy giữa chừng",
+  "Tắc đầu phun / Tắc nhựa",
+  "Kẹt nhựa cụm đùn",
+  "Gãy bánh răng đùn",
+  "Lỗi trục X / Y / Z",
+  "Lỗi nhiệt đầu phun / Bàn nhiệt",
 ] as const;
+
+export {
+  HARDWARE_REPAIR_FAULT_SUGGESTIONS,
+  READY_TO_PRINT_FAULT_SUGGESTIONS,
+} from "./error-classifier";
 
 export const FORBIDDEN_ERROR_DESCRIPTIONS = new Set([
   "đang sửa chữa",

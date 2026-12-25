@@ -25,9 +25,33 @@ export function AiSettingsPanel() {
   const [enableVoiceAi, setEnableVoiceAi] = useState(true);
   const [enableUiAlerts, setEnableUiAlerts] = useState(false);
   const [updatedInfo, setUpdatedInfo] = useState("");
+  const [learningBusy, setLearningBusy] = useState(false);
+  const [learningStats, setLearningStats] = useState<{
+    totalPatterns: number;
+    hardwareCount: number;
+    readyCount: number;
+    updatedAt?: string;
+  } | null>(null);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
+
+  const loadLearningStats = useCallback(async () => {
+    try {
+      const res = await fetch("/api/ai/classify-error", { cache: "no-store" });
+      const json = await res.json();
+      if (res.ok && json.ok) {
+        setLearningStats({
+          totalPatterns: Number(json.totalPatterns || 0),
+          hardwareCount: Number(json.hardwareCount || 0),
+          readyCount: Number(json.readyCount || 0),
+          updatedAt: json.updatedAt || "",
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -58,7 +82,39 @@ export function AiSettingsPanel() {
 
   useEffect(() => {
     void loadConfig();
-  }, [loadConfig]);
+    void loadLearningStats();
+  }, [loadConfig, loadLearningStats]);
+
+  async function handleTrainFromHistory() {
+    setLearningBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/ai/classify-error", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "learn_from_history" }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Không huấn luyện được AI từ lịch sử");
+      setLearningStats({
+        totalPatterns: Number(json.totalPatterns || 0),
+        hardwareCount: Number(json.hardwareCount || 0),
+        readyCount: Number(json.readyCount || 0),
+        updatedAt: json.updatedAt || "",
+      });
+      setMsg({
+        type: "ok",
+        text: `AI đã học xong ${json.totalPatterns} mẫu lỗi xưởng (${json.hardwareCount} lỗi phần cứng cần sửa • ${json.readyCount} lỗi cho máy Rảnh in tiếp luôn).`,
+      });
+    } catch (err) {
+      setMsg({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi huấn luyện AI từ lịch sử",
+      });
+    } finally {
+      setLearningBusy(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -281,6 +337,32 @@ export function AiSettingsPanel() {
             >
               {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
               Test Gemini
+            </button>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs">
+            <div className="font-extrabold text-emerald-950">
+              AI Học Phân loại Lỗi Máy (Phần cứng vs Rảnh in tiếp)
+            </div>
+            <div className="text-[11px] text-emerald-900">
+              {learningStats
+                ? `Đã học ${learningStats.totalPatterns} mẫu lỗi: ${learningStats.hardwareCount} lỗi phần cứng cần sửa • ${learningStats.readyCount} lỗi cho máy Rảnh in tiếp luôn${
+                    learningStats.updatedAt ? ` (cập nhật: ${learningStats.updatedAt})` : ""
+                  }.`
+                : "Chưa có dữ liệu thống kê học lỗi."}
+            </div>
+            <button
+              type="button"
+              disabled={learningBusy}
+              onClick={() => void handleTrainFromHistory()}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400 bg-white px-3 py-2 text-xs font-bold text-emerald-800 active:bg-emerald-100 disabled:opacity-50"
+            >
+              {learningBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              Cho AI học từ lịch sử xưởng
             </button>
           </div>
         </form>

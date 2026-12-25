@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { ERROR_GROUPS, validateErrorDescription } from "@/lib/constants";
+import { classifyFaultOnServer, recordLearnedFault } from "@/lib/error-learning";
 import {
   ClusterTab,
   CLUSTER_TABS,
@@ -40,6 +41,8 @@ export async function POST(req: NextRequest) {
       klLoiGram?: number;
       anhMau?: string;
       anhBienBan?: string;
+      needsHardwareRepair?: boolean;
+      manualClassificationOverride?: boolean;
     };
     const tab = body.tab as ClusterTab;
     const runId = String(body.runId || "").trim();
@@ -278,13 +281,25 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const classification = await classifyFaultOnServer({
+      nhomLoi,
+      tinhTrangLoi,
+      chiTietKhac: storedChiTietKhac,
+      historicalErrorRows: snapshot.errorRows,
+      persistGemini: true,
+    });
+    const shouldLockForHardwareRepair =
+      typeof body.needsHardwareRepair === "boolean"
+        ? body.needsHardwareRepair
+        : classification.needsHardwareRepair;
+
     const hasOpenError = snapshot.errorRows.some(
       (e) =>
         e.tenMay === run.tenMay && !e.isMaintenance &&
         !["Đã khắc phục", "Hoàn thành", "Đã sửa xong"].includes(e.trangThaiXuLy)
     );
     const hasSameRunError = snapshot.errorRows.some((e) => e.id === run.id);
-    if (nhomLoi === "Lỗi do máy" && !hasOpenError && !hasSameRunError) {
+    if (shouldLockForHardwareRepair && !hasOpenError && !hasSameRunError) {
       const mlDesc =
         storedChiTietKhac && storedChiTietKhac !== tinhTrangLoi
           ? `${tinhTrangLoi} — ${storedChiTietKhac}`
@@ -311,6 +326,24 @@ export async function POST(req: NextRequest) {
 
     await commitSheetRows(updates, appends);
 
+    if (
+      body.manualClassificationOverride === true &&
+      typeof body.needsHardwareRepair === "boolean"
+    ) {
+      const descToLearn =
+        storedChiTietKhac && storedChiTietKhac !== tinhTrangLoi
+          ? `${tinhTrangLoi} — ${storedChiTietKhac}`
+          : tinhTrangLoi;
+      void recordLearnedFault({
+        description: descToLearn,
+        needsHardwareRepair: body.needsHardwareRepair,
+        source: "operator",
+        reason: body.needsHardwareRepair
+          ? `NV/Quản lý (${user.tenNv}) xác nhận lỗi phần cứng cần KTV sửa`
+          : `NV/Quản lý (${user.tenNv}) xác nhận máy về Rảnh in tiếp luôn`,
+      }).catch(() => {});
+    }
+
     await appendAuditLog({
       nghiepVu: `Báo lỗi in (${phuongAn})`,
       khuVuc: tab,
@@ -320,7 +353,7 @@ export async function POST(req: NextRequest) {
       khoiLuong: Number((klLoiGram / 1000).toFixed(3)),
       trangThaiMoi: phuongAn === "Bỏ" ? "Chờ in lại (Bỏ)" : "Chờ cắt",
       nguoiThucHien: user.tenNv,
-      ghiChu: `${nhomLoi} • ${tinhTrangLoi}${storedChiTietKhac ? ` — ${storedChiTietKhac}` : ""}`,
+      ghiChu: `${nhomLoi} • ${tinhTrangLoi}${storedChiTietKhac ? ` — ${storedChiTietKhac}` : ""} ${shouldLockForHardwareRepair ? "[Cần KTV sửa phần cứng]" : "[Máy về Rảnh luôn]"}`,
     });
 
     const tgTasks: Array<Promise<{ ok: boolean }>> = [];
@@ -328,7 +361,7 @@ export async function POST(req: NextRequest) {
       storedChiTietKhac && storedChiTietKhac !== tinhTrangLoi
         ? `${tinhTrangLoi} — ${storedChiTietKhac}`
         : tinhTrangLoi;
-    if (nhomLoi === "Lỗi do máy") {
+    if (shouldLockForHardwareRepair) {
       tgTasks.push(
         notifyMachineError({
           tenMay: run.tenMay,
@@ -378,7 +411,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({
+      ok: true,
+      needsHardwareRepair: shouldLockForHardwareRepair,
+      machineNextStatus: shouldLockForHardwareRepair ? "Lỗi" : "Rảnh",
+      classificationReason: classification.reason,
+    });
   } catch (err) {
     if (err instanceof SheetsBusyError) {
       return NextResponse.json({ error: err.message }, { status: 429, headers: { "Retry-After": "60" } });

@@ -10,12 +10,19 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 });
 
+const classifierSource = readFileSync(new URL('../src/lib/error-classifier.ts',
+  require('node:url').pathToFileURL(__filename)), 'utf8');
+const classifierExports = {};
+runInNewContext(ts.transpileModule(classifierSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: classifierExports, require });
+
 function harness({ initialState = 'Đang in', allow = true } = {}) {
   const run = {
     tab: 'Cụm A', id: 'test-run', rowNum: 12, tenMay: 'A01',
     duAn: 'TEST', cumChiTiet: 'A', tenFile: 'piece', trangThai: initialState,
   };
-  const calls = { loads: [], appends: [], batches: [], alerts: [], audits: [] };
+  const calls = { loads: [], appends: [], batches: [], alerts: [], audits: [], learned: [] };
   const hooks = { beforeLoad: async () => {}, beforeWrite: async () => {} };
   const notify = (type) => async () => {
     calls.alerts.push(type);
@@ -24,7 +31,11 @@ function harness({ initialState = 'Đang in', allow = true } = {}) {
   const modules = {
     'next/server': { NextResponse: { json: (body, options) => Response.json(body, options) } },
     '@/lib/auth': { getCurrentUser: () => ({ tenNv: 'Test operator', maNv: 'test' }) },
-    '@/lib/constants': { ERROR_GROUPS: ['Lỗi do máy', 'Lỗi do file'], validateErrorDescription: () => null },
+    '@/lib/constants': { ERROR_GROUPS: ['Lỗi do máy', 'Lỗi do file', 'Lỗi do nhân viên', 'Khác'], validateErrorDescription: () => null },
+    '@/lib/error-learning': {
+      classifyFaultOnServer: async (params) => classifierExports.classifyPrintFault(params),
+      recordLearnedFault: async (entry) => { calls.learned.push(entry); },
+    },
     '@/lib/factory': {
       CLUSTER_TABS: ['Cụm A'],
       loadPrintErrorSnapshot: async (...args) => {
@@ -166,4 +177,70 @@ test('an unsuccessful write does not send an alert', async () => {
   assert.equal((await submit({ nhomLoi: 'Lỗi do file' })).status, 500);
   assert.equal(calls.audits.length, 0);
   assert.deepEqual(calls.alerts, []);
+});
+
+test('non-hardware fault (lệch bước) leaves machine ready without Máy lỗi ticket or maintenance alert', async () => {
+  const { submit, calls } = harness();
+  const res = await submit({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Lệch bước / Trượt bước' });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.needsHardwareRepair, false);
+  assert.equal(body.machineNextStatus, 'Rảnh');
+  assert.equal(calls.appends.filter((a) => a.tab === 'Máy lỗi').length, 0);
+  assert.deepEqual(calls.alerts, []);
+});
+
+test('support break with cut still notifies slicing for cutting without locking machine', async () => {
+  const { submit, calls } = harness();
+  const res = await submit({
+    nhomLoi: 'Lỗi do máy',
+    tinhTrangLoi: 'Thiếu support / Gãy support',
+    phuongAn: 'Cắt',
+    chieuCaoCat: 95,
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.needsHardwareRepair, false);
+  assert.equal(body.machineNextStatus, 'Rảnh');
+  assert.equal(calls.appends.filter((a) => a.tab === 'Máy lỗi').length, 0);
+  assert.equal(calls.appends.filter((a) => a.tab === 'Dự án').length, 2);
+  assert.deepEqual(calls.alerts, ['file-cut']);
+});
+
+test('hardware fault (gãy bánh răng đùn) creates Máy lỗi ticket and alerts maintenance', async () => {
+  const { submit, calls } = harness();
+  const res = await submit({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Gãy bánh răng đùn' });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.needsHardwareRepair, true);
+  assert.equal(body.machineNextStatus, 'Lỗi');
+  assert.equal(calls.appends.filter((a) => a.tab === 'Máy lỗi').length, 1);
+  assert.deepEqual(calls.alerts, ['machine']);
+});
+
+test('mixed fault containing hardware keyword prioritizes hardware safety lock', async () => {
+  const { submit, calls } = harness();
+  const res = await submit({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Lệch bước / Trượt bước, tắc đầu phun' });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.needsHardwareRepair, true);
+  assert.equal(calls.appends.filter((a) => a.tab === 'Máy lỗi').length, 1);
+  assert.deepEqual(calls.alerts, ['machine']);
+});
+
+test('operator manual override is respected and recorded for AI learning', async () => {
+  const { submit, calls } = harness();
+  const res = await submit({
+    nhomLoi: 'Lỗi do máy',
+    tinhTrangLoi: 'Lỗi mới chưa từng gặp',
+    needsHardwareRepair: false,
+    manualClassificationOverride: true,
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.needsHardwareRepair, false);
+  assert.equal(calls.appends.filter((a) => a.tab === 'Máy lỗi').length, 0);
+  assert.equal(calls.learned.length, 1);
+  assert.equal(calls.learned[0].source, 'operator');
+  assert.equal(calls.learned[0].needsHardwareRepair, false);
 });

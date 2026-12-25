@@ -44,10 +44,15 @@ import {
   CLUSTER_MODEL_SUBTITLE,
   CLUSTER_TABS,
   ERROR_GROUPS,
-  ERROR_SUGGESTIONS_DEFAULT,
   ERROR_SUGGESTIONS_FILE,
   validateErrorDescription,
 } from "@/lib/constants";
+import {
+  classifyPrintFault,
+  HARDWARE_REPAIR_FAULT_SUGGESTIONS,
+  READY_TO_PRINT_FAULT_SUGGESTIONS,
+  type FaultClassification,
+} from "@/lib/error-classifier";
 import { usePhotoDraft } from "./usePhotoDraft";
 import { PhotoCaptureInput, PhotoStrip, type PhotoStage } from "./ImageWidgets";
 import { VoiceInputButton } from "./VoiceInputButton";
@@ -487,6 +492,10 @@ export function MachineActionDrawer({
   const [errAnhDataUrl, setErrAnhDataUrl] = useState("");
   const [aiVisionBusy, setAiVisionBusy] = useState(false);
   const [aiHint, setAiHint] = useState<string | null>(null);
+  const [repairModeOverride, setRepairModeOverride] = useState<"auto" | "ready" | "repair">("auto");
+  const [aiServerCls, setAiServerCls] = useState<FaultClassification | null>(null);
+  const [aiClassifying, setAiClassifying] = useState(false);
+  const [faultHardwareConfirmed, setFaultHardwareConfirmed] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
@@ -535,6 +544,9 @@ export function MachineActionDrawer({
     setErrAnhDataUrl("");
     setAiHint(null);
     setMsg(null);
+    setRepairModeOverride("auto");
+    setAiServerCls(null);
+    setFaultHardwareConfirmed(false);
   }, [scope]);
   useEffect(() => { if (!finAnhMau) setFinAnhDataUrl(""); }, [finAnhMau]);
   useEffect(() => { if (!errAnhMau) setErrAnhDataUrl(""); }, [errAnhMau]);
@@ -730,6 +742,8 @@ export function MachineActionDrawer({
           klLoiGram: errGram,
           anhMau: errAnhMau,
           anhBienBan: phuongAn === "Bỏ" ? errAnhBb : "",
+          needsHardwareRepair: effectiveNeedsRepair,
+          manualClassificationOverride: repairModeOverride !== "auto",
         }),
       });
       const json = await res.json();
@@ -892,8 +906,70 @@ export function MachineActionDrawer({
     ? Object.keys(optionsTree[duAn] || {}).sort((a, b) => a.localeCompare(b, "vi"))
     : [];
   const filesList = duAn && cumChiTiet ? optionsTree[duAn]?.[cumChiTiet] || [] : [];
-  const presets =
-    nhomLoi === "Lỗi do file" ? ERROR_SUGGESTIONS_FILE : ERROR_SUGGESTIONS_DEFAULT;
+
+  const localErrorCls = useMemo(
+    () =>
+      classifyPrintFault({
+        nhomLoi,
+        tinhTrangLoi,
+        chiTietKhac: nhomLoi === "Khác" ? chiTietKhac : "",
+      }),
+    [nhomLoi, tinhTrangLoi, chiTietKhac]
+  );
+
+  const activeErrorCls =
+    localErrorCls.confidence === "low" && aiServerCls ? aiServerCls : localErrorCls;
+  const effectiveNeedsRepair =
+    repairModeOverride === "repair"
+      ? true
+      : repairModeOverride === "ready"
+      ? false
+      : activeErrorCls.needsHardwareRepair;
+
+  const idleFaultCls = useMemo(
+    () =>
+      faultDesc.trim().length >= 3
+        ? classifyPrintFault({ nhomLoi: "Lỗi do máy", tinhTrangLoi: faultDesc })
+        : null,
+    [faultDesc]
+  );
+
+  useEffect(() => {
+    if (mode !== "error") return;
+    const text = tinhTrangLoi.trim();
+    if (text.length < 3 || localErrorCls.confidence !== "low") {
+      setAiServerCls(null);
+      setAiClassifying(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setAiClassifying(true);
+      try {
+        const res = await fetch("/api/ai/classify-error", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nhomLoi,
+            tinhTrangLoi: text,
+            chiTietKhac: nhomLoi === "Khác" ? chiTietKhac.trim() : "",
+          }),
+        });
+        const json = await res.json();
+        if (!cancelled && res.ok && json.classification) {
+          setAiServerCls(json.classification as FaultClassification);
+        }
+      } catch {
+        // Ignore transient classify network errors; safe local default applies
+      } finally {
+        if (!cancelled) setAiClassifying(false);
+      }
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [mode, nhomLoi, tinhTrangLoi, chiTietKhac, localErrorCls.confidence]);
 
   const plasticProjects = useMemo(() => {
     const s = new Set<string>(projectNames);
@@ -1074,15 +1150,23 @@ export function MachineActionDrawer({
           nhomLoi: string;
           tinhTrangLoi: string;
           phuongAn: "Cắt" | "Bỏ" | "";
+          needsHardwareRepair?: boolean;
           confidence: string;
           note: string;
         };
         if (r.nhomLoi) setNhomLoi(r.nhomLoi);
         if (r.tinhTrangLoi) setTinhTrangLoi(r.tinhTrangLoi);
         if (r.phuongAn) setPhuongAn(r.phuongAn);
+        setRepairModeOverride("auto");
         setAiHint(
           `AI chẩn đoán (${r.confidence}): ${r.nhomLoi} • ${r.tinhTrangLoi}${
             r.phuongAn ? ` • Đề xuất: ${r.phuongAn}` : ""
+          }${
+            typeof r.needsHardwareRepair === "boolean"
+              ? r.needsHardwareRepair
+                ? " • Cần KTV sửa phần cứng"
+                : " • Máy về Rảnh in tiếp luôn"
+              : ""
           }${r.note ? ` (${r.note})` : ""}`
         );
       }
@@ -1477,6 +1561,7 @@ export function MachineActionDrawer({
                               const prevWasFile = nhomLoi === "Lỗi do file";
                               const nextIsFile = g === "Lỗi do file";
                               setNhomLoi(g);
+                              setRepairModeOverride("auto");
                               if (prevWasFile !== nextIsFile) {
                                 setTinhTrangLoi("");
                               }
@@ -1516,31 +1601,149 @@ export function MachineActionDrawer({
                           }}
                         />
                       </div>
-                      <div className="mb-2 flex flex-wrap gap-1.5">
-                        {presets.map((p) => (
-                          <button
-                            key={p}
-                            type="button"
-                            onClick={() => setTinhTrangLoi(p)}
-                            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                              tinhTrangLoi === p
-                                ? "border-red-600 bg-red-50 text-red-700"
-                                : "border-slate-200 bg-slate-50 text-slate-700"
-                            }`}
-                          >
-                            {p}
-                          </button>
-                        ))}
-                      </div>
+                      {nhomLoi === "Lỗi do file" ? (
+                        <div className="mb-2 space-y-1">
+                          <div className="text-[10px] font-bold text-emerald-700">
+                            Lỗi file — Máy sẽ về Rảnh luôn để in tiếp
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {ERROR_SUGGESTIONS_FILE.map((p) => (
+                              <button
+                                key={p}
+                                type="button"
+                                onClick={() => {
+                                  setTinhTrangLoi(p);
+                                  setRepairModeOverride("auto");
+                                }}
+                                className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                                  tinhTrangLoi === p
+                                    ? "border-emerald-600 bg-emerald-50 text-emerald-800"
+                                    : "border-emerald-200 bg-emerald-50/50 text-emerald-800"
+                                }`}
+                              >
+                                {p}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mb-2 space-y-2">
+                          <div className="space-y-1">
+                            <div className="text-[10px] font-bold text-emerald-700">
+                              Không do phần cứng (Máy về Rảnh in tiếp luôn)
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {READY_TO_PRINT_FAULT_SUGGESTIONS.map((p) => (
+                                <button
+                                  key={p}
+                                  type="button"
+                                  onClick={() => {
+                                    setTinhTrangLoi(p);
+                                    setRepairModeOverride("auto");
+                                  }}
+                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                                    tinhTrangLoi === p
+                                      ? "border-emerald-600 bg-emerald-600 text-white"
+                                      : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                  }`}
+                                >
+                                  {p}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="space-y-1">
+                            <div className="text-[10px] font-bold text-red-700">
+                              Lỗi phần cứng (Chuyển Máy lỗi — cần KTV sửa)
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {HARDWARE_REPAIR_FAULT_SUGGESTIONS.map((p) => (
+                                <button
+                                  key={p}
+                                  type="button"
+                                  onClick={() => {
+                                    setTinhTrangLoi(p);
+                                    setRepairModeOverride("auto");
+                                  }}
+                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                                    tinhTrangLoi === p
+                                      ? "border-red-600 bg-red-600 text-white"
+                                      : "border-red-200 bg-red-50 text-red-700"
+                                  }`}
+                                >
+                                  {p}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
                       <input
                         type="text"
                         required
                         value={tinhTrangLoi}
-                        onChange={(e) => setTinhTrangLoi(e.target.value)}
+                        onChange={(e) => {
+                          setTinhTrangLoi(e.target.value);
+                          setRepairModeOverride("auto");
+                        }}
                         placeholder="Chọn gợi ý hoặc nhập sự cố cụ thể..."
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                       />
                     </div>
+
+                    {tinhTrangLoi.trim().length >= 3 && (
+                      <div
+                        className={`space-y-2 rounded-xl border p-3 text-xs ${
+                          effectiveNeedsRepair
+                            ? "border-red-200 bg-red-50 text-red-900"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-900"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-extrabold">
+                            {effectiveNeedsRepair
+                              ? "Lỗi phần cứng cần sửa — Chuyển sang mục MÁY LỖI"
+                              : "Máy sẽ về chế độ RẢNH luôn (In tiếp được ngay)"}
+                          </div>
+                          {aiClassifying && (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-violet-700">
+                              <Loader2 className="h-3 w-3 animate-spin" /> AI đang phân tích
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] leading-relaxed">
+                          {repairModeOverride !== "auto"
+                            ? "Bạn đã chỉnh tay phân loại — AI sẽ ghi nhớ trường hợp này cho lần sau."
+                            : activeErrorCls.reason}
+                          {!effectiveNeedsRepair &&
+                            " Không tạo phiếu Máy lỗi, không cần KTV bảo trì hay Trưởng ca ấn sửa."}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setRepairModeOverride("ready")}
+                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold ${
+                              !effectiveNeedsRepair
+                                ? "border-emerald-600 bg-emerald-600 text-white"
+                                : "border-slate-300 bg-white text-slate-700"
+                            }`}
+                          >
+                            Cho máy Rảnh luôn
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRepairModeOverride("repair")}
+                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold ${
+                              effectiveNeedsRepair
+                                ? "border-red-600 bg-red-600 text-white"
+                                : "border-slate-300 bg-white text-slate-700"
+                            }`}
+                          >
+                            Cần KTV sửa phần cứng
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {nhomLoi === "Khác" && (
                       <div>
@@ -1625,9 +1828,15 @@ export function MachineActionDrawer({
                       <button
                         type="submit"
                         disabled={busy}
-                        className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                        className={`flex-1 rounded-xl py-2.5 text-sm font-bold text-white disabled:opacity-60 ${
+                          effectiveNeedsRepair ? "bg-red-600" : "bg-emerald-600"
+                        }`}
                       >
-                        {busy ? "Đang gửi..." : "Xác nhận Báo lỗi"}
+                        {busy
+                          ? "Đang gửi..."
+                          : effectiveNeedsRepair
+                          ? "Xác nhận Báo lỗi & Gọi KTV sửa"
+                          : "Xác nhận Báo lỗi (Máy về Rảnh luôn)"}
                       </button>
                     </div>
                   </form>
@@ -1887,22 +2096,29 @@ export function MachineActionDrawer({
                         type="text"
                         required
                         value={faultDesc}
-                        onChange={(e) => setFaultDesc(e.target.value)}
+                        onChange={(e) => {
+                          setFaultDesc(e.target.value);
+                          setFaultHardwareConfirmed(false);
+                        }}
                         placeholder="VD: Kẹt nhựa cụm đùn, lỗi màn hình, hỏng nguồn..."
                         className="w-full rounded-xl border border-red-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {[
                           "Kẹt nhựa cụm đùn",
+                          "Gãy bánh răng đùn",
+                          "Lỗi trục X / Y / Z",
                           "Lỗi màn hình",
                           "Lỗi main / nguồn",
                           "Hỏng đầu phun / nhiệt",
-                          "Trượt bước / trục",
                         ].map((preset) => (
                           <button
                             key={preset}
                             type="button"
-                            onClick={() => setFaultDesc(preset)}
+                            onClick={() => {
+                              setFaultDesc(preset);
+                              setFaultHardwareConfirmed(false);
+                            }}
                             className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-700 active:bg-red-100"
                           >
                             {preset}
@@ -1910,6 +2126,38 @@ export function MachineActionDrawer({
                         ))}
                       </div>
                     </div>
+                    {idleFaultCls && !idleFaultCls.needsHardwareRepair && idleFaultCls.confidence !== "low" && (
+                      <div className="space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs text-emerald-900">
+                        <div className="font-extrabold">
+                          AI nhận diện đây không phải lỗi hỏng phần cứng
+                        </div>
+                        <p className="text-[11px] leading-relaxed">
+                          {idleFaultCls.reason}. Máy hiện đang <b>Rảnh sẵn</b>, có thể quay lại chọn file in tiếp luôn mà không cần gọi KTV sửa!
+                        </p>
+                        <div className="flex flex-col gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMsg(null);
+                              setFaultDesc("");
+                              setFaultHardwareConfirmed(false);
+                              setMode("main");
+                            }}
+                            className="w-full rounded-lg bg-emerald-600 py-2 text-xs font-bold text-white"
+                          >
+                            Quay lại cho in tiếp luôn
+                          </button>
+                          <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={faultHardwareConfirmed}
+                              onChange={(e) => setFaultHardwareConfirmed(e.target.checked)}
+                            />
+                            Máy có lỗi cơ khí / phần cứng thật cần KTV kiểm tra
+                          </label>
+                        </div>
+                      </div>
+                    )}
                     <PhotoCaptureInput
                       key={`${scope}-fault`}
                       label="Ảnh lỗi máy"
@@ -1930,7 +2178,16 @@ export function MachineActionDrawer({
                       </button>
                       <button
                         type="submit"
-                        disabled={busy || !faultDesc.trim()}
+                        disabled={
+                          busy ||
+                          !faultDesc.trim() ||
+                          Boolean(
+                            idleFaultCls &&
+                              !idleFaultCls.needsHardwareRepair &&
+                              idleFaultCls.confidence !== "low" &&
+                              !faultHardwareConfirmed
+                          )
+                        }
                         className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white disabled:opacity-50"
                       >
                         Xác nhận Báo lỗi

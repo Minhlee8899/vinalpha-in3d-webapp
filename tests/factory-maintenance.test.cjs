@@ -195,3 +195,50 @@ test('no grant by name, copied cell, locked account or pending approval', () => 
     assert.ok(ctx.isLocked && !ctx.isBoss && !ctx.canCreateOrEditProject);
   }
 });
+
+test('AI fault classifier separates real workshop faults and learns from repair history', () => {
+  const { classifyPrintFault, learnRulesFromErrorHistory } = require('../src/lib/error-classifier.ts');
+
+  for (const desc of [
+    'Lệch bước / Trượt bước',
+    'gãy sp',
+    'Hãy sp',
+    'Bong bàn / Tuột mẫu',
+    'Tách lớp',
+    'Hết nhựa / Gãy sợi nhựa',
+    'Mất điện / Đứng máy giữa chừng',
+  ]) {
+    const res = classifyPrintFault({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: desc });
+    assert.equal(res.needsHardwareRepair, false, `${desc} should be ready_to_print`);
+    assert.equal(res.category, 'ready_to_print');
+  }
+
+  for (const desc of [
+    'Gãy bánh răng đùn',
+    'Kẹt nhựa cụm đùn',
+    'Tắc đầu phun / Tắc nhựa',
+    'Lỗi trục X / Y / Z',
+    'Lỗi main extruder',
+    'Lỗi màn',
+    'Lệch bước / Trượt bước, tắc nhựa',
+    'Lệch bước / Trượt bước / Mòn nhựa phần ren đùn',
+  ]) {
+    const res = classifyPrintFault({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: desc });
+    assert.equal(res.needsHardwareRepair, true, `${desc} should need hardware repair`);
+    assert.equal(res.category, 'hardware_repair');
+  }
+
+  const learned = learnRulesFromErrorHistory([
+    { moTaLoi: 'Hiện tượng rung bất thường X', bienPhapSua: 'Thay bánh răng extruder' },
+    { moTaLoi: 'Mẫu xù đáy', bienPhapSua: 'Home all' },
+    { moTaLoi: 'Mẫu xù đáy', bienPhapSua: 'Cân lại bàn' },
+  ]);
+  assert.equal(
+    classifyPrintFault({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Hiện tượng rung bất thường X', learnedRules: learned }).needsHardwareRepair,
+    true
+  );
+  assert.equal(
+    classifyPrintFault({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Mẫu xù đáy', learnedRules: learned }).needsHardwareRepair,
+    false
+  );
+});
