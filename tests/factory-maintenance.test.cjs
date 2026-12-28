@@ -316,3 +316,45 @@ test('machine plastic mount history and dashboard plasticOverview aggregate accu
   assert.equal(stats.plasticOverview.totalMountedKg, 4);
   assert.equal(stats.plasticOverview.warehouseItems.some(i => i.maVt === 'LK-BEC-04'), false);
 });
+
+test('when plastic stock and project allocations are 0, remaining totals stay 0 even with historical runs', async t => {
+  const kvt = [
+    ['Mã VT', 'Tên VT', 'Loại', 'ĐVT', 'Định mức', 'Đầu kỳ'],
+    ['NHUA-1KG', 'Nhựa cuộn 1Kg', 'Nhựa', 'Kg', '100', '0'],
+  ];
+  const bd = [
+    ['ID', 'Ngày', 'Giờ', 'Loại phiếu', 'Mã VT', 'SL', '', '', 'Đối tượng', '', '', 'Người lập', 'Ảnh', 'Ghi chú'],
+    ['1', '26/12/2026', '11:00', 'Lấy nhựa lắp máy', '', '1', '', '', 'Dự án X', '', '', 'NV A', '', 'Máy A01 | Tượng 1'],
+  ];
+  const cumA = [
+    ['ID', 'Tên máy', 'Ngày', 'Giờ', 'Ca', 'NV', 'Dự án', 'Tên file', 'Trạng thái', 'Ảnh mẫu', 'Ảnh BB', 'Ảnh mẫu2', 'Ảnh BB2', 'KL Tổng'],
+    ['r1', 'Máy A01', '26/12/2026', '12:00', 'Sáng', 'NV A', 'Dự án X', 'f1.gcode', 'Hoàn thành', '', '', '', '', '50000'],
+  ];
+  const proj = [
+    ['Dự án', 'Cụm CT', 'Tên file', 'Trạng thái'],
+    ['Dự án X', 'Tượng 1', 'f1.gcode', 'Hoàn thành'],
+  ];
+
+  t.mock.method(sheets, 'batchGetTabs', async () => ({
+    'Danh sách Máy': [[], ['1', 'Cụm A', 'Máy A01']],
+    'Kho vật tư': kvt,
+    'Biến động Kho': bd,
+    'Cụm A': cumA,
+    'Dự án': proj,
+  }));
+
+  const snapshot = await factory.loadFactorySnapshot();
+  const a01 = snapshot.machines.find(m => m.qrCode === 'A01');
+  assert.equal(a01.totalPlasticMounts, 1);
+  assert.equal(a01.totalPlasticMountedKg, 1);
+
+  const stats = factory.computeDashboardStats(snapshot);
+  assert.equal(stats.plasticOverview.warehouseRemainingKg, 0);
+  assert.equal(stats.plasticOverview.projectsRemainingKg, 0);
+  assert.equal(stats.plasticOverview.factoryTotalRemainingKg, 0);
+  assert.equal(stats.plasticOverview.totalIssuedToProjectsKg, 0);
+  assert.equal(stats.plasticOverview.totalWeighedUsedKg, 50);
+  assert.equal(stats.projects[0].nhuaCapKg, 0);
+  assert.equal(stats.projects[0].nhuaConKg, 0);
+  assert.equal(stats.projects[0].clusters[0].nhuaConThuaKg, 0);
+});

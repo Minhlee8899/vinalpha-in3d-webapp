@@ -1116,9 +1116,10 @@ export function computeDashboardStats(
               .reduce((s, r) => s + r.klTongGram, 0) / 1000
           ).toFixed(2)
         );
-        const nhuaConThuaKg = Number(
-          (nhuaGiaoKg - (klLoiKg + klDatKg)).toFixed(2)
-        );
+        const nhuaConThuaKg =
+          nhuaGiaoKg > 0
+            ? Number((nhuaGiaoKg - (klLoiKg + klDatKg)).toFixed(2))
+            : 0;
 
         return {
           duAn,
@@ -1170,7 +1171,8 @@ export function computeDashboardStats(
         pctLoiKg,
         pctDatKg,
         nhuaCapKg: Number(nhuaCapKg.toFixed(2)),
-        nhuaConKg: Number((nhuaCapKg - klTongKg).toFixed(2)),
+        nhuaConKg:
+          nhuaCapKg > 0 ? Number((nhuaCapKg - klTongKg).toFixed(2)) : 0,
         clusters,
       };
     });
@@ -1272,7 +1274,9 @@ export function computeDashboardStats(
   );
   const totalWeighedUsedKg = totalsKg.tongKg;
   const projectsRemainingKg = Number(
-    (totalIssuedToProjectsKg - totalWeighedUsedKg).toFixed(2)
+    projects
+      .reduce((s, p) => s + (p.nhuaCapKg > 0 ? Math.max(0, p.nhuaConKg) : 0), 0)
+      .toFixed(2)
   );
   const factoryTotalRemainingKg = Number(
     (warehouseRemainingKg + projectsRemainingKg).toFixed(2)
@@ -1762,9 +1766,7 @@ export async function buildFactoryBootstrap(
     usageByCluster.set(k, u);
   }
 
-  const allClusterKeys = Array.from(
-    new Set([...clusterAllocMap.keys(), ...mountedByCluster.keys()])
-  );
+  const allClusterKeys = Array.from(clusterAllocMap.keys());
 
   const clusterPlasticBalances: ClusterPlasticBalance[] = allClusterKeys
     .map((k) => {
