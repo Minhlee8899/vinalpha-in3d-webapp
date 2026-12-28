@@ -136,6 +136,33 @@ export interface MachineErrorRow {
   anhSuaXong?: string;
 }
 
+export interface MachinePlasticMount {
+  id: string;
+  ngay: string;
+  gio: string;
+  duAn: string;
+  cumChiTiet: string;
+  soKg: number;
+  nguoiLap: string;
+  anhChungTu?: string;
+}
+
+export interface PlasticOverviewStats {
+  warehouseRemainingKg: number;
+  projectsRemainingKg: number;
+  factoryTotalRemainingKg: number;
+  totalWarehouseSupplyKg: number;
+  totalIssuedToProjectsKg: number;
+  totalWeighedUsedKg: number;
+  totalMountedKg: number;
+  warehouseItems: Array<{
+    maVt: string;
+    tenVt: string;
+    donVi: string;
+    tonKg: number;
+  }>;
+}
+
 export interface MachineInfo {
   id: string;
   cum: ClusterTab;
@@ -148,6 +175,9 @@ export interface MachineInfo {
   totalRuns: number;
   errorRuns: number;
   recentRuns: PrintRun[];
+  recentPlasticMounts?: MachinePlasticMount[];
+  totalPlasticMounts?: number;
+  totalPlasticMountedKg?: number;
 }
 
 export interface ProjectClusterRow {
@@ -715,6 +745,36 @@ export async function loadFactorySnapshot(
     return a.orderIdx - b.orderIdx;
   });
 
+  const plasticMountsByMachine = new Map<string, MachinePlasticMount[]>();
+  const bdRows = data["Biến động Kho"] || [];
+  for (let i = 1; i < bdRows.length; i++) {
+    const r = bdRows[i];
+    if (!r) continue;
+    const loaiPhieu = (r[3] || "").trim();
+    if (loaiPhieu !== "Lấy nhựa lắp máy") continue;
+    const ghiChu = (r[13] || "").trim();
+    const parts = ghiChu.split("|").map((s) => s.trim());
+    const rawMachine = (parts[0] || "").trim();
+    const normCode = rawMachine.replace(/^Máy\s+/i, "").trim().toUpperCase();
+    if (!normCode) continue;
+    const rawNgay = (r[1] || "").trim();
+    const ngayMatch = /^(\d{1,2}\/\d{1,2}\/\d{2,4})/.exec(rawNgay);
+    const ngay = ngayMatch ? ngayMatch[1] : rawNgay;
+    const mount: MachinePlasticMount = {
+      id: (r[0] || "").trim() || `mount-${i}`,
+      ngay,
+      gio: (r[2] || "").trim(),
+      duAn: (r[8] || "").trim(),
+      cumChiTiet: (parts[1] || "").trim(),
+      soKg: Number(parseViNumber(r[5]).toFixed(2)),
+      nguoiLap: (r[11] || "").trim(),
+      anhChungTu: resolveImageUrl((r[12] || "").trim(), "Biến động Kho"),
+    };
+    const arr = plasticMountsByMachine.get(normCode) || [];
+    arr.push(mount);
+    plasticMountsByMachine.set(normCode, arr);
+  }
+
   const machines: MachineInfo[] = [];
   for (const entry of rawMachineEntries) {
     const { id, cum, tenMay } = entry;
@@ -722,6 +782,11 @@ export async function loadFactorySnapshot(
     const activeRuns = mRuns.filter((x) => x.trangThai === "Đang in");
     const openErr = openErrorByMachine.get(tenMay) || null;
     const latestRun = mRuns.length > 0 ? mRuns[mRuns.length - 1] : null;
+    const qrCode = tenMay.replace(/^Máy\s+/i, "").trim().toUpperCase();
+    const mMounts = plasticMountsByMachine.get(qrCode) || [];
+    const totalPlasticMountedKg = Number(
+      mMounts.reduce((s, x) => s + x.soKg, 0).toFixed(2)
+    );
 
     let status: MachineInfo["status"] = "Rảnh";
     if (openErr?.isMaintenance && !activeRuns.length) {
@@ -747,7 +812,7 @@ export async function loadFactorySnapshot(
       id,
       cum,
       tenMay,
-      qrCode: tenMay.replace(/^Máy\s+/i, "").trim().toUpperCase(),
+      qrCode,
       status,
       isDualHeadModel: /YM-NT-1200/i.test(tenMay),
       activeRuns,
@@ -755,6 +820,9 @@ export async function loadFactorySnapshot(
       totalRuns,
       errorRuns,
       recentRuns: mRuns.slice(-10).reverse(),
+      recentPlasticMounts: mMounts.slice(-15).reverse(),
+      totalPlasticMounts: mMounts.length,
+      totalPlasticMountedKg,
     });
   }
 
@@ -796,7 +864,18 @@ export function computeDashboardStats(
     statueNamesByProjNorm.set(pk, m);
   };
   let lowStockCount = 0;
+  let totalMountedKg = 0;
   const stockDeltaByMat = new Map<string, number>();
+  const isPlasticCode = (maVt: string, tenVt = "", loai = "", donVi = "") => {
+    const ma = maVt.trim();
+    if (/^LK[-_]/i.test(ma) || /linh\s*kiện/i.test(loai)) return false;
+    return (
+      /^NHUA/i.test(ma) ||
+      /nhựa/i.test(tenVt) ||
+      /nhựa/i.test(loai) ||
+      donVi.trim().toLowerCase() === "kg"
+    );
+  };
   const bdRows = data["Biến động Kho"] || [];
   for (let i = 1; i < bdRows.length; i++) {
     const r = bdRows[i];
@@ -810,18 +889,27 @@ export function computeDashboardStats(
       ["Xuất nhựa cho Dự án", "Nhập nhựa dự án"].includes(loaiPhieu)
     ) {
       plasticIssuedByProj.set(proj, (plasticIssuedByProj.get(proj) || 0) + sl);
+    } else if (
+      proj &&
+      loaiPhieu === "Thu hồi / Hoàn trả" &&
+      isPlasticCode(maVt)
+    ) {
+      plasticIssuedByProj.set(proj, (plasticIssuedByProj.get(proj) || 0) - sl);
     }
     if (proj && loaiPhieu === "Chia nhựa cho Cụm" && ghiChu) {
       registerStatueName(proj, ghiChu);
       const nk = `${proj.toLowerCase()}||${ghiChu.toLowerCase()}`;
       statueAllocByNormKey.set(nk, (statueAllocByNormKey.get(nk) || 0) + sl);
     }
-    if (proj && loaiPhieu === "Lấy nhựa lắp máy" && ghiChu) {
-      const statuePart = (ghiChu.split("|")[1] || "").trim();
-      if (statuePart) {
-        registerStatueName(proj, statuePart);
-        const nk = `${proj.toLowerCase()}||${statuePart.toLowerCase()}`;
-        statueMountedByNormKey.set(nk, (statueMountedByNormKey.get(nk) || 0) + sl);
+    if (loaiPhieu === "Lấy nhựa lắp máy") {
+      totalMountedKg += sl;
+      if (proj && ghiChu) {
+        const statuePart = (ghiChu.split("|")[1] || "").trim();
+        if (statuePart) {
+          registerStatueName(proj, statuePart);
+          const nk = `${proj.toLowerCase()}||${statuePart.toLowerCase()}`;
+          statueMountedByNormKey.set(nk, (statueMountedByNormKey.get(nk) || 0) + sl);
+        }
       }
     }
     if (maVt) {
@@ -832,15 +920,38 @@ export function computeDashboardStats(
       }
     }
   }
+  const warehouseItems: PlasticOverviewStats["warehouseItems"] = [];
+  const seenPlasticCodes = new Set<string>();
   const kvtRows = data["Kho vật tư"] || [];
   for (let i = 1; i < kvtRows.length; i++) {
     const r = kvtRows[i];
     const ma = (r[0] || "").trim();
     if (!ma) continue;
+    const tenVt = (r[1] || "").trim();
+    const loai = (r[2] || "").trim();
+    const donVi = (r[3] || "").trim();
     const dauKy = parseViNumber(r[5]);
     const dinhMuc = parseViNumber(r[4]);
     const ton = dauKy + (stockDeltaByMat.get(ma) || 0);
     if (dinhMuc > 0 && ton <= dinhMuc) lowStockCount++;
+    if (isPlasticCode(ma, tenVt, loai, donVi)) {
+      seenPlasticCodes.add(ma);
+      warehouseItems.push({
+        maVt: ma,
+        tenVt,
+        donVi: donVi || "Kg",
+        tonKg: Number(ton.toFixed(2)),
+      });
+    }
+  }
+  for (const [ma, delta] of stockDeltaByMat.entries()) {
+    if (seenPlasticCodes.has(ma) || !/^NHUA/i.test(ma)) continue;
+    warehouseItems.push({
+      maVt: ma,
+      tenVt: ma,
+      donVi: "Kg",
+      tonKg: Number(delta.toFixed(2)),
+    });
   }
 
   // 3. Per-project progress + per-cluster detail
@@ -1145,6 +1256,41 @@ export function computeDashboardStats(
 
   const reprintCount = Math.max(0, (data["Yêu cầu In bù"] || []).length - 1);
 
+  const totalsKg = {
+    datKg: Number(projects.reduce((s, p) => s + p.klDatKg, 0).toFixed(2)),
+    choBgKg: Number(projects.reduce((s, p) => s + p.klChoBgKg, 0).toFixed(2)),
+    loiKg: Number(projects.reduce((s, p) => s + p.klLoiKg, 0).toFixed(2)),
+    tongKg: Number(projects.reduce((s, p) => s + p.klTongKg, 0).toFixed(2)),
+  };
+  const warehouseRemainingKg = Number(
+    warehouseItems.reduce((s, item) => s + item.tonKg, 0).toFixed(2)
+  );
+  const totalIssuedToProjectsKg = Number(
+    Array.from(plasticIssuedByProj.values())
+      .reduce((s, v) => s + v, 0)
+      .toFixed(2)
+  );
+  const totalWeighedUsedKg = totalsKg.tongKg;
+  const projectsRemainingKg = Number(
+    (totalIssuedToProjectsKg - totalWeighedUsedKg).toFixed(2)
+  );
+  const factoryTotalRemainingKg = Number(
+    (warehouseRemainingKg + projectsRemainingKg).toFixed(2)
+  );
+  const totalWarehouseSupplyKg = Number(
+    (warehouseRemainingKg + totalIssuedToProjectsKg).toFixed(2)
+  );
+  const plasticOverview: PlasticOverviewStats = {
+    warehouseRemainingKg,
+    projectsRemainingKg,
+    factoryTotalRemainingKg,
+    totalWarehouseSupplyKg,
+    totalIssuedToProjectsKg,
+    totalWeighedUsedKg,
+    totalMountedKg: Number(totalMountedKg.toFixed(2)),
+    warehouseItems,
+  };
+
   return {
     machineCounts,
     projects,
@@ -1155,12 +1301,8 @@ export function computeDashboardStats(
     openMaintenanceCount,
     lowStockCount,
     reprintCount,
-    totalsKg: {
-      datKg: Number(projects.reduce((s, p) => s + p.klDatKg, 0).toFixed(2)),
-      choBgKg: Number(projects.reduce((s, p) => s + p.klChoBgKg, 0).toFixed(2)),
-      loiKg: Number(projects.reduce((s, p) => s + p.klLoiKg, 0).toFixed(2)),
-      tongKg: Number(projects.reduce((s, p) => s + p.klTongKg, 0).toFixed(2)),
-    },
+    totalsKg,
+    plasticOverview,
   };
 }
 
@@ -1905,6 +2047,16 @@ export async function buildFactoryBootstrap(
         openErrorsCount: 0,
         openMaintenanceCount: 0,
         lowStockCount: 0,
+        plasticOverview: {
+          warehouseRemainingKg: 0,
+          projectsRemainingKg: 0,
+          factoryTotalRemainingKg: 0,
+          totalWarehouseSupplyKg: 0,
+          totalIssuedToProjectsKg: 0,
+          totalWeighedUsedKg: 0,
+          totalMountedKg: 0,
+          warehouseItems: [],
+        },
       },
       machines: [],
       printOptionsByCluster: {

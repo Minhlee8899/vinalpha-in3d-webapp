@@ -328,7 +328,9 @@ export async function POST(req: NextRequest) {
 
     if (
       body.manualClassificationOverride === true &&
-      typeof body.needsHardwareRepair === "boolean"
+      typeof body.needsHardwareRepair === "boolean" &&
+      (ctx.isBoss || ctx.isManager) &&
+      classification.source !== "rule"
     ) {
       const descToLearn =
         storedChiTietKhac && storedChiTietKhac !== tinhTrangLoi
@@ -339,8 +341,8 @@ export async function POST(req: NextRequest) {
         needsHardwareRepair: body.needsHardwareRepair,
         source: "operator",
         reason: body.needsHardwareRepair
-          ? `NV/Quản lý (${user.tenNv}) xác nhận lỗi phần cứng cần KTV sửa`
-          : `NV/Quản lý (${user.tenNv}) xác nhận máy về Rảnh in tiếp luôn`,
+          ? `Quản lý (${user.tenNv}) xác nhận lỗi phần cứng cần KTV sửa`
+          : `Quản lý (${user.tenNv}) xác nhận máy về Rảnh in tiếp luôn`,
       }).catch(() => {});
     }
 

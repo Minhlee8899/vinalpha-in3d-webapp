@@ -1215,8 +1215,19 @@ export function AdminTab({
                       if (!doiTuong && projectNames[0]) setDoiTuong(projectNames[0]);
                     } else if (nextType === "Chia nhựa cho Cụm") {
                       setSoLuong("");
-                      setMaVt("NHUA-1KG");
+                      setMaVt(plasticMaterials[0]?.maVt || "NHUA-1KG");
                       if (!doiTuong && projectNames[0]) setDoiTuong(projectNames[0]);
+                    } else if (nextType === "Nhập kho nhựa tổng") {
+                      setSoLuong("");
+                      if (!maVt.startsWith("NHUA-")) {
+                        setMaVt(plasticMaterials[0]?.maVt || "NHUA-1KG");
+                      }
+                      setDoiTuong("");
+                    } else if (nextType === "Xuất nhựa cho Dự án") {
+                      setSoLuong("");
+                      if (!maVt.startsWith("NHUA-")) {
+                        setMaVt(plasticMaterials[0]?.maVt || "NHUA-1KG");
+                      }
                     } else {
                       setSoLuong("");
                     }

@@ -17,7 +17,7 @@ runInNewContext(ts.transpileModule(classifierSource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: classifierExports, require });
 
-function harness({ initialState = 'Đang in', allow = true } = {}) {
+function harness({ initialState = 'Đang in', allow = true, ctx = {} } = {}) {
   const run = {
     tab: 'Cụm A', id: 'test-run', rowNum: 12, tenMay: 'A01',
     duAn: 'TEST', cumChiTiet: 'A', tenFile: 'piece', trangThai: initialState,
@@ -61,7 +61,7 @@ function harness({ initialState = 'Đang in', allow = true } = {}) {
     '@/lib/teams': {
       canUserAccessCluster: () => ({ ok: true }),
       canUserOperateStatue: () => ({ ok: allow, error: 'Không có quyền' }),
-      loadLiveUserTeamContext: async () => ({ ctx: {} }),
+      loadLiveUserTeamContext: async () => ({ ctx }),
     },
     '@/lib/telegram': {
       notifyFileErrorDrop: notify('file-drop'),
@@ -228,8 +228,23 @@ test('mixed fault containing hardware keyword prioritizes hardware safety lock',
   assert.deepEqual(calls.alerts, ['machine']);
 });
 
-test('operator manual override is respected and recorded for AI learning', async () => {
-  const { submit, calls } = harness();
+test('regular operator cannot write to AI error memory even on manual override', async () => {
+  const { submit, calls } = harness({ ctx: { isBoss: false, isManager: false } });
+  const res = await submit({
+    nhomLoi: 'Lỗi do máy',
+    tinhTrangLoi: 'Lỗi mới chưa từng gặp',
+    needsHardwareRepair: false,
+    manualClassificationOverride: true,
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.needsHardwareRepair, false);
+  assert.equal(calls.appends.filter((a) => a.tab === 'Máy lỗi').length, 0);
+  assert.equal(calls.learned.length, 0);
+});
+
+test('manager manual override on unknown fault is recorded for AI learning', async () => {
+  const { submit, calls } = harness({ ctx: { isManager: true } });
   const res = await submit({
     nhomLoi: 'Lỗi do máy',
     tinhTrangLoi: 'Lỗi mới chưa từng gặp',
@@ -243,4 +258,16 @@ test('operator manual override is respected and recorded for AI learning', async
   assert.equal(calls.learned.length, 1);
   assert.equal(calls.learned[0].source, 'operator');
   assert.equal(calls.learned[0].needsHardwareRepair, false);
+});
+
+test('manager override on built-in rule fault does not poison AI error memory', async () => {
+  const { submit, calls } = harness({ ctx: { isBoss: true } });
+  const res = await submit({
+    nhomLoi: 'Lỗi do máy',
+    tinhTrangLoi: 'Tắc đầu phun / Tắc nhựa',
+    needsHardwareRepair: false,
+    manualClassificationOverride: true,
+  });
+  assert.equal(res.status, 200);
+  assert.equal(calls.learned.length, 0);
 });

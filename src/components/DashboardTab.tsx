@@ -7,6 +7,7 @@ import {
   Wrench,
   AlertTriangle,
   CheckCircle2,
+  Package,
   PackageCheck,
   Scissors,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
 import type {
   ClusterOverviewRow,
   ErrorGroupRow,
+  PlasticOverviewStats,
   ProjectClusterRow,
 } from "@/lib/factory";
 import type { FactoryAiInsights } from "@/lib/ai-analytics";
@@ -80,6 +82,7 @@ export interface DashboardStats {
     loiKg: number;
     tongKg: number;
   };
+  plasticOverview?: PlasticOverviewStats;
 }
 
 export function DashboardTab({
@@ -242,6 +245,66 @@ export function DashboardTab({
           <div className="text-[11px] font-bold text-slate-700">In bù Sau BG</div>
         </button>
       </div>
+
+      {/* 2 ô vuông tổng quan nhựa kho & toàn xưởng */}
+      {stats.plasticOverview && (() => {
+        const po = stats.plasticOverview;
+        const nonZeroItems = po.warehouseItems.filter((it) => it.tonKg !== 0);
+        const warehouseSubText =
+          nonZeroItems.length > 0
+            ? nonZeroItems
+                .slice(0, 2)
+                .map((it) => `${it.maVt}: ${it.tonKg.toLocaleString("vi-VN")} ${it.donVi}`)
+                .join(" • ")
+            : `Tổng nguồn nhập: ${po.totalWarehouseSupplyKg.toLocaleString("vi-VN")} Kg`;
+        return (
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigate("admin", "inventory_tx")}
+              className="flex flex-col justify-between rounded-2xl border border-teal-200 bg-gradient-to-br from-teal-50/90 to-white p-3 text-left shadow-sm active:bg-teal-100/70"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-teal-800">
+                <Package className="h-4 w-4 shrink-0 text-teal-600" />
+                <span className="leading-tight">Trong kho còn (Chưa chia DA)</span>
+              </div>
+              <div className="mt-2 text-2xl font-extrabold tracking-tight text-teal-900">
+                {po.warehouseRemainingKg.toLocaleString("vi-VN")}{" "}
+                <span className="text-sm font-bold text-teal-700">Kg</span>
+              </div>
+              <div className="mt-1 truncate text-[10px] font-medium text-slate-600">
+                {warehouseSubText}
+              </div>
+              <div className="mt-1.5 text-[10px] font-bold text-teal-700">
+                Bấm xem kho / Nhập nhựa →
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate("admin", "inventory")}
+              className="flex flex-col justify-between rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/90 to-white p-3 text-left shadow-sm active:bg-indigo-100/70"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-800">
+                <Layers className="h-4 w-4 shrink-0 text-indigo-600" />
+                <span className="leading-tight">Tổng còn lại cả xưởng</span>
+              </div>
+              <div className="mt-2 text-2xl font-extrabold tracking-tight text-indigo-900">
+                {po.factoryTotalRemainingKg.toLocaleString("vi-VN")}{" "}
+                <span className="text-sm font-bold text-indigo-700">Kg</span>
+              </div>
+              <div className="mt-1 text-[10px] font-semibold text-slate-700">
+                Kho: {po.warehouseRemainingKg.toLocaleString("vi-VN")} Kg + DA còn:{" "}
+                {po.projectsRemainingKg.toLocaleString("vi-VN")} Kg
+              </div>
+              <div className="mt-1 text-[10px] text-slate-500">
+                Đã chia DA: {po.totalIssuedToProjectsKg.toLocaleString("vi-VN")} Kg • Đã in:{" "}
+                {po.totalWeighedUsedKg.toLocaleString("vi-VN")} Kg
+              </div>
+            </button>
+          </div>
+        );
+      })()}
         </>
       )}
 

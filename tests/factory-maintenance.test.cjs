@@ -241,4 +241,78 @@ test('AI fault classifier separates real workshop faults and learns from repair 
     classifyPrintFault({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Mẫu xù đáy', learnedRules: learned }).needsHardwareRepair,
     false
   );
+
+  // Built-in safety rules must resist erroneous operator overrides
+  const poisoned = new Map([
+    ['tắc đầu phun tắc nhựa', { key: 'tắc đầu phun tắc nhựa', sampleText: 'Tắc đầu phun / Tắc nhựa', needsHardwareRepair: false, hardwareVotes: 0, resumeVotes: 5, source: 'operator', reason: 'wrong' }],
+    ['tách lớp tách nhựa', { key: 'tách lớp tách nhựa', sampleText: 'Tách lớp / Tách nhựa', needsHardwareRepair: true, hardwareVotes: 5, resumeVotes: 0, source: 'operator', reason: 'wrong' }],
+    ['mất điện đứng máy giữa chừng', { key: 'mất điện đứng máy giữa chừng', sampleText: 'Mất điện / Đứng máy giữa chừng', needsHardwareRepair: true, hardwareVotes: 5, resumeVotes: 0, source: 'operator', reason: 'wrong' }],
+  ]);
+  assert.equal(
+    classifyPrintFault({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Tắc đầu phun / Tắc nhựa', learnedRules: poisoned }).needsHardwareRepair,
+    true
+  );
+  assert.equal(
+    classifyPrintFault({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Tách lớp / Tách nhựa', learnedRules: poisoned }).needsHardwareRepair,
+    false
+  );
+  assert.equal(
+    classifyPrintFault({ nhomLoi: 'Lỗi do máy', tinhTrangLoi: 'Mất điện / Đứng máy giữa chừng', learnedRules: poisoned }).needsHardwareRepair,
+    false
+  );
+});
+
+test('machine plastic mount history and dashboard plasticOverview aggregate accurately', async t => {
+  const kvt = [
+    ['Mã VT', 'Tên VT', 'Loại', 'ĐVT', 'Định mức', 'Đầu kỳ'],
+    ['NHUA-1KG', 'Nhựa cuộn 1Kg', 'Nhựa', 'Kg', '100', '1000'],
+    ['NHUA-3KG', 'Nhựa cuộn 3Kg', 'Nhựa', 'Kg', '50', '0'],
+    ['LK-BEC-04', 'Béc 0.4', 'Linh kiện', 'Cái', '10', '20'],
+  ];
+  const bd = [
+    ['ID', 'Ngày', 'Giờ', 'Loại phiếu', 'Mã VT', 'SL', '', '', 'Đối tượng', '', '', 'Người lập', 'Ảnh', 'Ghi chú'],
+    ['1', '26/12/2026', '08:00', 'Nhập kho nhựa tổng', 'NHUA-1KG', '500', '', '', '', '', '', 'Admin', '', ''],
+    ['2', '26/12/2026', '09:00', 'Xuất nhựa cho Dự án', 'NHUA-1KG', '200', '', '', 'Dự án X', '', '', 'Admin', '', ''],
+    ['3', '26/12/2026', '10:00', 'Thu hồi / Hoàn trả', 'NHUA-1KG', '20', '', '', 'Dự án X', '', '', 'Admin', '', ''],
+    ['4', '26/12/2026', '10:15', 'Xuất linh kiện', 'LK-BEC-04', '5', '', '', 'Cụm A', '', '', 'Admin', '', ''],
+    ['5', '26/12/2026', '11:00', 'Lấy nhựa lắp máy', '', '1', '', '', 'Dự án X', '', '', 'NV A', '', 'Máy A01 | Tượng 1'],
+    ['6', '27/12/2026', '07:30', 'Lấy nhựa lắp máy', '', '3', '', '', 'Dự án X', '', '', 'NV B', '', 'a01 | Tượng 2'],
+  ];
+  const cumA = [
+    ['ID', 'Tên máy', 'Ngày', 'Giờ', 'Ca', 'NV', 'Dự án', 'Tên file', 'Trạng thái', 'Ảnh mẫu', 'Ảnh BB', 'Ảnh mẫu2', 'Ảnh BB2', 'KL Tổng'],
+    ['r1', 'Máy A01', '26/12/2026', '12:00', 'Sáng', 'NV A', 'Dự án X', 'f1.gcode', 'Hoàn thành', '', '', '', '', '50000'],
+  ];
+  const proj = [
+    ['Dự án', 'Cụm CT', 'Tên file', 'Trạng thái'],
+    ['Dự án X', 'Tượng 1', 'f1.gcode', 'Hoàn thành'],
+  ];
+
+  t.mock.method(sheets, 'batchGetTabs', async () => ({
+    'Danh sách Máy': [[], ['1', 'Cụm A', 'Máy A01']],
+    'Kho vật tư': kvt,
+    'Biến động Kho': bd,
+    'Cụm A': cumA,
+    'Dự án': proj,
+  }));
+
+  const snapshot = await factory.loadFactorySnapshot();
+  const a01 = snapshot.machines.find(m => m.qrCode === 'A01');
+  assert.equal(a01.totalPlasticMounts, 2);
+  assert.equal(a01.totalPlasticMountedKg, 4);
+  assert.equal(a01.recentPlasticMounts.length, 2);
+  assert.equal(a01.recentPlasticMounts[0].id, '6');
+  assert.equal(a01.recentPlasticMounts[0].soKg, 3);
+  assert.equal(a01.recentPlasticMounts[0].cumChiTiet, 'Tượng 2');
+
+  const stats = factory.computeDashboardStats(snapshot);
+  // NHUA-1KG: 1000 + 500 - 200 + 20 = 1320 (LK-BEC-04 excluded)
+  assert.equal(stats.plasticOverview.warehouseRemainingKg, 1320);
+  // Issued to projects: 200 - 20 = 180; weighed used: 50 kg
+  assert.equal(stats.plasticOverview.totalIssuedToProjectsKg, 180);
+  assert.equal(stats.plasticOverview.totalWeighedUsedKg, 50);
+  assert.equal(stats.plasticOverview.projectsRemainingKg, 130);
+  assert.equal(stats.plasticOverview.factoryTotalRemainingKg, 1450);
+  assert.equal(stats.plasticOverview.totalWarehouseSupplyKg, 1500);
+  assert.equal(stats.plasticOverview.totalMountedKg, 4);
+  assert.equal(stats.plasticOverview.warehouseItems.some(i => i.maVt === 'LK-BEC-04'), false);
 });

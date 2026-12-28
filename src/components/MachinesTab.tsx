@@ -480,6 +480,7 @@ export function MachineActionDrawer({
   const [fixNote, setFixNote] = draft.field("fixNote");
   const [fixPhoto, setFixPhoto] = draft.field("fixPhoto");
   const [showHistory, setShowHistory] = useState(false);
+  const [showPlasticHistory, setShowPlasticHistory] = useState(false);
 
   // Plastic mount state ("Lắp nhựa cho máy")
   const [plDuAn, setPlDuAn] = useState("");
@@ -520,6 +521,7 @@ export function MachineActionDrawer({
 
     setMsg(null);
     setShowHistory(false);
+    setShowPlasticHistory(false);
     setChayDau2(false);
     setCumDau2("");
     setPlDuAn("");
@@ -1713,34 +1715,38 @@ export function MachineActionDrawer({
                         </div>
                         <div className="text-[11px] leading-relaxed">
                           {repairModeOverride !== "auto"
-                            ? "Bạn đã chỉnh tay phân loại — AI sẽ ghi nhớ trường hợp này cho lần sau."
+                            ? "Bạn đã chỉnh tay phân loại — bấm hoàn tác bên dưới nếu muốn quay lại kết luận tự động."
                             : activeErrorCls.reason}
                           {!effectiveNeedsRepair &&
                             " Không tạo phiếu Máy lỗi, không cần KTV bảo trì hay Trưởng ca ấn sửa."}
                         </div>
-                        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setRepairModeOverride("ready")}
-                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold ${
-                              !effectiveNeedsRepair
-                                ? "border-emerald-600 bg-emerald-600 text-white"
-                                : "border-slate-300 bg-white text-slate-700"
-                            }`}
-                          >
-                            Cho máy Rảnh luôn
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRepairModeOverride("repair")}
-                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold ${
-                              effectiveNeedsRepair
-                                ? "border-red-600 bg-red-600 text-white"
-                                : "border-slate-300 bg-white text-slate-700"
-                            }`}
-                          >
-                            Cần KTV sửa phần cứng
-                          </button>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+                          {repairModeOverride !== "auto" && (
+                            <button
+                              type="button"
+                              onClick={() => setRepairModeOverride("auto")}
+                              className="text-[11px] font-bold underline decoration-dotted opacity-80 hover:opacity-100"
+                            >
+                              Hoàn tác về phân loại tự động
+                            </button>
+                          )}
+                          {!effectiveNeedsRepair ? (
+                            <button
+                              type="button"
+                              onClick={() => setRepairModeOverride("repair")}
+                              className="text-[11px] font-semibold text-red-700 underline decoration-dotted hover:text-red-800"
+                            >
+                              Trường hợp máy có hỏng cơ khí/phần cứng thật → Bấm chuyển gọi KTV sửa
+                            </button>
+                          ) : (canManage || repairModeOverride === "repair") ? (
+                            <button
+                              type="button"
+                              onClick={() => setRepairModeOverride("ready")}
+                              className="text-[11px] font-semibold text-emerald-700 underline decoration-dotted hover:text-emerald-800"
+                            >
+                              Quản lý xác nhận không hỏng phần cứng → Cho máy Rảnh luôn
+                            </button>
+                          ) : null}
                         </div>
                       </div>
                     )}
@@ -2556,6 +2562,90 @@ export function MachineActionDrawer({
                 )}
               </div>
             )}
+
+            {/* Lịch sử lắp nhựa của máy */}
+            <div className="mt-4 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setShowPlasticHistory((s) => !s)}
+                className="flex w-full items-center justify-between text-xs font-bold text-teal-800"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Package className="h-3.5 w-3.5 text-teal-600" />
+                  Lịch sử lắp nhựa ({selectedMachine.totalPlasticMounts || 0} lần •{" "}
+                  {(selectedMachine.totalPlasticMountedKg || 0).toLocaleString("vi-VN")} Kg)
+                </span>
+                {showPlasticHistory ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
+              </button>
+              {!showPlasticHistory &&
+                selectedMachine.recentPlasticMounts &&
+                selectedMachine.recentPlasticMounts.length > 0 && (
+                  <div className="mt-1 truncate text-[11px] text-slate-500">
+                    Gần nhất:{" "}
+                    <b>
+                      {selectedMachine.recentPlasticMounts[0].ngay}{" "}
+                      {selectedMachine.recentPlasticMounts[0].gio}
+                    </b>{" "}
+                    • +{selectedMachine.recentPlasticMounts[0].soKg} Kg
+                    {selectedMachine.recentPlasticMounts[0].nguoiLap
+                      ? ` • ${selectedMachine.recentPlasticMounts[0].nguoiLap}`
+                      : ""}
+                    {selectedMachine.recentPlasticMounts[0].duAn
+                      ? ` (${selectedMachine.recentPlasticMounts[0].duAn}${
+                          selectedMachine.recentPlasticMounts[0].cumChiTiet
+                            ? ` / ${selectedMachine.recentPlasticMounts[0].cumChiTiet}`
+                            : ""
+                        })`
+                      : ""}
+                  </div>
+                )}
+              {showPlasticHistory && (
+                <div className="mt-2 space-y-1.5">
+                  {selectedMachine.recentPlasticMounts &&
+                  selectedMachine.recentPlasticMounts.length > 0 ? (
+                    selectedMachine.recentPlasticMounts.map((pm) => (
+                      <div
+                        key={pm.id}
+                        className="rounded-xl border border-teal-100 bg-teal-50/50 px-2.5 py-2 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-800">
+                            {pm.ngay} {pm.gio}
+                            {pm.nguoiLap ? ` • ${pm.nguoiLap}` : ""}
+                          </span>
+                          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                            +{pm.soKg} Kg
+                          </span>
+                        </div>
+                        {(pm.duAn || pm.cumChiTiet) && (
+                          <div className="mt-0.5 text-slate-600">
+                            {[pm.duAn, pm.cumChiTiet].filter(Boolean).join(" • ")}
+                          </div>
+                        )}
+                        {pm.anhChungTu && (
+                          <div className="mt-1">
+                            <PhotoStrip
+                              size="sm"
+                              items={[
+                                { url: pm.anhChungTu, label: "Chứng từ", stage: "done" },
+                              ]}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-center text-[11px] text-slate-500">
+                      Chưa ghi nhận lần lắp nhựa nào trên máy này.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Lịch sử 10 lượt gần nhất của máy */}
             {selectedMachine.recentRuns && selectedMachine.recentRuns.length > 0 && (

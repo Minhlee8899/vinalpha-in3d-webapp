@@ -224,18 +224,7 @@ export function classifyPrintFault(input: {
   const hardwareHit = detectHardwareKeyword(key);
   const readyHit = detectReadyKeyword(key);
 
-  // 1. Operator-taught exact override (when no unexpected new hardware keyword appears)
-  const exactRule = key ? input.learnedRules?.get(key) : undefined;
-  if (exactRule && exactRule.source === "operator") {
-    return makeResult(
-      exactRule.needsHardwareRepair,
-      "high",
-      "learned",
-      exactRule.reason || "AI đã học từ xác nhận trước đó của quản lý / vận hành"
-    );
-  }
-
-  // 2. Safety-first hardware keyword rules (even on mixed descriptions like "Lệch bước, kẹt nhựa")
+  // 1. Safety-first hardware keyword rules (always beat stale/wrong learned entries)
   if (hardwareHit) {
     return makeResult(
       true,
@@ -245,7 +234,7 @@ export function classifyPrintFault(input: {
     );
   }
 
-  // 3. Explicit non-hardware error groups or known non-hardware fault keywords
+  // 2. Explicit non-hardware error groups or known non-hardware fault keywords
   if (nhomLoi === "Lỗi do file" || nhomLoi === "Lỗi do nhân viên") {
     return makeResult(
       false,
@@ -263,13 +252,14 @@ export function classifyPrintFault(input: {
     );
   }
 
-  // 4. Learned memory from sheet ("AI Học Lỗi") or live history votes
+  // 3. Learned memory for unknown descriptions (prefer manager/operator > gemini/history)
+  const exactRule = key ? input.learnedRules?.get(key) : undefined;
   if (exactRule) {
     return makeResult(
       exactRule.needsHardwareRepair,
-      "medium",
+      exactRule.source === "operator" ? "high" : "medium",
       "learned",
-      exactRule.reason
+      exactRule.reason || "AI đã học từ xác nhận trước đó của quản lý / lịch sử xưởng"
     );
   }
   if (input.historicalErrorRows && input.historicalErrorRows.length > 0 && key) {
