@@ -1182,6 +1182,33 @@ export function AdminTab({
 
         return (
         <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-200 p-1">
+            <button
+              type="button"
+              onClick={() => onChangeSubTab("inventory_tx")}
+              className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold transition ${
+                subTab === "inventory_tx" || subTab === "inventory"
+                  ? "bg-white text-blue-700 shadow-sm"
+                  : "text-slate-600"
+              }`}
+            >
+              <PlusCircle className="h-4 w-4" />
+              Phiếu Nhập / Xuất
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeSubTab("stock")}
+              className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold transition ${
+                subTab === "stock"
+                  ? "bg-white text-teal-700 shadow-sm"
+                  : "text-slate-600"
+              }`}
+            >
+              <Package className="h-4 w-4" />
+              Tồn kho ({materials.length})
+            </button>
+          </div>
+
           {(subTab === "inventory" || subTab === "inventory_tx") && (
           <form
             onSubmit={handleInventorySubmit}
@@ -1744,6 +1771,41 @@ export function AdminTab({
         </div>
         );
       })()}
+
+      {/* SUBTAB 3 & 3B: PHÂN BỔ CỤM MÁY & CỤM CHỜ GÁN MÁY */}
+      {(subTab === "allocations" || subTab === "unallocated") && (
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-200 p-1">
+          <button
+            type="button"
+            onClick={() => onChangeSubTab("allocations")}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold transition ${
+              subTab === "allocations"
+                ? "bg-white text-blue-700 shadow-sm"
+                : "text-slate-600"
+            }`}
+          >
+            <Layers className="h-4 w-4" />
+            Đã phân bổ ({allocations.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeSubTab("unallocated")}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold transition ${
+              subTab === "unallocated"
+                ? "bg-white text-amber-700 shadow-sm"
+                : "text-slate-600"
+            }`}
+          >
+            <Layers className="h-4 w-4" />
+            Cụm chờ gán máy
+            {unallocatedList.length > 0 && (
+              <span className="rounded-full bg-amber-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                {unallocatedList.length}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* SUBTAB 3: ALLOCATIONS (Phân bổ Cụm máy) */}
       {subTab === "allocations" && (

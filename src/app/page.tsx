@@ -149,13 +149,13 @@ const ROUTE_TITLES: Record<AppViewRoute, string> = {
   report_projects: "Báo cáo Dự án",
   report_errors: "Báo cáo Nhóm lỗi",
   qr_list: "Tem QR 154 Máy",
-  stock: "Kho vật tư",
-  inventory_tx: "Phiếu Nhựa & Linh kiện",
+  stock: "Kho nhựa & Vật tư",
+  inventory_tx: "Kho nhựa & Vật tư",
   audit: "Sổ cái Biến động",
   teams: "Chia Tổ đội & Nhân viên",
   post_process: "Hậu kỳ",
   accounts: "Nhân viên & Chia Tổ",
-  settings: "Settings",
+  settings: "Cài đặt",
 };
 
 function LiveClockBadge() {

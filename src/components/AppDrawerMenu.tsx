@@ -1,27 +1,14 @@
 "use client";
 
 import {
-  AlertTriangle,
-  BarChart3,
   CheckSquare,
-  ClipboardList,
-  Cpu,
   FolderKanban,
   Layers,
-  LayoutDashboard,
   LogOut,
-  MapPin,
   Package,
-  Printer,
-  QrCode,
-  Receipt,
   RefreshCw,
   Scissors,
-  Search,
   Settings,
-  ShieldAlert,
-  Sliders,
-  Sparkles,
   Users,
   Wrench,
   X,
@@ -88,11 +75,9 @@ export function AppDrawerMenu({
   isPostProcessLead = false,
   isPostProcessHead = false,
   isPostProcessMember = false,
-  canManagePostProcess = false,
   counts,
   onClose,
   onSelectRoute,
-  onOpenQr,
   onLogout,
 }: AppDrawerMenuProps) {
   if (!open) return null;
@@ -101,8 +86,9 @@ export function AppDrawerMenu({
     title: string;
     items: Array<{
       route: AppViewRoute;
+      matchRoutes?: AppViewRoute[];
       label: string;
-      icon: typeof LayoutDashboard;
+      icon: typeof FolderKanban;
       badge?: number;
       badgeColor?: string;
     }>;
@@ -138,24 +124,9 @@ export function AppDrawerMenu({
       ]
     : [
     {
-      title: "Vận hành chính",
+      title: "Sản xuất & Xử lý",
       items: [
-        { route: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-        {
-          route: "ai",
-          label: "Trợ lý AI Xưởng",
-          icon: Sparkles,
-          badge: counts.aiAlerts || 0,
-          badgeColor: "bg-violet-600 text-white",
-        },
-        { route: "clusters", label: "Chọn Cụm", icon: Cpu },
-        {
-          route: "handover",
-          label: "Bàn giao",
-          icon: CheckSquare,
-          badge: counts.handover,
-          badgeColor: "bg-orange-600 text-white",
-        },
+        { route: "projects", label: "Dự án", icon: FolderKanban },
         {
           route: "slicing",
           label: "File cần cắt",
@@ -171,81 +142,42 @@ export function AppDrawerMenu({
           badgeColor: "bg-sky-600 text-white",
         },
         {
-          route: "errors",
-          label: "Máy lỗi",
-          icon: AlertTriangle,
-          badge: counts.errors,
-          badgeColor: "bg-red-600 text-white",
-        },
-        {
           route: "maintenance",
           label: "Bảo trì / Bảo dưỡng",
           icon: Wrench,
           badge: counts.maintenance,
           badgeColor: "bg-amber-600 text-white",
         },
-        { route: "search", label: "Tra cứu", icon: Search },
       ],
     },
     {
-      title: "Dự án & Phân bổ",
-      items: [
-        { route: "projects", label: "Dự án", icon: FolderKanban },
-        { route: "allocations", label: "Phân bổ Cụm máy", icon: Layers },
-        {
-          route: "unallocated",
-          label: "Cụm chờ gán máy",
-          icon: Sliders,
-          badge: counts.unallocated,
-          badgeColor: "bg-amber-600 text-white",
-        },
-        { route: "teams", label: "Chia Tổ đội (Nhân viên)", icon: Users },
-        ...(canManagePostProcess
-          ? [{ route: "post_process" as const, label: "Hậu kỳ", icon: Users }]
-          : []),
-      ],
-    },
-    {
-      title: "Xưởng & Báo cáo",
-      items: [
-        { route: "map", label: "Sơ đồ 154 Máy", icon: MapPin },
-        {
-          route: "running",
-          label: "Máy đang vận hành",
-          icon: Printer,
-          badge: counts.printing,
-          badgeColor: "bg-blue-600 text-white",
-        },
-        { route: "reports", label: "Báo cáo (Ngày & Ca)", icon: BarChart3 },
-        { route: "report_projects", label: "Báo cáo Dự án", icon: BarChart3 },
-        { route: "report_errors", label: "Báo cáo Nhóm lỗi", icon: ShieldAlert },
-        { route: "qr_list", label: "Tem QR 154 Máy", icon: QrCode },
-      ],
-    },
-    {
-      title: "Kho & Hệ thống",
+      title: "Kho & Quản lý",
       items: [
         {
-          route: "stock",
-          label: "Kho vật tư",
+          route: "inventory_tx",
+          matchRoutes: ["inventory_tx", "stock"],
+          label: "Kho nhựa & Vật tư",
           icon: Package,
           badge: counts.lowStock,
           badgeColor: "bg-red-600 text-white",
         },
         {
-          route: "inventory_tx",
-          label: "Lấy nhựa & Phiếu Kho",
-          icon: Receipt,
+          route: "allocations",
+          matchRoutes: ["allocations", "unallocated"],
+          label: "Phân bổ Cụm máy",
+          icon: Layers,
+          badge: counts.unallocated,
+          badgeColor: "bg-amber-600 text-white",
         },
-        { route: "audit", label: "Sổ cái Biến động", icon: ClipboardList },
         {
           route: "accounts",
+          matchRoutes: ["accounts", "teams"],
           label: "Nhân viên & Chia Tổ",
           icon: Users,
           badge: counts.pendingAccounts,
           badgeColor: "bg-red-600 text-white",
         },
-        { route: "settings", label: "Settings", icon: Settings },
+        { route: "settings", label: "Cài đặt", icon: Settings },
       ],
     },
   ];
@@ -289,21 +221,6 @@ export function AppDrawerMenu({
 
         {/* Scrollable Menu List */}
         <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-4">
-          {!isPostProcessLead && !isPostProcessHead && !isPostProcessMember && onOpenQr && (
-            <div className="px-1">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenQr();
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-xs font-extrabold text-white shadow-sm active:bg-blue-700"
-              >
-                <QrCode className="h-4 w-4" />
-                Quét QR Máy
-              </button>
-            </div>
-          )}
           {sections.map((sec) => (
             <div key={sec.title}>
               <div className="mb-1 px-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
@@ -312,7 +229,9 @@ export function AppDrawerMenu({
               <div className="space-y-0.5">
                 {sec.items.map((item) => {
                   const Icon = item.icon;
-                  const active = activeRoute === item.route;
+                  const active = item.matchRoutes
+                    ? item.matchRoutes.includes(activeRoute)
+                    : activeRoute === item.route;
                   return (
                     <button
                       key={item.route}
