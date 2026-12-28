@@ -113,6 +113,7 @@ export function HandoverTab({
   canConfirmHauKy = false,
   isPostProcessLead = false,
   prefillReprint,
+  tabCounts,
   onClearPrefill,
   onAfterMutate,
 }: {
@@ -139,6 +140,7 @@ export function HandoverTab({
   canConfirmHauKy?: boolean;
   isPostProcessLead?: boolean;
   prefillReprint: CompletedFile | null;
+  tabCounts?: { bg?: number; slice?: number; reprint?: number };
   onClearPrefill: () => void;
   onAfterMutate: () => Promise<void>;
 }) {
@@ -587,32 +589,31 @@ export function HandoverTab({
       {!standaloneMode && (
         <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-200 p-1">
           <button
+            type="button"
             onClick={() => onChangeSubTab("bg")}
-            className={`rounded-xl py-2 text-xs font-bold ${
-              subTab === "bg" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+            className={`rounded-xl py-2 text-xs font-bold transition ${
+              subTab === "bg" ? "bg-white text-orange-700 shadow-sm" : "text-slate-600"
             }`}
           >
-            Chờ bàn giao ({bgItems.length})
+            Bàn giao ({tabCounts?.bg ?? bgItems.length})
           </button>
           <button
-            onClick={() => onChangeSubTab("reprint")}
-            className={`rounded-xl py-2 text-xs font-bold ${
-              subTab === "reprint"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600"
-            }`}
-          >
-            In bù Sau BG ({reprintItems.length})
-          </button>
-          <button
+            type="button"
             onClick={() => onChangeSubTab("slice")}
-            className={`rounded-xl py-2 text-xs font-bold ${
-              subTab === "slice"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600"
+            className={`rounded-xl py-2 text-xs font-bold transition ${
+              subTab === "slice" ? "bg-white text-purple-700 shadow-sm" : "text-slate-600"
             }`}
           >
-            Cần cắt ({sliceItems.length + pendingShells.length})
+            File cần cắt ({tabCounts?.slice ?? (sliceItems.length + pendingShells.length)})
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeSubTab("reprint")}
+            className={`rounded-xl py-2 text-xs font-bold transition ${
+              subTab === "reprint" ? "bg-white text-sky-700 shadow-sm" : "text-slate-600"
+            }`}
+          >
+            In bù Sau BG ({tabCounts?.reprint ?? reprintItems.length})
           </button>
         </div>
       )}

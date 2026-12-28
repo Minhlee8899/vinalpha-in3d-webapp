@@ -2136,7 +2136,10 @@ export async function buildFactoryBootstrap(
     slicingItems,
     errorItems: [...snapshot.errorRows].reverse(),
     materials,
-    transactions: transactions.slice(-60).reverse(),
+    transactions: transactions
+      .filter((t) => t.loaiPhieu !== "Lấy nhựa lắp máy")
+      .slice(-60)
+      .reverse(),
     projectNames,
     machineNames: snapshot.machines.map((m) => m.tenMay),
     accounts,

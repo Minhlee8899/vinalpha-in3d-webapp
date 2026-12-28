@@ -152,9 +152,9 @@ const ROUTE_TITLES: Record<AppViewRoute, string> = {
   stock: "Kho nhựa & Vật tư",
   inventory_tx: "Kho nhựa & Vật tư",
   audit: "Sổ cái Biến động",
-  teams: "Chia Tổ đội & Nhân viên",
+  teams: "Nhân viên & Tổ đội",
   post_process: "Hậu kỳ",
-  accounts: "Nhân viên & Chia Tổ",
+  accounts: "Nhân viên & Tổ đội",
   settings: "Cài đặt",
 };
 
@@ -613,8 +613,7 @@ export default function HomePage() {
   const openErrorsCount = factory?.stats.openErrorsCount || 0;
   const handoverCount = (isHauKyRestricted ? factory?.counts.hauKyWaiting : factory?.counts.handover) || 0;
   const slicingCount = factory?.counts.slicing || 0;
-  const drawerAlertDot =
-    !isHauKyRestricted && (pendingAccountsCount > 0 || slicingCount > 0);
+  const drawerAlertDot = !isHauKyRestricted && pendingAccountsCount > 0;
 
   const isHandoverFamily =
     effectiveRoute === "handover" ||
@@ -823,7 +822,12 @@ export default function HomePage() {
           <HandoverTab
             userId={user.maNv}
             subTab={handoverSubTab}
-            standaloneMode={true}
+            standaloneMode={isHauKyRestricted}
+            tabCounts={{
+              bg: handoverCount,
+              slice: slicingCount,
+              reprint: factory?.stats.reprintCount || 0,
+            }}
             onChangeSubTab={(s) =>
               setActiveRoute(
                 s === "reprint" ? "reprint" : s === "slice" ? "slicing" : "handover"
@@ -1083,6 +1087,13 @@ export default function HomePage() {
                   ? effectiveRoute === "reports" ||
                     effectiveRoute === "report_projects" ||
                     effectiveRoute === "report_errors"
+                  : item.key === "handover"
+                  ? effectiveRoute === "handover" ||
+                    effectiveRoute === "slicing" ||
+                    effectiveRoute === "reprint"
+                  : item.key === "errors"
+                  ? effectiveRoute === "errors" ||
+                    effectiveRoute === "maintenance"
                   : effectiveRoute === item.key;
               return (
                 <button

@@ -6,11 +6,8 @@ import {
   Layers,
   LogOut,
   Package,
-  RefreshCw,
-  Scissors,
   Settings,
   Users,
-  Wrench,
   X,
 } from "lucide-react";
 import type { AuthUser } from "./AuthGate";
@@ -124,38 +121,12 @@ export function AppDrawerMenu({
       ]
     : [
     {
-      title: "Sản xuất & Xử lý",
+      title: "Quản lý xưởng",
       items: [
         { route: "projects", label: "Dự án", icon: FolderKanban },
         {
-          route: "slicing",
-          label: "File cần cắt",
-          icon: Scissors,
-          badge: counts.slicing,
-          badgeColor: "bg-purple-600 text-white",
-        },
-        {
-          route: "reprint",
-          label: "In bù Sau BG",
-          icon: RefreshCw,
-          badge: counts.reprint,
-          badgeColor: "bg-sky-600 text-white",
-        },
-        {
-          route: "maintenance",
-          label: "Bảo trì / Bảo dưỡng",
-          icon: Wrench,
-          badge: counts.maintenance,
-          badgeColor: "bg-amber-600 text-white",
-        },
-      ],
-    },
-    {
-      title: "Kho & Quản lý",
-      items: [
-        {
-          route: "inventory_tx",
-          matchRoutes: ["inventory_tx", "stock"],
+          route: "stock",
+          matchRoutes: ["stock", "inventory_tx"],
           label: "Kho nhựa & Vật tư",
           icon: Package,
           badge: counts.lowStock,
@@ -172,7 +143,7 @@ export function AppDrawerMenu({
         {
           route: "accounts",
           matchRoutes: ["accounts", "teams"],
-          label: "Nhân viên & Chia Tổ",
+          label: "Nhân viên & Tổ đội",
           icon: Users,
           badge: counts.pendingAccounts,
           badgeColor: "bg-red-600 text-white",

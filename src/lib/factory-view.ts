@@ -23,8 +23,8 @@ const viewFields = {
   report_errors: [],
   errors: ["errorItems", "materials"],
   maintenance: ["errorItems", "materials"],
-  stock: ["materials", "projectPlasticPools", "clusterPlasticBalances", "dailyPlasticDays"],
-  inventory_tx: ["materials", "transactions", "projectNames", "machineNames", "projectFiles", "projectPlasticPools", "clusterPlasticBalances", "dailyPlasticDays"],
+  stock: ["materials", "projectPlasticPools", "clusterPlasticBalances"],
+  inventory_tx: ["materials", "transactions", "projectNames", "projectFiles", "projectPlasticPools", "clusterPlasticBalances"],
   allocations: ["allocations", "projectNames", "projectFiles", "teams", "accounts", "clusterPlasticBalances"],
   unallocated: ["allocations", "projectFiles", "teams", "accounts"],
   accounts: ["accounts", "unactivatedStaff", "roles", "teams"],
@@ -155,6 +155,6 @@ export function selectFactoryView(
     },
     machines: visibleMachines?.map((machine) => machine.id === options.machineId
       ? machine
-      : { ...machine, recentRuns: [] }),
+      : { ...machine, recentRuns: [], recentPlasticMounts: [] }),
   };
 }
